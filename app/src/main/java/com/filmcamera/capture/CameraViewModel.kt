@@ -119,11 +119,38 @@ class CameraViewModel : ViewModel() {
         }
         viewModelScope.launch(Dispatchers.Default) {
             val infos = runCatching { ctl.discover() }.getOrDefault(emptyList())
+            // Rank physical sensors by effective focal length instead of fixed
+            // thresholds: modern mains are no longer ~23mm (vivo X300 Ultra's main
+            // is 35mm), so the old ">34mm = tele" rule classified the 35mm main as
+            // TELE and then dropped the real 85mm tele as a duplicate role —
+            // leaving only 14mm + 35mm. Sort ascending, collapse the same lens
+            // exposed twice (logical parent + physical id), then fill the three
+            // selector slots by position.
+            val ascending = infos.sortedBy { it.focalMm }
+            val distinct = mutableListOf<Camera2Controller.LensInfo>()
+            for (info in ascending) {
+                val prev = distinct.lastOrNull()
+                if (prev != null && info.focalMm <= prev.focalMm * 1.06f) continue
+                distinct += info
+            }
+            val roleOrder = listOf(CameraLens.ULTRA_WIDE, CameraLens.MAIN, CameraLens.TELE)
+            val picked: List<Pair<CameraLens, Camera2Controller.LensInfo>> = when {
+                distinct.isEmpty() -> emptyList()
+                distinct.size == 1 -> listOf(CameraLens.MAIN to distinct[0])
+                distinct.size == 2 -> listOf(CameraLens.MAIN to distinct[0], CameraLens.TELE to distinct[1])
+                distinct.size == 3 -> distinct.mapIndexed { i, info -> roleOrder[i] to info }
+                else -> {
+                    val main = distinct.subList(1, distinct.size - 1).minByOrNull { abs(it.mm - 26) } ?: distinct[1]
+                    listOf(
+                        CameraLens.ULTRA_WIDE to distinct.first(),
+                        CameraLens.MAIN to main,
+                        CameraLens.TELE to distinct.last(),
+                    )
+                }
+            }
             val found = mutableSetOf<CameraLens>()
             val mm = mutableMapOf<CameraLens, Int>()
-            for (info in infos) {
-                val lens = classify(info.mm) ?: continue
-                if (lens in found) continue
+            for ((lens, info) in picked) {
                 found += lens
                 specs[lens] = info
                 mm[lens] = info.mm
@@ -145,13 +172,6 @@ class CameraViewModel : ViewModel() {
                 applyBiasAndZoom()
             }
         }
-    }
-
-    private fun classify(mm: Int): CameraLens? = when {
-        mm < 19 -> CameraLens.ULTRA_WIDE
-        mm > 34 -> CameraLens.TELE
-        mm in 15..40 -> CameraLens.MAIN
-        else -> null
     }
 
     fun previewSizeForLens(lens: CameraLens): android.util.Size? {
