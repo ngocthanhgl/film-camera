@@ -1061,24 +1061,23 @@ private fun RedevelopSheet(
                             accent = accent, reduceMotion = reduceMotion,
                             onToggle = { openSection = if (openSection == "exposure") null else "exposure" },
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                            Row(modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     stringResource(R.string.redevelop_exposure),
                                     style = FilmTokens.BodyStyle, color = Color.White, maxLines = 1, softWrap = false,
+                                    modifier = Modifier.alignByBaseline(),
                                 )
+                                Spacer(Modifier.weight(1f))
                                 Text(
                                     text = evText,
                                     style = FilmTokens.DataTextStyle,
                                     color = if (ev != 0f) accent else Muted55,
                                     maxLines = 1, softWrap = false,
                                     modifier = Modifier
+                                        .alignByBaseline()
                                         .clickable(enabled = ev != 0f) { evReset() }
                                         .semantics { contentDescription = evResetDesc }
-                                        .padding(vertical = 6.dp),
+                                        .padding(vertical = 4.dp),
                                 )
                             }
                             RedevelopEvSlider(
@@ -1435,20 +1434,25 @@ private fun RedevelopGroupLabel(text: String) {
     Text(
         text, style = FilmTokens.CaptionStyle, color = Muted55,
         maxLines = 1, softWrap = false,
-        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+        modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
     )
 }
 
-/** Label + current value row above a re-develop slider. */
+/** Label + current value row above a re-develop slider. Label left, value right
+ *  on the same baseline; the value uses tabular (tnum) digits so it never jitters
+ *  while dragging. Row edges match the slider track edges (same column padding). */
 @Composable
 private fun RedevelopLabelRow(label: String, valueText: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, style = FilmTokens.BodyStyle, color = Color.White, maxLines = 1, softWrap = false)
-        Text(valueText, style = FilmTokens.DataTextStyle, color = Muted55, maxLines = 1, softWrap = false)
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            label, style = FilmTokens.BodyStyle, color = Color.White,
+            maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline(),
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            valueText, style = FilmTokens.DataTextStyle, color = Muted55,
+            maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline(),
+        )
     }
 }
 
@@ -1456,7 +1460,7 @@ private fun RedevelopLabelRow(label: String, valueText: String) {
 @Composable
 private fun RedevelopToggleRow(label: String, checked: Boolean, accent: Color, description: String, onChange: (Boolean) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
