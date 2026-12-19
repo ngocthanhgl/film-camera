@@ -55,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -227,36 +228,46 @@ fun CameraScreen(
                     .align(Alignment.CenterHorizontally)
                     .width(frameW).height(frameH),
             ) {
-                AndroidView(
-                    factory = { ctx ->
-                        TextureView(ctx).apply {
-                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                                    viewModel.setPreviewViewSize(w, h)
-                                    viewModel.setPreviewSurface(Surface(st), st)
+                // Keyed on the frame size: rotating the phone (or a lens whose
+                // sensor aspect differs) changes the viewfinder size. Resizing the
+                // existing TextureView/SurfaceTexture in place left the camera
+                // session on stale buffer geometry and stretched the preview after a
+                // lens switch; a fresh TextureView + SurfaceTexture + session (the
+                // same path as leaving to Settings and back) is always correct.
+                key(frameW, frameH) {
+                    AndroidView(
+                        factory = { ctx ->
+                            TextureView(ctx).apply {
+                                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                        viewModel.setPreviewViewSize(w, h)
+                                        viewModel.setPreviewSurface(Surface(st), st)
+                                    }
+                                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                                        viewModel.setPreviewViewSize(w, h)
+                                    }
+                                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                        // Identity-guarded: a stale destroy from the old
+                                        // TextureView must not tear down the new surface.
+                                        viewModel.onPreviewSurfaceDestroyed(st)
+                                        return true
+                                    }
+                                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
                                 }
-                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                                    viewModel.setPreviewViewSize(w, h)
-                                }
-                                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                    viewModel.onPreviewSurfaceDestroyed()
-                                    return true
-                                }
-                                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
                             }
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTapGestures { viewOffset ->
-                                val fx = viewOffset.x / size.width.coerceAtLeast(1)
-                                val fy = viewOffset.y / size.height.coerceAtLeast(1)
-                                viewModel.onFocusAt(fx, fy, 0)
-                                viewModel.focusAtDisplay(fx, fy)
+                        },
+                        modifier = Modifier.fillMaxSize()
+                            .pointerInput(Unit) {
+                                detectTapGestures { viewOffset ->
+                                    val fx = viewOffset.x / size.width.coerceAtLeast(1)
+                                    val fy = viewOffset.y / size.height.coerceAtLeast(1)
+                                    viewModel.onFocusAt(fx, fy, 0)
+                                    viewModel.focusAtDisplay(fx, fy)
+                                }
                             }
-                        }
 
-                )
+                    )
+                }
                 GridOverlay(state.grid)
                 if (!state.rawSupported) {
                     Box(

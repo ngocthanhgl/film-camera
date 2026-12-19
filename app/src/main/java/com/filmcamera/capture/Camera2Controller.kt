@@ -277,19 +277,6 @@ class Camera2Controller(
         reader = null
     }
 
-    /** TextureView resized: rebuild the session so the new buffer size takes effect
-     *  (the caller sets the default buffer size before invoking this). */
-    fun resizePreview() {
-        val info = current ?: return
-        val dev = device ?: return
-        previewSurface ?: return
-        runCatching { session?.close() }
-        session = null
-        sessionSurface = null
-        createSession(info, CompletableDeferred<Boolean>().also { it.complete(true) }, openToken)
-        @Suppress("UNUSED_EXPRESSION") dev
-    }
-
     private fun cropRectFor(info: LensInfo, zoom: Float): Rect {
         val pa = info.pixelArray
         val z = zoom.coerceIn(info.zoomMin.coerceAtLeast(0.1f), info.zoomMax.coerceAtLeast(1f))

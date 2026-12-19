@@ -159,17 +159,14 @@ class CameraViewModel : ViewModel() {
         return if (viewWpx > 0 && viewHpx > 0) info.bestPreview(viewWpx, viewHpx) else info.previewSize
     }
 
-    /** Latest TextureView size in px; a change while streaming rebuilds the session
-     *  on the resized buffer (rotation/split-screen), instead of stretching stale frames. */
+    /** Latest TextureView size in px (stored only; buffers are sized before any
+     *  session is created). A real orientation/resize recreates the TextureView in
+     *  the UI (keyed on the frame size), so the session is rebuilt on a fresh
+     *  SurfaceTexture with the new buffer — resizing in place left the HAL on
+     *  stale geometry and stretched the preview. */
     fun setPreviewViewSize(w: Int, h: Int) {
-        if (w == viewWpx && h == viewHpx) return
-        val hadSize = viewWpx > 0 && viewHpx > 0
         viewWpx = w
         viewHpx = h
-        if (hadSize && w > 0 && h > 0 && controller?.isSessionActive() == true) {
-            applyBufferSize()
-            viewModelScope.launch(Dispatchers.IO) { controller?.resizePreview() }
-        }
     }
 
     /** Set the surface buffer to the lens preview size BEFORE any session is created on it.
@@ -233,7 +230,10 @@ class CameraViewModel : ViewModel() {
         controller?.pauseCamera()
     }
 
-    fun onPreviewSurfaceDestroyed() {
+    fun onPreviewSurfaceDestroyed(st: android.graphics.SurfaceTexture? = null) {
+        // A rotated/recreated TextureView can deliver the old texture's destroy
+        // after the new surface arrived: never clear the live replacement.
+        if (st != null && pendingSurfaceTexture !== st) return
         controller?.clearPreviewSurface()
         runCatching { pendingSurface?.release() }
         pendingSurface = null
