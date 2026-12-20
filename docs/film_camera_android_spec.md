@@ -480,7 +480,7 @@ The **edge-print label** echoes film rebate markings, for example `PORTRA 400 �
 ```
 
 - **Compare** (press and hold) shows the neutral develop of the same DNG without film. It proves the simulation is doing something.
-- **Re-develop as…** opens the film selector and renders the kept DNG on another stock as a new image (the original stays). This needs the DNG to be kept (section 10).
+- **Re-develop as…** opens the film/paper selector and renders the kept DNG over the current photo in place (same MediaStore URI, no duplicate photo in Roll) and remembers every applied slider/value per photo so re-opening the sheet shows what produced the current image. This needs the DNG to be kept (section 10).
 - **ⓘ** shows capture data (ISO, shutter, lens), film and paper, engine version and data-pack hash.
 
 #### S5: Settings

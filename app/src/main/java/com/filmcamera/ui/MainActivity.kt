@@ -352,8 +352,18 @@ class MainActivity : ComponentActivity() {
                         progress = info.progress.getFloat(DevelopWorker.KEY_PROGRESS, 0f).coerceIn(0f, 1f),
                         running = info.state == WorkInfo.State.RUNNING,
                         isRedevelop = info.tags.contains(DevelopWorker.TAG_REDEVELOP),
+                        targetUri = DevelopWorker.targetOf(info),
                     )
                 }
+                // Per-photo progress for in-place re-develops (Viewer shows a pill on
+                // the current photo and refreshes it when the job succeeds).
+                val redevelopProgress = developing
+                    .filter { it.tags.contains(DevelopWorker.TAG_REDEVELOP) }
+                    .mapNotNull { info ->
+                        val target = DevelopWorker.targetOf(info) ?: return@mapNotNull null
+                        target to info.progress.getFloat(DevelopWorker.KEY_PROGRESS, 0f).coerceIn(0f, 1f)
+                    }
+                    .toMap()
 
                 // Single always-enabled back handler: splitting this by destination with
                 // enabled flags left a brief window during navigation transitions where
@@ -377,6 +387,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 var succeededCount by remember { mutableIntStateOf(0) }
+                var viewerRefresh by remember { mutableIntStateOf(0) }
                 var seenFailedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
                 var failedSeenInit by remember { mutableStateOf(false) }
                 LaunchedEffect(dest) {
@@ -414,6 +425,9 @@ class MainActivity : ComponentActivity() {
                     val succeeded = workInfos.count { it.state == WorkInfo.State.SUCCEEDED }
                     if (succeeded > succeededCount) {
                         succeededCount = succeeded
+                        // In-place re-develop overwrote the photo in Viewer; bump the
+                        // refresh key so the viewer re-decodes the new JPEG/EXIF now.
+                        viewerRefresh++
                         thumbUri = withContext(Dispatchers.IO) { queryPhotos(applicationContext).firstOrNull()?.uri }
                     }
                     failedJobs = withContext(Dispatchers.IO) {
@@ -513,15 +527,33 @@ class MainActivity : ComponentActivity() {
                     cameraKeyFocusAction = { viewModel.focusAtDisplay(0.5f, 0.5f) }
                 }
 
-                fun redevelop(film: com.filmcamera.domain.Film, dngPath: String, extraEv: Float = 0f, gamutInt: Int = Prefs.gamut, rotationOverride: Int = -1, tweaks: RedevelopTweaks = RedevelopTweaks()) {
+                fun redevelop(film: com.filmcamera.domain.Film, dngPath: String, extraEv: Float = 0f, gamutInt: Int = Prefs.gamut, rotationOverride: Int = -1, tweaks: RedevelopTweaks = RedevelopTweaks(), targetUri: String? = null) {
                     try {
-                    CrashReporter.diag(applicationContext, "redevelop: enter film=${film.profileId} dng=$dngPath")
+                    CrashReporter.diag(applicationContext, "redevelop: enter film=${film.profileId} dng=$dngPath target=$targetUri")
                     if (!java.io.File(dngPath).exists()) {
                         // JPEG-only photo (Keep RAW was off): no DNG to re-develop from.
                         Toast.makeText(applicationContext, getString(R.string.redevelop_need_keep_raw), Toast.LENGTH_LONG).show()
                         return
                     }
-                    val frame = Prefs.nextFrame(applicationContext)
+                    // In-place re-develop keeps the photo's original frame number (from
+                    // its kept DNG or its current file name) instead of consuming a new
+                    // one and creating a duplicate photo in Roll.
+                    val frame = Regex("frame_(\\d+)\\.dng$").find(dngPath)?.groupValues?.get(1)?.toIntOrNull()
+                        ?: targetUri?.let { uriStr ->
+                            runCatching {
+                                applicationContext.contentResolver.query(
+                                    Uri.parse(uriStr),
+                                    arrayOf(android.provider.MediaStore.Images.Media.DISPLAY_NAME),
+                                    null, null, null,
+                                )?.use { c ->
+                                    if (c.moveToFirst()) {
+                                        Regex("_(\\d+)\\.jpe?g$", RegexOption.IGNORE_CASE)
+                                            .find(c.getString(0))?.groupValues?.get(1)?.toIntOrNull()
+                                    } else null
+                                }
+                            }.getOrNull()
+                        }
+                        ?: Prefs.nextFrame(applicationContext)
                     // One sidecar parse for all recorded values. Parse failure / missing
                     // rotation fields fall back to -1 (use the DNG's own orientation tag)
                     // instead of assuming a 90° sensor; bias/scene are finite-clamped.
@@ -582,11 +614,11 @@ class MainActivity : ComponentActivity() {
                         diffusionSize = tweaks.diffusionSize,
                         diffusionWarmth = tweaks.diffusionWarmth,
                         paperProfileId = tweaks.paperProfileId,
+                        targetUri = targetUri,
                     )
-                    // Land on Roll so the pending tile (ring + frame + re-develop glyph)
-                    // is the visible indicator that background developing is running.
-                    dest = Dest.Roll
-                    CrashReporter.diag(applicationContext, "redevelop: enqueued -> Roll")
+                    // Stay in Viewer on the current photo: the worker overwrites it in
+                    // place and the Viewer shows progress + refreshes on success.
+                    CrashReporter.diag(applicationContext, "redevelop: enqueued in-place target=$targetUri")
                     } catch (e: Throwable) {
                         // Never die silently on the main thread: a throw here previously
                         // killed the process and relaunched straight back to the Viewer
@@ -678,6 +710,7 @@ class MainActivity : ComponentActivity() {
                                             diffusionSize = failed.diffusionSize,
                                             diffusionWarmth = failed.diffusionWarmth,
                                             paperProfileId = failed.paperProfileId,
+                                            targetUri = failed.targetUri.takeIf { it.isNotBlank() },
                                         )
                                     } else {
                                         Prefs.removeFailedJob(applicationContext, failed.jobKey)
@@ -694,8 +727,10 @@ class MainActivity : ComponentActivity() {
                                 uris = d.uris,
                                 initialIndex = d.index,
                                 onBack = { dest = Dest.Roll },
-                                onRedevelop = { film, dng, ev, gamutInt, rotationOverride, tweaks ->
-                                    redevelop(film, dng, ev, gamutInt, rotationOverride, tweaks)
+                                refreshKey = viewerRefresh,
+                                redevelopProgress = redevelopProgress,
+                                onRedevelop = { targetUri, film, dng, ev, gamutInt, rotationOverride, tweaks ->
+                                    redevelop(film, dng, ev, gamutInt, rotationOverride, tweaks, targetUri.toString())
                                 },
                             )
                         }

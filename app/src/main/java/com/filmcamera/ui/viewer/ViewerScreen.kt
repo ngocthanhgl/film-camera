@@ -49,7 +49,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -225,7 +224,9 @@ fun ViewerScreen(
     uris: List<Uri>,
     initialIndex: Int,
     onBack: () -> Unit,
-    onRedevelop: (Film, String, Float, Int, Int, RedevelopTweaks) -> Unit,
+    refreshKey: Int = 0,
+    redevelopProgress: Map<String, Float> = emptyMap(),
+    onRedevelop: (Uri, Film, String, Float, Int, Int, RedevelopTweaks) -> Unit,
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -247,8 +248,10 @@ fun ViewerScreen(
     var dngRecheck by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { dngRecheck++ }
     val keptDngPath = remember(currentUri, dngRecheck) { resolveKeptDng(context, currentUri) }
-    val currentMeta by produceState<PhotoMeta?>(initialValue = null, currentUri) {
-        value = withContext(Dispatchers.IO) { parseMeta(context, currentUri) }
+    // Re-parsed on refreshKey so an in-place re-develop updates the film/label/date.
+    var currentMeta by remember(currentUri) { mutableStateOf<PhotoMeta?>(null) }
+    LaunchedEffect(currentUri, refreshKey) {
+        currentMeta = withContext(Dispatchers.IO) { parseMeta(context, currentUri) }
     }
     var photoZoomed by remember { mutableStateOf(false) }
     LaunchedEffect(pagerState.currentPage) { photoZoomed = false }
@@ -267,7 +270,7 @@ fun ViewerScreen(
     // Invalidates in-flight neutral renders: bumped on release and on page change so a
     // late completion can never flip the image to neutral after the finger is up.
     var compareToken by remember { mutableIntStateOf(0) }
-    LaunchedEffect(currentUri) {
+    LaunchedEffect(currentUri, refreshKey) {
         compareToken++
         showingNeutral = false
     }
@@ -288,10 +291,35 @@ fun ViewerScreen(
                 ViewerPage(
                     uri = pageUri,
                     neutralBitmap = if (showingNeutral && neutralUriState == pageUri) neutralBitmapState else null,
+                    refreshKey = refreshKey,
                     onZoomedChange = { photoZoomed = it },
                     onDismissDown = onBack,
                     reduceMotion = reduceMotion,
                 )
+            }
+            // In-place re-develop progress for the visible photo (stays on this photo;
+            // controls remain usable for another pass once it finishes).
+            val activeRedevelop = redevelopProgress[currentUri.toString()]
+            if (activeRedevelop != null && !showInfo) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 14.dp)
+                        .glass(RoundedCornerShape(50))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(
+                        progress = { activeRedevelop.coerceIn(0f, 1f) },
+                        modifier = Modifier.size(14.dp), color = accent, strokeWidth = 1.5.dp,
+                        trackColor = accent.copy(alpha = 0.25f),
+                    )
+                    Text(
+                        "Developing", color = Color.White, style = FilmTokens.CaptionStyle,
+                        maxLines = 1, softWrap = false,
+                    )
+                }
             }
             // Top bar (fades with bars)
             Box(
@@ -462,11 +490,12 @@ fun ViewerScreen(
     if (showRedevelop) {
         RedevelopSheet(
             dngPath = keptDngPath,
+            photoKey = currentUri.toString(),
             initialFilm = Film.entries.firstOrNull { it.label == currentMeta?.film },
             onDismiss = { showRedevelop = false },
             onDevelop = { film, ev, gamutInt, rotationCw, tweaks ->
                 showRedevelop = false
-                if (keptDngPath != null) onRedevelop(film, keptDngPath, ev, gamutInt, rotationCw, tweaks)
+                if (keptDngPath != null) onRedevelop(currentUri, film, keptDngPath, ev, gamutInt, rotationCw, tweaks)
             },
         )
     }
@@ -511,6 +540,7 @@ fun ViewerScreen(
                             showDeleteConfirm = false
                             val deleted = currentUri
                             context.contentResolver.delete(deleted, null, null)
+                            Prefs.removeRedevelopState(context, deleted.toString())
                             val newPages = pages - deleted
                             pages = newPages
                             if (newPages.isNotEmpty()) {
@@ -634,16 +664,24 @@ private fun CompareButton(
 private fun ViewerPage(
     uri: Uri,
     neutralBitmap: Bitmap? = null,
+    refreshKey: Int = 0,
     onZoomedChange: (Boolean) -> Unit,
     onDismissDown: () -> Unit,
     reduceMotion: Boolean,
 ) {
     val context = LocalContext.current
     var loadFailed by remember(uri) { mutableStateOf(false) }
-    val bitmap by produceState<Bitmap?>(initialValue = null, uri) {
+    // Keep the old frame visible while an in-place re-develop reloads (refreshKey),
+    // so the photo updates without a white/spinner flash; reset on page change.
+    var bitmap by remember(uri) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(uri, refreshKey) {
         val decoded = withContext(Dispatchers.IO) { decodeSampled(context, uri) }
-        loadFailed = decoded == null
-        value = decoded
+        if (decoded != null) {
+            bitmap = decoded
+            loadFailed = false
+        } else if (bitmap == null) {
+            loadFailed = true
+        }
     }
     val bmp = neutralBitmap ?: bitmap
     val currentBmp by rememberUpdatedState(bmp)
@@ -850,57 +888,74 @@ data class RedevelopTweaks(
 @Composable
 private fun RedevelopSheet(
     dngPath: String?,
+    photoKey: String,
     initialFilm: Film? = null,
     onDismiss: () -> Unit,
     onDevelop: (Film, Float, Int, Int, RedevelopTweaks) -> Unit,
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val developDesc = stringResource(R.string.develop)
     val evResetDesc = stringResource(R.string.redevelop_ev_reset)
     val reduceMotion = rememberReduceMotionFromSettings()
-    var selected by remember(initialFilm) { mutableStateOf(initialFilm ?: Film.PORTRA_400) }
+    // Last applied re-develop settings for this photo: re-opening the sheet shows the
+    // exact film/EV/sliders that produced the image on screen instead of defaults.
+    val saved = remember(photoKey) { Prefs.redevelopState(context, photoKey) }
+    var selected by remember(photoKey, initialFilm) {
+        mutableStateOf(
+            Film.entries.firstOrNull { it.profileId == saved?.filmProfileId }
+                ?: initialFilm ?: Film.PORTRA_400
+        )
+    }
     val accent = Color(selected.accentArgb)
     // Single-open accordion: one card expanded at a time keeps the sheet calm and
     // focused on the controls being edited (Exposure opens first as the quick action).
     var openSection by remember { mutableStateOf<String?>("exposure") }
     // Extra develop EV on top of the automatic baseline (0 = unchanged). Lets a dark
     // shot be rescued at re-develop time instead of being thrown away.
-    var ev by remember { mutableStateOf(0f) }
-    var gamutIndex by remember { mutableStateOf(Prefs.gamut.coerceIn(0, 1)) }
-    var rotationIndex by remember { mutableStateOf(0) } // 0 = Auto (from capture), else 0/90/180/270
-    var halationScale by remember { mutableStateOf(1f) }
-    var grainScale by remember { mutableStateOf(1f) }
-    var bloomScale by remember { mutableStateOf(0f) }
-    var caScale by remember { mutableStateOf(0f) }
+    var ev by remember { mutableStateOf(saved?.ev ?: 0f) }
+    var gamutIndex by remember { mutableStateOf((saved?.gamut ?: Prefs.gamut).coerceIn(0, 1)) }
+    var rotationIndex by remember { mutableStateOf(saved?.rotationIndex ?: 0) } // 0 = Auto (from capture), else 0/90/180/270
+    var halationScale by remember { mutableStateOf(saved?.halationScale ?: 1f) }
+    var grainScale by remember { mutableStateOf(saved?.grainScale ?: 1f) }
+    var bloomScale by remember { mutableStateOf(saved?.bloomScale ?: 0f) }
+    var caScale by remember { mutableStateOf(saved?.caScale ?: 0f) }
     // Wave 1-3 controls (defaults = stock behaviour):
-    var printExpEv by remember { mutableStateOf(0f) }
-    var autoPrint by remember { mutableStateOf(true) }
-    var scatterScale by remember { mutableStateOf(1f) }
-    var halationSize by remember { mutableStateOf(1f) }
-    var boostScale by remember { mutableStateOf(1f) }
-    var grainSize by remember { mutableStateOf(1f) }
-    var dirAmount by remember { mutableStateOf(1f) }
-    var dirSpread by remember { mutableStateOf(1f) }
-    var unsharpScale by remember { mutableStateOf(1f) }
-    var bwCorrection by remember { mutableStateOf(true) }
-    var printGamma by remember { mutableStateOf(1f) }
-    var printGammaR by remember { mutableStateOf(1f) }
-    var printGammaG by remember { mutableStateOf(1f) }
-    var printGammaB by remember { mutableStateOf(1f) }
-    var lensBlurUm by remember { mutableStateOf(0f) }
-    var scannerBlurUm by remember { mutableStateOf(0f) }
-    var viewGlare by remember { mutableStateOf(DEFAULT_VIEW_GLARE) }
-    var preflashExposure by remember { mutableStateOf(0f) }
-    var preflashM by remember { mutableStateOf(0f) }
-    var preflashY by remember { mutableStateOf(0f) }
-    var filtrationM by remember { mutableStateOf(0f) }
-    var filtrationY by remember { mutableStateOf(0f) }
-    var diffusionStrength by remember { mutableStateOf(0f) }
-    var diffusionFamily by remember { mutableIntStateOf(0) }
-    var diffusionSize by remember { mutableStateOf(1f) }
-    var diffusionWarmth by remember { mutableStateOf(0f) }
-    var paperIndex by remember { mutableIntStateOf(0) }
+    var printExpEv by remember { mutableStateOf(saved?.printExposureCompensationEv ?: 0f) }
+    var autoPrint by remember { mutableStateOf(saved?.autoPrintExposure ?: true) }
+    var scatterScale by remember { mutableStateOf(saved?.scatterScale ?: 1f) }
+    var halationSize by remember { mutableStateOf(saved?.halationSize ?: 1f) }
+    var boostScale by remember { mutableStateOf(saved?.boostScale ?: 1f) }
+    var grainSize by remember { mutableStateOf(saved?.grainSize ?: 1f) }
+    var dirAmount by remember { mutableStateOf(saved?.dirAmount ?: 1f) }
+    var dirSpread by remember { mutableStateOf(saved?.dirSpread ?: 1f) }
+    var unsharpScale by remember { mutableStateOf(saved?.unsharpScale ?: 1f) }
+    var bwCorrection by remember { mutableStateOf(saved?.bwCorrection ?: true) }
+    var printGamma by remember { mutableStateOf(saved?.printGamma ?: 1f) }
+    var printGammaR by remember { mutableStateOf(saved?.printGammaR ?: 1f) }
+    var printGammaG by remember { mutableStateOf(saved?.printGammaG ?: 1f) }
+    var printGammaB by remember { mutableStateOf(saved?.printGammaB ?: 1f) }
+    var lensBlurUm by remember { mutableStateOf(saved?.lensBlurUm ?: 0f) }
+    var scannerBlurUm by remember { mutableStateOf(saved?.scannerBlurUm ?: 0f) }
+    var viewGlare by remember { mutableStateOf(saved?.viewGlare ?: DEFAULT_VIEW_GLARE) }
+    var preflashExposure by remember { mutableStateOf(saved?.preflashExposure ?: 0f) }
+    var preflashM by remember { mutableStateOf(saved?.preflashM ?: 0f) }
+    var preflashY by remember { mutableStateOf(saved?.preflashY ?: 0f) }
+    var filtrationM by remember { mutableStateOf(saved?.filtrationM ?: 0f) }
+    var filtrationY by remember { mutableStateOf(saved?.filtrationY ?: 0f) }
+    var diffusionStrength by remember { mutableStateOf(saved?.diffusionStrength ?: 0f) }
+    var diffusionFamily by remember { mutableIntStateOf(saved?.diffusionFamily ?: 0) }
+    var diffusionSize by remember { mutableStateOf(saved?.diffusionSize ?: 1f) }
+    var diffusionWarmth by remember { mutableStateOf(saved?.diffusionWarmth ?: 0f) }
+    var paperIndex by remember {
+        mutableIntStateOf(
+            saved?.paperProfileId
+                ?.takeIf { it.isNotBlank() }
+                ?.let { pid -> selected.paperOptions().indexOf(pid) }
+                ?.takeIf { it >= 0 } ?: 0
+        )
+    }
     val evAnnounced = when {
         ev > 0.01f -> "Exposure compensation, plus ${"%.1f".format(ev)}"
         ev < -0.01f -> "Exposure compensation, minus ${"%.1f".format(-ev)}"
@@ -1298,6 +1353,49 @@ private fun RedevelopSheet(
                                 .height(52.dp)
                                 .clickable {
                                     CrashReporter.diag(ctx, "sheet: Develop tap")
+                                    val paperPid = selected.paperOptions().getOrNull(paperIndex) ?: selected.paperProfileId ?: ""
+                                    // Remember every slider/value for this photo so if the
+                                    // output is off, re-opening the sheet shows what was used.
+                                    Prefs.saveRedevelopState(
+                                        ctx, photoKey,
+                                        Prefs.RedevelopState(
+                                            filmProfileId = selected.profileId,
+                                            ev = ev,
+                                            gamut = gamutIndex,
+                                            rotationIndex = rotationIndex,
+                                            paperProfileId = paperPid,
+                                            halationScale = halationScale,
+                                            grainScale = grainScale,
+                                            bloomScale = bloomScale,
+                                            caScale = caScale,
+                                            printExposureCompensationEv = printExpEv,
+                                            autoPrintExposure = autoPrint,
+                                            scatterScale = scatterScale,
+                                            halationSize = halationSize,
+                                            boostScale = boostScale,
+                                            grainSize = grainSize,
+                                            dirAmount = dirAmount,
+                                            dirSpread = dirSpread,
+                                            unsharpScale = unsharpScale,
+                                            bwCorrection = bwCorrection,
+                                            printGamma = printGamma,
+                                            printGammaR = printGammaR,
+                                            printGammaG = printGammaG,
+                                            printGammaB = printGammaB,
+                                            lensBlurUm = lensBlurUm,
+                                            scannerBlurUm = scannerBlurUm,
+                                            viewGlare = viewGlare,
+                                            preflashExposure = preflashExposure,
+                                            preflashM = preflashM,
+                                            preflashY = preflashY,
+                                            filtrationM = filtrationM,
+                                            filtrationY = filtrationY,
+                                            diffusionStrength = diffusionStrength,
+                                            diffusionFamily = diffusionFamily,
+                                            diffusionSize = diffusionSize,
+                                            diffusionWarmth = diffusionWarmth,
+                                        ),
+                                    )
                                     onDevelop(
                                         selected, ev, gamutIndex,
                                         if (rotationIndex == 0) -1 else (rotationIndex - 1) * 90,
@@ -1332,7 +1430,7 @@ private fun RedevelopSheet(
                                             diffusionFamily = diffusionFamily,
                                             diffusionSize = diffusionSize,
                                             diffusionWarmth = diffusionWarmth,
-                                            paperProfileId = selected.paperOptions().getOrNull(paperIndex) ?: selected.paperProfileId ?: "",
+                                            paperProfileId = paperPid,
                                         ),
                                     )
                                 }

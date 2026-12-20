@@ -178,9 +178,12 @@ object MediaSaver {
         zoomRatio: Float = 1f,
         evCompensationEv: Float = 0f,
         jpegQuality: Int = 95,
+        replaceUri: Uri? = null,
     ): Uri {
         val img = readRgbFile(rgbFile)
         val bmp = toBitmap(img)
+        val outW = bmp.width
+        val outH = bmp.height
         // Encode + tag in a real temp file, THEN copy into MediaStore. The previous
         // implementation tagged the JPEG through a ContentResolver "rw" file descriptor
         // and swallowed the exception, so on devices whose provider returns a read-only
@@ -219,6 +222,29 @@ object MediaSaver {
             val evNum = kotlin.math.round(evCompensationEv * 100f).toInt()
             exif.setAttribute("ExposureBiasValue", "$evNum/100")
             exif.saveAttributes()
+
+            // In-place re-develop: overwrite the current photo's bytes through its
+            // existing MediaStore row (same URI, same DATE_ADDED -> no duplicate in
+            // Roll). Update DATE_MODIFIED/WIDTH/HEIGHT so cached thumbnails and Roll
+            // aspect ratios refresh. Never falls back to inserting a second row.
+            if (replaceUri != null) {
+                try {
+                    context.contentResolver.openOutputStream(replaceUri, "wt")?.use { out ->
+                        staged.inputStream().use { it.copyTo(out) }
+                    } ?: error("cannot open existing photo for overwrite")
+                    val patch = ContentValues().apply {
+                        // Current time (not the capture epoch) so MediaStore's
+                        // thumbnail/generation cache invalidates on every re-develop.
+                        put(MediaStore.Images.Media.DATE_MODIFIED, System.currentTimeMillis() / 1000)
+                        put(MediaStore.Images.Media.WIDTH, outW)
+                        put(MediaStore.Images.Media.HEIGHT, outH)
+                    }
+                    runCatching { context.contentResolver.update(replaceUri, patch, null, null) }
+                    return replaceUri
+                } catch (e: Exception) {
+                    error("in-place update failed: ${e.javaClass.simpleName}: ${e.message}")
+                }
+            }
 
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, displayName)

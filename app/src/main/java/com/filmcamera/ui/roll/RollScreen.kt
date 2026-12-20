@@ -100,6 +100,9 @@ data class PendingJobUi(
     val running: Boolean,
     /** True for Viewer re-develop jobs (tile shows the re-develop glyph). */
     val isRedevelop: Boolean = false,
+    /** Non-null for in-place re-develop jobs: the photo already has a Roll tile,
+     *  so no extra pending tile is shown; the existing tile refreshes on finish. */
+    val targetUri: String? = null,
 )
 
 fun parseFilmLabel(description: String?): String? =
@@ -177,9 +180,9 @@ fun latestThumbUri(context: android.content.Context): Uri? =
     queryPhotos(context).firstOrNull()?.uri
 
 @Composable
-fun loadThumbnail(uri: Uri, w: Int = 480, h: Int = 480): Bitmap? {
+fun loadThumbnail(uri: Uri, w: Int = 480, h: Int = 480, refreshKey: Int = 0): Bitmap? {
     val context = LocalContext.current
-    val state by produceState<Bitmap?>(initialValue = null, uri, w, h) {
+    val state by produceState<Bitmap?>(initialValue = null, uri, w, h, refreshKey) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 if (android.os.Build.VERSION.SDK_INT >= 29) {
@@ -326,7 +329,9 @@ fun RollScreen(
                     if (pendingJobs.isNotEmpty()) {
                         // One tile per queued/running job (oldest first), each with its own
                         // progress: the running job shows real progress, queued jobs sit at 0.
-                        itemsIndexed(pendingJobs, key = { _, job -> job.id }) { _, job ->
+                        // In-place re-develop jobs target an existing photo tile (hidden here).
+                        val visiblePending = pendingJobs.filter { it.targetUri.isNullOrEmpty() }
+                        itemsIndexed(visiblePending, key = { _, job -> job.id }) { _, job ->
                             Box(
                                 modifier = Modifier.aspectRatio(0.75f)
                                     .clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
@@ -356,7 +361,7 @@ fun RollScreen(
                         }
                     }
                         itemsIndexed(photos, key = { _, p -> p.uri.toString() }) { index, photo ->
-                            val bmp = loadThumbnail(photo.uri, 800, 800)
+                            val bmp = loadThumbnail(photo.uri, 800, 800, reloadTick)
                             val isSel = photo.uri in selected
                             val filmEntry = remember(photo.filmLabel) {
                                 Film.entries.firstOrNull { it.label == photo.filmLabel }
@@ -454,7 +459,10 @@ fun RollScreen(
                             val toDelete = selected
                             selected = emptySet()
                             scope.launch(Dispatchers.IO) {
-                                toDelete.forEach { context.contentResolver.delete(it, null, null) }
+                                toDelete.forEach {
+                                    context.contentResolver.delete(it, null, null)
+                                    Prefs.removeRedevelopState(context, it.toString())
+                                }
                                 reloadTick++
                             }
                         }) { Text(stringResource(R.string.delete), color = FilmTokens.Error) }
