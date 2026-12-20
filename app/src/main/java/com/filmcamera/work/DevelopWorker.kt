@@ -14,6 +14,7 @@ import com.filmcamera.data.Prefs
 import com.filmcamera.diagnostics.CrashReporter
 import com.filmcamera.domain.Exposure
 import com.filmcamera.domain.Film
+import com.filmcamera.engine.DEFAULT_VIEW_GLARE
 import com.filmcamera.engine.DevelopRequest
 import com.filmcamera.engine.EngineNotBakedException
 import com.filmcamera.engine.EngineParams
@@ -82,7 +83,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val printGammaB = inputData.getFloat(KEY_PRINT_GAMMA_B, 1f)
         val lensBlurUm = inputData.getFloat(KEY_LENS_BLUR, 0f)
         val scannerBlurUm = inputData.getFloat(KEY_SCANNER_BLUR, 0f)
-        val viewGlare = inputData.getFloat(KEY_VIEW_GLARE, 0f)
+        val viewGlare = inputData.getFloat(KEY_VIEW_GLARE, DEFAULT_VIEW_GLARE)
         val preflashExposure = inputData.getFloat(KEY_PREFLASH, 0f)
         val preflashM = inputData.getFloat(KEY_PREFLASH_M, 0f)
         val preflashY = inputData.getFloat(KEY_PREFLASH_Y, 0f)
@@ -388,7 +389,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 ?.removePrefix("frame:")
                 ?.toIntOrNull()
 
-        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = 1f, grainScale: Float = 1f, bloomScale: Float = 0f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = 1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = 1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = 1f, printGammaR: Float = 1f, printGammaG: Float = 1f, printGammaB: Float = 1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = 0f, viewGlare: Float = 0f, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, paperProfileId: String = "") {
+        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = 1f, grainScale: Float = 1f, bloomScale: Float = 0f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = 1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = 1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = 1f, printGammaR: Float = 1f, printGammaG: Float = 1f, printGammaB: Float = 1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = 0f, viewGlare: Float = DEFAULT_VIEW_GLARE, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, paperProfileId: String = "") {
             val jobKey = "${dng.absolutePath}|$frame|${System.nanoTime()}"
             val data = workDataOf(
                 KEY_DNG_PATH to dng.absolutePath,

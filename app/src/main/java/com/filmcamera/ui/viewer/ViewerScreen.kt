@@ -89,6 +89,7 @@ import com.filmcamera.data.Prefs
 import com.filmcamera.domain.Exposure
 import com.filmcamera.domain.Film
 import com.filmcamera.domain.FilmPath
+import com.filmcamera.engine.DEFAULT_VIEW_GLARE
 import com.filmcamera.engine.NativeFilmEngine
 import com.filmcamera.engine.OutputGamut
 import com.filmcamera.ui.GlassColor
@@ -832,7 +833,7 @@ data class RedevelopTweaks(
     val printGammaB: Float = 1f,
     val lensBlurUm: Float = 0f,
     val scannerBlurUm: Float = 0f,
-    val viewGlare: Float = 0f,
+    val viewGlare: Float = DEFAULT_VIEW_GLARE,
     val preflashExposure: Float = 0f,
     val preflashM: Float = 0f,
     val preflashY: Float = 0f,
@@ -889,7 +890,7 @@ private fun RedevelopSheet(
     var printGammaB by remember { mutableStateOf(1f) }
     var lensBlurUm by remember { mutableStateOf(0f) }
     var scannerBlurUm by remember { mutableStateOf(0f) }
-    var viewGlare by remember { mutableStateOf(0f) }
+    var viewGlare by remember { mutableStateOf(DEFAULT_VIEW_GLARE) }
     var preflashExposure by remember { mutableStateOf(0f) }
     var preflashM by remember { mutableStateOf(0f) }
     var preflashY by remember { mutableStateOf(0f) }
@@ -953,7 +954,7 @@ private fun RedevelopSheet(
     if (preflashExposure != 0f) printChanges += "Preflash ${"%.2f".format(preflashExposure)}"
     if (preflashM != 0f) printChanges += "Preflash M ${preflashM.toInt()} CC"
     if (preflashY != 0f) printChanges += "Preflash Y ${preflashY.toInt()} CC"
-    if (viewGlare != 0f) printChanges += "Glare ${(viewGlare * 100).toInt()}%"
+    if (abs(viewGlare - DEFAULT_VIEW_GLARE) > 1e-4f) printChanges += "Veil ${String.format(Locale.US, "%.1f", viewGlare * 100)}%"
     val opticsChanges = mutableListOf<String>()
     if (lensBlurUm != 0f) opticsChanges += "Lens blur ${lensBlurUm.toInt()} µm"
     if (scannerBlurUm != 0f) opticsChanges += "Scanner blur ${scannerBlurUm.toInt()} µm"
@@ -1227,8 +1228,8 @@ private fun RedevelopSheet(
                                 RedevelopLabelRow("Preflash yellow", "${preflashY.toInt()} CC")
                                 RedevelopRangeSlider(preflashY, -100f, 100f, 200, { preflashY = it }, accent, Prefs.haptics, "Preflash yellow ${preflashY.toInt()} CC")
                                 RedevelopGroupLabel("Scan")
-                                RedevelopLabelRow("Viewing glare", "${(viewGlare * 100).toInt()}%")
-                                RedevelopRangeSlider(viewGlare, 0f, 0.1f, 50, { viewGlare = it }, accent, Prefs.haptics, "Viewing glare ${(viewGlare * 100).toInt()} percent")
+                                RedevelopLabelRow("Veiling glare", String.format(Locale.US, "%.1f%%", viewGlare * 100))
+                                RedevelopRangeSlider(viewGlare, 0f, 0.02f, 20, { viewGlare = it }, accent, Prefs.haptics, String.format(Locale.US, "Veiling glare %.1f percent", viewGlare * 100))
                             }
                             Spacer(Modifier.height(10.dp))
                         }

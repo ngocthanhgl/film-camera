@@ -549,6 +549,20 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     });
   }
 
+  // Veiling glare (print path only; reference scanning order: after B/W
+  // correction, before scanner blur/unsharp). A constant neutral veil in
+  // linear ProPhoto (reference add_glare adds percent/100 * view illuminant
+  // with Y=1, equal RGB in linear ProPhoto; its spatial lognormal variation
+  // is disabled under lut_mode, so the deterministic mean is used here).
+  // Default 0.4% lifts the black floor to sRGB ~14 like a real scan; 0 = off.
+  if (!pack.positive && prm.viewGlare > 0.f) {
+    const float veil = prm.viewGlare;
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      const size_t rowElems = (size_t)img.w * 3;
+      for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] += veil;
+    });
+  }
+
   // Scanner lens blur (post-print optics of the scanner), then unsharp.
   if (prm.scannerBlurUm > 0.f) {
     float sigPx = prm.scannerBlurUm / pixelSizeUm;
@@ -564,19 +578,6 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     Image3 sharp(img.w, img.h);
     unsharpMask(img, sharp, pack.f[75], pack.f[76] * prm.unsharpScale);
     img.px.swap(sharp.px);
-  }
-  // Viewing glare (print surface only, Path N): a fraction of a widely blurred
-  // copy veils the image, lifting blacks — approximation of the upstream
-  // glare model (see VERIFY). Off unless the re-develop slider asks for it.
-  if (!pack.positive && prm.viewGlare > 0.f) {
-    Image3 blurred(img.w, img.h);
-    float sigPx = 24.f / pixelSizeUm;
-    float sig[3] = {sigPx, sigPx, sigPx};
-    gaussianFilter(img, blurred, sig);
-    parallelBlocks(img.h, [&](int y0, int y1) {
-      const size_t rowElems = (size_t)img.w * 3;
-      for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] += prm.viewGlare * blurred.px[i];
-    });
   }
   progress(0.90f);
   }

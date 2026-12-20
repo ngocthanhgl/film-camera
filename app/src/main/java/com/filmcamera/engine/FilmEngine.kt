@@ -17,6 +17,9 @@ import java.io.File
 
 enum class OutputGamut { SRGB, DISPLAY_P3 }
 
+/** Default veiling glare: neutral linear ProPhoto veil on Path N prints (0.4%). */
+const val DEFAULT_VIEW_GLARE = 0.004f
+
 /** Per-film runtime scalars — deliberately OUTSIDE baked tables (spec §8.2). */
 data class EngineParams(
     val film: Film,
@@ -62,8 +65,8 @@ data class EngineParams(
     val lensBlurUm: Float = 0f,
     /** Scanner lens blur sigma in µm (0 = off). */
     val scannerBlurUm: Float = 0f,
-    /** Viewing glare fraction added from a blurred copy (Path N; 0 = off). */
-    val viewGlare: Float = 0f,
+    /** Veiling glare: constant neutral linear veil added after the print B/W correction (Path N only; 0 = off, default 0.4% lifts blacks like a real scan). */
+    val viewGlare: Float = DEFAULT_VIEW_GLARE,
     /** Paper preflash exposure (linear, relative mid-grey ≈1; 0 = off; Path N). */
     val preflashExposure: Float = 0f,
     /** Preflash filtration shifts in CC units (Path N). */

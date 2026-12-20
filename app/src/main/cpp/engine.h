@@ -4,6 +4,9 @@
 
 namespace fc {
 
+/** Default veiling glare (linear ProPhoto veil, Path N prints; 0.4%). */
+inline constexpr float kDefaultViewGlare = 0.004f;
+
 struct EngineParams {
   float filmEv = 0.f;
   float appliedAeBiasEv = -0.3f;
@@ -31,7 +34,10 @@ struct EngineParams {
   float printGammaR = 1.f, printGammaG = 1.f, printGammaB = 1.f;
   float lensBlurUm = 0.f;
   float scannerBlurUm = 0.f;
-  float viewGlare = 0.f;
+  /** Veiling glare added as a constant neutral veil in linear ProPhoto after
+   *  B/W correction (Path N only; reference add_glare mean = percent/100,
+   *  default 0.4% lifts the black floor like a real scan; 0 = off). */
+  float viewGlare = kDefaultViewGlare;
   float preflashExposure = 0.f;
   float preflashM = 0.f, preflashY = 0.f;
   float filtrationM = 0.f, filtrationY = 0.f;

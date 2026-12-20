@@ -3,6 +3,7 @@ package com.filmcamera.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.filmcamera.domain.Exposure
+import com.filmcamera.engine.DEFAULT_VIEW_GLARE
 import org.json.JSONObject
 import java.io.File
 
@@ -250,7 +251,7 @@ object Prefs {
         val printGammaB: Float = 1f,
         val lensBlurUm: Float = 0f,
         val scannerBlurUm: Float = 0f,
-        val viewGlare: Float = 0f,
+        val viewGlare: Float = DEFAULT_VIEW_GLARE,
         val preflashExposure: Float = 0f,
         val preflashM: Float = 0f,
         val preflashY: Float = 0f,
@@ -306,7 +307,7 @@ object Prefs {
                 printGammaB = o.optDouble("printGammaB", 1.0).toFloat(),
                 lensBlurUm = o.optDouble("lensBlurUm", 0.0).toFloat(),
                 scannerBlurUm = o.optDouble("scannerBlurUm", 0.0).toFloat(),
-                viewGlare = o.optDouble("viewGlare", 0.0).toFloat(),
+                viewGlare = o.optDouble("viewGlare", DEFAULT_VIEW_GLARE.toDouble()).toFloat(),
                 preflashExposure = o.optDouble("preflashExposure", 0.0).toFloat(),
                 preflashM = o.optDouble("preflashM", 0.0).toFloat(),
                 preflashY = o.optDouble("preflashY", 0.0).toFloat(),
