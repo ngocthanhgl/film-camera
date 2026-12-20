@@ -535,13 +535,13 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       const size_t i = ((size_t)y * img.w + x) * 3;
       float Y = wy0 * img.px[i] + wy1 * img.px[i + 1] + wy2 * img.px[i + 2];
       float scaled = m * Y + q;
-      // Soft white shoulder instead of hard clip(mY+q,0,1): the hard clip made
-      // develop EV > ~0.15 EV saturate to a flat pink-ish white (owner report).
-      // For values above the white level, compress gently toward 1 while preserving
-      // relative channel differences (no hue flip). 1.0 is still diffuse white.
-      float Yc;
-      if (scaled <= 1.f) Yc = std::max(scaled, 0.f);
-      else Yc = 1.f + (scaled - 1.f) / (1.f + (scaled - 1.f));  // x/(1+x): 2->1.5, 4->1.75
+      // Reference black_white_xyz_correction: clip to [0,1] after the affine
+      // map (spec §8.4). The baked m/q already maps paper white to sRGB ~0.95
+      // encoded (linear ~0.89), leaving ~13 code values of highlight headroom
+      // so the film/paper shoulder rolls off instead of clipping flat to 255.
+      // (The old >1 "soft shoulder" returned values above 1.0, which encodeByte
+      // clamped — it never prevented clipping; beta.6 highlight-blow report.)
+      float Yc = std::clamp(scaled, 0.f, 1.f);
       float s = Yc / (Y + 1e-10f);
       if (Y <= 0.f) s = 0.f;
       img.px[i] *= s; img.px[i + 1] *= s; img.px[i + 2] *= s;

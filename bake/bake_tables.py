@@ -8,11 +8,14 @@ scanner B/W corrections off, unsharp off). Runtime scalars ship in scalars.json.
 
 Working space is LINEAR ProPhoto RGB end-to-end (LUT-A input and LUT-C/C' output):
 one pack serves both sRGB and Display P3 encodes (runtime converts at save).
-B/W-point scalars (m/q) map the BAKED scan-path endpoints onto the linear
-white/black targets (1.0 / 0.0) as a per-pixel Y scalar at runtime (scaling
-XYZ == scaling linear RGB):
+B/W-point scalars (m/q) map the BAKED scan-path endpoints onto linear
+white/black targets as a per-pixel Y scalar at runtime (scaling XYZ == scaling
+linear RGB):
   Path N: paper curve d_min (white) / d_max (black) -> cmy_print -> rgb_out
+          targets sRGB-encoded 0.95 white / 0.01 black (linear 0.8900 / 0.000774;
+          spec §8.4 diffuse white 235-245, leaves 255 highlight headroom)
   Path P: film density 0 (white) / film curve d_max (black) -> cmy_film -> rgb_out
+          targets linear 1.0 / 0.0 (slides clip honestly)
 (The reference service's non-lut y_white/y_black include print-exposure
 compensation that lut_mode disables, so they only reached ~0.84 linear / ~236
 sRGB on the baked path — see docs/VERIFY.md.) Filming exposure factor for
@@ -111,10 +114,24 @@ def compute_bw_scalars(film_id: str, print_id: str | None, positive: bool):
     and black through the same lut_mode taps that produce LUT-C / LUT-C':
       Path N: cmy_print = paper curve d_min (paper white) / d_max (max black)
       Path P: cmy_film  = 0 (clear film white) / film curve d_max (max density)
-    Y is linear ProPhoto luminance. Targets: white_level=1.0 (sRGB 255),
-    black_level=0.0 (no sRGB decoding needed). The filming exposure correction
-    (Path P) still comes from the reference ColorReferenceService."""
+    Y is linear ProPhoto luminance. Targets:
+      Path N: paper white -> sRGB 0.95 encoded (linear 0.8900, ~242 8-bit),
+              paper black -> sRGB 0.01 encoded (linear 0.000774, ~2 8-bit).
+              This is the spec §8.4 diffuse-white range (235-245) and leaves
+              highlight headroom below 255 so the baked film/paper shoulder
+              is not crushed into the top code values (mapping paper white to
+              1.0 clips all bright skies/walls flat to 255; beta.4 report).
+              The 0.4% runtime veiling glare then lifts the black floor to
+              ~15 and adds ~1-2 code values to highlights.
+      Path P: clear film white -> 1.0 / max density -> 0.0 (slides clip
+              honestly by design; unchanged).
+    The filming exposure correction (Path P) still comes from the reference
+    ColorReferenceService."""
     import numpy as np
+
+    def srgb_decode_encoded(v: float) -> float:
+        """Linear-light value of an sRGB-encoded level (IEC 61966-2-1 EOTF)."""
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
 
     pipeline, params = make_pipeline(film_id, print_id, positive, lut_mode=True)
     if positive:
@@ -130,7 +147,12 @@ def compute_bw_scalars(film_id: str, print_id: str | None, positive: bool):
     y_row = prophoto_y_row()
     y_white = float(np.dot(y_row, rgb[0]))
     y_black = float(np.dot(y_row, rgb[1]))
-    white_level, black_level = 1.0, 0.0
+    if positive:
+        white_level, black_level = 1.0, 0.0
+        target_desc = "linear white/black 1.0/0.0 (Path P clear film / max density)"
+    else:
+        white_level, black_level = srgb_decode_encoded(0.95), srgb_decode_encoded(0.01)
+        target_desc = "linear white/black 0.8900/0.000774 (sRGB-encoded 0.95/0.01; Path N paper white/black)"
     m = (white_level - black_level) / (y_white - y_black + 1e-10)
     q = black_level - m * y_black
 
@@ -156,8 +178,8 @@ def compute_bw_scalars(film_id: str, print_id: str | None, positive: bool):
     return {"enabled": True, "white_level": white_level, "black_level": black_level,
             "y_black": y_black, "y_white": y_white, "m": m, "q": q,
             "filming_exposure_factor": filming_factor,
-            "calibration": "baked scan-path endpoints (lut_mode taps) vs linear white/black 1.0/0.0",
-            "note": "Runtime: Ycorr=clamp(m*Y+q,0,1) (soft-shouldered above 1); scale=Ycorr/max(Y,1e-10) applied to linear RGB (== XYZ scaling). Filming factor multiplies linear layer raw before log10 (Path P)."}
+            "calibration": f"baked scan-path endpoints (lut_mode taps) vs {target_desc}",
+            "note": "Runtime: Ycorr=clamp(m*Y+q,0,1) (reference clip); scale=Ycorr/max(Y,1e-10) applied to linear RGB (== XYZ scaling). Filming factor multiplies linear layer raw before log10 (Path P)."}
 
 
 def compute_print_factors(film_id: str, print_id: str) -> list[float]:

@@ -259,7 +259,7 @@ Rules:
 ### 8.4 Exposure model [DECISION]
 
 - Film exposure compensation `film_ev` defaults to **0** (box speed), with an optional per-film default offset found during calibration.
-- The engine's highlights sit on the film and paper shoulders and do not hit 100% white or black by default. [SRC] For a finished JPEG, tune the scanner's **post-compression scale** and white/black points per film so diffuse white lands at a print-like level (start by targeting about 235–245 in 8-bit for a white reflector) and blacks are not crushed. Use *highlight boost* so clipped sensor highlights still glow into halation. These numbers are starting points. **[VERIFY visually per film.]**
+- The engine's highlights sit on the film and paper shoulders and do not hit 100% white or black by default. [SRC] For a finished JPEG, tune the scanner's **post-compression scale** and white/black points per film so diffuse white lands at a print-like level (start by targeting about 235–245 in 8-bit for a white reflector) and blacks are not crushed. Use *highlight boost* so clipped sensor highlights still glow into halation. These numbers are starting points. **[VERIFY visually per film.]** The runtime calibration follows this for Path N: paper white maps to sRGB 0.95 encoded (linear 0.890, ~242–243 8-bit) and paper black to sRGB 0.01 encoded, leaving highlight headroom below 255; Path P maps clear film to linear 1.0 so slide highlights clip honestly.
 - For Classic Chrome the white and black points are corrected automatically by the reference, so tune `film_ev` first, then the *pre-compression boost* and *post-compression scale*. [SRC]
 
 ---
