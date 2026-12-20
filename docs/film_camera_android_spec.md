@@ -167,7 +167,7 @@ val imageCapture = ImageCapture.Builder().setOutputFormat(OUTPUT_FORMAT_RAW).bui
 
 ### 6.2 Metadata the develop stage needs
 
-If you write DNG with `DngCreator`, the standard tags are filled from `CameraCharacteristics` and `CaptureResult`. Android recommends enabling the lens shading map for best DNG quality. [SRC] Request `STATISTICS_LENS_SHADING_MAP_MODE_ON`.
+If you write DNG with `DngCreator`, the standard tags are filled from `CameraCharacteristics` and `CaptureResult`. Android recommends enabling the lens shading map for best DNG quality. [SRC] Request `STATISTICS_LENS_SHADING_MAP_MODE_ON` together with a supported non-OFF `SHADING_MODE` (the map is identity when shading is OFF); the Camera2 controller saves the returned `STATISTICS_LENS_SHADING_CORRECTION_MAP` as a `.lsm` sidecar next to the DNG for the native develop stage.
 
 If you handle raw buffers yourself, you need:
 
@@ -189,7 +189,7 @@ Film has far more highlight latitude than a phone sensor, and the film shoulder 
 Run these steps in order, in float16 or float32:
 
 1. **Levels:** `lin = (raw - black[ch]) / (white - black[ch])` per CFA channel, using dynamic levels when present.
-2. **Lens shading:** apply the lens shading map (upsampled to sensor size) when `SENSOR_INFO_LENS_SHADING_APPLIED` is false. Otherwise apply only the residual map reported.
+2. **Lens shading:** apply the captured shading map (bilinearly upsampled over the active pixel array, per CFA channel [R, Geven, Godd, B]) to the raw mosaic after levels. Apply the reported map regardless of `SENSOR_INFO_LENS_SHADING_APPLIED`: it is the complete map when false and the residual map when true (Camera2 docs). [SRC]
 3. **Hot/defective pixels:** use the hot-pixel map or median correction.
 4. **Multi-frame merge** (v2+).
 5. **White balance:** default **as-shot** (AWB neutral point) [DECISION]. Make it a setting. A "film-honest" mode (fixed daylight WB, letting the film and print stage respond) is a later experiment. spektrafilm's own RAW importer offers as-shot, daylight, tungsten and custom white balance. [SRC]

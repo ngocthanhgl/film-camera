@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -125,6 +126,73 @@ void applyPredictor(std::vector<uint16_t>& data, int width, int rows, int predic
         }
       }
   });
+}
+
+// --- Lens shading map sidecar (Camera2 STATISTICS_LENS_SHADING_CORRECTION_MAP) ---
+// Written by Camera2Controller as `frame_####.lsm` next to the DNG: magic "FLSM",
+// int32 version=1, int32 cols (N), int32 rows (M), all big-endian, then rows*cols*4
+// big-endian float32 gains row-major per sample [R, Geven, Godd, B]. The map spans
+// the whole active pixel array (unaffected by crop); sample (x,y) sits at pixel
+// ((W-1)/(N-1)*x, (H-1)/(M-1)*y), bilinearly interpolated. Missing/corrupt map is
+// non-fatal: the DNG still develops unchanged (no shading correction).
+struct LensShading {
+  int cols = 0, rows = 0;
+  std::vector<float> gains;  // rows*cols*4, order R, Geven, Godd, B
+  bool valid = false;
+};
+
+uint32_t rd32be(const std::vector<uint8_t>& b, size_t o) {
+  return ((uint32_t)b[o] << 24) | ((uint32_t)b[o + 1] << 16) | ((uint32_t)b[o + 2] << 8) | (uint32_t)b[o + 3];
+}
+float rdF32be(const std::vector<uint8_t>& b, size_t o) {
+  uint32_t u = rd32be(b, o);
+  float f;
+  std::memcpy(&f, &u, 4);
+  return f;
+}
+
+LensShading loadLensShading(const std::string& dngPath) {
+  LensShading m;
+  std::string lsmPath;
+  if (dngPath.size() > 4 && dngPath.compare(dngPath.size() - 4, 4, ".dng") == 0)
+    lsmPath = dngPath.substr(0, dngPath.size() - 4) + ".lsm";
+  else
+    return m;
+  std::ifstream in(lsmPath, std::ios::binary);
+  if (!in) return m;
+  std::vector<uint8_t> buf((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (buf.size() < 16) return m;
+  if (!(buf[0] == 'F' && buf[1] == 'L' && buf[2] == 'S' && buf[3] == 'M')) return m;
+  if (rd32be(buf, 4) != 1) return m;
+  uint32_t cols = rd32be(buf, 8), rows = rd32be(buf, 12);
+  if (cols == 0 || rows == 0 || cols > 256 || rows > 256) return m;
+  size_t count = (size_t)cols * rows * 4;
+  if (buf.size() != 16 + count * 4) return m;
+  std::vector<float> gains(count);
+  for (size_t i = 0; i < count; ++i) {
+    float g = rdF32be(buf, 16 + i * 4);
+    if (!std::isfinite(g) || g <= 0.f) return LensShading{};
+    gains[i] = std::min(g, 64.f);
+  }
+  m.gains = std::move(gains);
+  m.cols = (int)cols;
+  m.rows = (int)rows;
+  m.valid = true;
+  return m;
+}
+
+float sampleLensShading(const LensShading& m, int chan, float u, float v) {
+  u = std::clamp(u, 0.f, (float)(m.cols - 1));
+  v = std::clamp(v, 0.f, (float)(m.rows - 1));
+  int x0 = (int)u, y0 = (int)v;
+  int x1 = std::min(x0 + 1, m.cols - 1), y1 = std::min(y0 + 1, m.rows - 1);
+  float fx = u - (float)x0, fy = v - (float)y0;
+  auto at = [&](int x, int y) -> float {
+    return m.gains[((size_t)y * m.cols + x) * 4 + chan];
+  };
+  float top = at(x0, y0) * (1.f - fx) + at(x1, y0) * fx;
+  float bot = at(x0, y1) * (1.f - fx) + at(x1, y1) * fx;
+  return top * (1.f - fy) + bot * fy;
 }
 
 }  // namespace
@@ -482,6 +550,25 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
     }
   }
 
+  // --- Lens shading correction (spec §7 step 2, after levels, before WB/demosaic) ---
+  // Apply the Camera2 map regardless of SENSOR_INFO_LENS_SHADING_APPLIED: complete
+  // gains when false, residual gains when true (Camera2 docs). Runs after the CFA
+  // phase fix so per-channel gains target the true R/G/B mosaic sites.
+  LensShading lsm = loadLensShading(path);
+  if (lsm.valid) {
+    const float ux = cw > 1 ? (float)(lsm.cols - 1) / (float)(cw - 1) : 0.f;
+    const float vy = ch > 1 ? (float)(lsm.rows - 1) / (float)(ch - 1) : 0.f;
+    parallelBlocks(ch, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < cw; ++x) {
+          int c = colorAt(x, y);
+          // [R, Geven, Godd, B]; green even/odd by active-array row parity.
+          int chan = c == 0 ? 0 : c == 2 ? 3 : ((y & 1) == 0 ? 1 : 2);
+          plane[(size_t)y * cw + x] *= sampleLensShading(lsm, chan, (float)x * ux, (float)y * vy);
+        }
+    });
+  }
+
   // --- Bilinear demosaic (on cropped plane, pattern offset by active origin) ---
   auto P2 = [&](int x, int y) -> float {
     x = std::clamp(x, 0, cw - 1); y = std::clamp(y, 0, ch - 1);
@@ -625,20 +712,35 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
     cfaCostDeclared = std::isfinite(cfaCostDeclared) ? cfaCostDeclared : -1.f;
     cfaCostUsed = std::isfinite(cfaCostUsed) ? cfaCostUsed : -1.f;
     cfaGreenRatio = std::isfinite(cfaGreenRatio) ? cfaGreenRatio : 0.f;
-    char buf[1280];
+    float lsmMin = 1.f, lsmMax = 1.f, lsmCenterR = 1.f, lsmCornerR = 1.f;
+    if (lsm.valid) {
+      lsmMin = lsm.gains[0];
+      lsmMax = lsm.gains[0];
+      for (float g : lsm.gains) { lsmMin = std::min(lsmMin, g); lsmMax = std::max(lsmMax, g); }
+      lsmCornerR = sampleLensShading(lsm, 0, 0.f, 0.f);
+      lsmCenterR = sampleLensShading(lsm, 0, (lsm.cols - 1) * 0.5f, (lsm.rows - 1) * 0.5f);
+    }
+    lsmMin = std::isfinite(lsmMin) ? lsmMin : 1.f;
+    lsmMax = std::isfinite(lsmMax) ? lsmMax : 1.f;
+    lsmCenterR = std::isfinite(lsmCenterR) ? lsmCenterR : 1.f;
+    lsmCornerR = std::isfinite(lsmCornerR) ? lsmCornerR : 1.f;
+    char buf[1600];
     std::snprintf(buf, sizeof(buf),
         "{\"orientation\":%d,\"haveFM1\":%d,\"haveFM2\":%d,\"haveCM1\":%d,\"haveCM2\":%d,"
         "\"illum1\":%d,\"illum2\":%d,\"interpW\":%.4f,"
         "\"neutral\":[%.4f,%.4f,%.4f],\"gains\":[%.4f,%.4f,%.4f],"
         "\"black\":[%.3f,%.3f,%.3f,%.3f],\"white\":[%.1f,%.1f,%.1f,%.1f],\"shifted\":%d,\"sampleMax\":%u,\"bits\":%d,"
-        "\"cfaDeclared\":\"%s\",\"cfaUsed\":\"%s\",\"cfaCostDeclared\":%.4f,\"cfaCostUsed\":%.4f,\"cfaGreenRatio\":%.4f}",
+        "\"cfaDeclared\":\"%s\",\"cfaUsed\":\"%s\",\"cfaCostDeclared\":%.4f,\"cfaCostUsed\":%.4f,\"cfaGreenRatio\":%.4f,"
+        "\"lsm\":%d,\"lsmCols\":%d,\"lsmRows\":%d,\"lsmMin\":%.4f,\"lsmMax\":%.4f,\"lsmCenterR\":%.4f,\"lsmCornerR\":%.4f}",
         (int)tags.get(274,1), haveFM1?1:0, haveFM2?1:0, haveCM1?1:0, haveCM2?1:0,
         (int)tags.get(50778,0), (int)tags.get(50779,0), interpW,
         neutral[0], neutral[1], neutral[2], san(gains[0]), san(gains[1]), san(gains[2]),
         san(levelAt(blackVals,0,0)), san(levelAt(blackVals,1,0)), san(levelAt(blackVals,0,1)), san(levelAt(blackVals,1,1)),
         san(levelAt(whiteVals,0,0)), san(levelAt(whiteVals,1,0)), san(levelAt(whiteVals,0,1)), san(levelAt(whiteVals,1,1)),
         shifted?1:0, sampleMax, bits,
-        cfaDeclared, cfaUsed, cfaCostDeclared, cfaCostUsed, cfaGreenRatio);
+        cfaDeclared, cfaUsed, cfaCostDeclared, cfaCostUsed, cfaGreenRatio,
+        lsm.valid ? 1 : 0, lsm.valid ? lsm.cols : 0, lsm.valid ? lsm.rows : 0,
+        lsmMin, lsmMax, lsmCenterR, lsmCornerR);
     result.debugJson = buf;
   }
 

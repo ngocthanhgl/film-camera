@@ -11,13 +11,12 @@ import kotlin.coroutines.resumeWithException
  * RAW capture → DNG in app-private storage (spec §5 DNG contract, §6).
  * DNG is kept by default so frames can be re-developed (§10, §11.4 S4).
  *
- * Metadata (§6.2): CameraX RAW/DNG carries creation metadata from capture results
- * where the OEM exposes it. Lens shading map mode must be ON for best DNG quality
- * (CameraCharacteristics.STATISTICS_LENS_SHADING_MAP_MODE_ON — Camera2 interop; wired
- * in M2 when the develop stage consumes STATISTICS_LENS_SHADING_CORRECTION_MAP).
- * Sidecar JSON records what CameraX 1.7 does not surface (lens, applied AE bias, film,
- * EV comp, effective zoom, sensor rotation); full CaptureResult access is the v2
- * Camera2-interop step (§6.1).
+ * Metadata (§6.2): captures come from the direct Camera2 controller, which requests
+ * STATISTICS_LENS_SHADING_MAP_MODE_ON plus a supported non-OFF SHADING_MODE and
+ * writes the resulting STATISTICS_LENS_SHADING_CORRECTION_MAP to a binary sidecar
+ * (`frame_####.lsm`, next to the DNG); `dng.cpp` applies it to the RAW plane.
+ * Sidecar JSON records what the DNG does not surface (lens, applied AE bias, film,
+ * EV comp, effective zoom, sensor rotation, whether an `.lsm` map is present).
  */
 data class CaptureSidecar(
     val filmProfileId: String,
@@ -80,15 +79,17 @@ object DngCapture {
             dng.createNewFile()
         }
         val sidecar = File(dir, nameFor(".json"))
+        val lsm = File(dir, nameFor(".lsm"))
+        runCatching { lsm.delete() }
         val ok = try {
             capture(dng)
         } catch (e: Exception) {
-            dng.delete(); sidecar.delete()
+            dng.delete(); sidecar.delete(); lsm.delete()
             throw e
         }
         if (!ok) {
             // Never leave a partial/orphaned DNG occupying the frame number.
-            dng.delete(); sidecar.delete()
+            dng.delete(); sidecar.delete(); lsm.delete()
             throw java.io.IOException("RAW capture failed")
         }
         // Sidecar (best-effort; DNG itself is the contract).
@@ -99,6 +100,7 @@ object DngCapture {
                  "appliedAeBiasEv":$appliedAeBiasEv,
                  "evCompensationEv":$evCompensationEv,"zoom":$zoom,
                  "zoomRatio":$zoomRatio,"lensMm":$lensMm,"sensorRotation":$sensorRotation,
+                 "lensShading":${if (lsm.exists()) 1 else 0},
                  "timestampEpochMs":${System.currentTimeMillis()},"rotation":$rotation}
                 """.trimIndent()
             )

@@ -3,9 +3,11 @@
 // Handles: strips/tiles, compression none/deflate (zlib), predictor 2, CFA pattern,
 // black/white levels (repeat-dim patterns), AsShotNeutral WB, ColorMatrix/ForwardMatrix
 // with illuminant interpolation by synthetic-neutral matching (documented approximation
-// of DNG-spec temperature interpolation), ActiveArea + DefaultCrop.
-// NOT handled (v1 deviations, documented): lens shading map (OEM HAL correction assumed
-// when STATISTICS_LENS_SHADING_MAP_MODE_ON), noise-profile denoise (gentle chroma blur
+// of DNG-spec temperature interpolation), ActiveArea + DefaultCrop, and the Camera2
+// lens shading correction map sidecar (`<same-base>.lsm`, applied per-CFA-channel
+// after levels, before WB/demosaic; complete map when SENSOR_INFO_LENS_SHADING_APPLIED
+// is false, residual map when true — Camera2 docs: always apply the reported map to RAW).
+// NOT handled (v1 deviations, documented): noise-profile denoise (gentle chroma blur
 // instead — see engine), hot pixels (median later M7+).
 #include <string>
 #include <vector>

@@ -263,6 +263,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                     val jobs = listOf(
                         dng to "$base.dng",
                         File(dngPath.replace(".dng", ".json")) to "$base.json",
+                        File(dngPath.replace(".dng", ".lsm")) to "$base.lsm",
                         debugJson to "$base.debug.json",
                     )
                     for ((srcFile, name) in jobs) {
@@ -293,6 +294,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 if (!effectiveKeep) {
                     dng.delete()
                     File(dngPath.replace(".dng", ".json")).delete()
+                    File(dngPath.replace(".dng", ".lsm")).delete()
                 }
                 CrashReporter.diag(applicationContext, "worker: OK job=$jobKey uri=$uri")
                 Result.success(

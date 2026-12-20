@@ -26,7 +26,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.BufferedOutputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlin.math.abs
@@ -585,18 +588,23 @@ class Camera2Controller(
                 runCatching { img?.close() }
             }
         }, handler)
-        val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
-        previewSurface?.let { b.addTarget(it) }
-        b.addTarget(rdr.surface)
-        b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-        b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
-        b.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-        b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evSteps)
-        applyFocusRegions(b)
-        b.set(CaptureRequest.FLASH_MODE,
-            if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
-        b.set(CaptureRequest.SCALER_CROP_REGION, cropRectFor(info, zoomRatio))
-        b.set(CaptureRequest.JPEG_ORIENTATION, info.sensorRotation)
+        fun buildStill(): CaptureRequest.Builder {
+            val r = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
+            previewSurface?.let { r.addTarget(it) }
+            r.addTarget(rdr.surface)
+            r.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+            r.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            r.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
+            r.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evSteps)
+            applyFocusRegions(r)
+            r.set(CaptureRequest.FLASH_MODE,
+                if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+            r.set(CaptureRequest.SCALER_CROP_REGION, cropRectFor(info, zoomRatio))
+            r.set(CaptureRequest.JPEG_ORIENTATION, info.sensorRotation)
+            return r
+        }
+        val b = buildStill()
+        val shadingRequested = applyLensShading(b, info)
         val cb = object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(s: CameraCaptureSession, req: CaptureRequest, result: android.hardware.camera2.TotalCaptureResult) {
                 if (!resultDeferred.isCompleted) resultDeferred.complete(result)
@@ -605,7 +613,12 @@ class Camera2Controller(
                 if (!resultDeferred.isCompleted) resultDeferred.complete(null)
             }
         }
-        val captureOk = runCatching { ses.capture(b.build(), cb, handler) }.isSuccess
+        var captureOk = runCatching { ses.capture(b.build(), cb, handler) }.isSuccess
+        if (!captureOk && shadingRequested) {
+            // Never let an OEM-rejected shading key break capture: retry plain.
+            Log.w("Camera2Controller", "capture rejected with lens shading keys; retrying without")
+            captureOk = runCatching { ses.capture(buildStill().build(), cb, handler) }.isSuccess
+        }
         if (!captureOk) {
             rdr.setOnImageAvailableListener(null, null)
             drainReader(rdr)
@@ -630,6 +643,12 @@ class Camera2Controller(
                 DngCreator(chars, result).use { creator ->
                     file.outputStream().use { out -> creator.writeImage(out, image) }
                 }
+                // Lens shading correction map for the RAW, persisted as a sidecar
+                // next to the DNG (frame_####.lsm) and applied in dng.cpp. Always
+                // applied to RAW per Camera2 docs regardless of LENS_SHADING_APPLIED
+                // (complete map when false, residual map when true).
+                val lsm = File(file.parentFile, file.nameWithoutExtension + ".lsm")
+                if (!writeLensShadingMap(lsm, result)) runCatching { lsm.delete() }
             }
             true
         } catch (e: Exception) {
@@ -637,6 +656,83 @@ class Camera2Controller(
             false
         } finally {
             runCatching { image.close() }
+        }
+    }
+
+    /**
+     * Request the camera's lens shading correction map (and a non-OFF shading
+     * mode so the map is not identity: docs guarantee identity when SHADING_MODE
+     * is OFF). Returns true when any shading key was attached to [b].
+     */
+    private fun applyLensShading(b: CaptureRequest.Builder, info: LensInfo): Boolean {
+        var any = false
+        runCatching {
+            b.set(
+                CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE,
+                CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON,
+            )
+            any = true
+        }.onFailure { Log.w("Camera2Controller", "lens shading map mode rejected", it) }
+        runCatching {
+            val chars = manager.getCameraCharacteristics(info.cameraId)
+            val modes = chars.get(CameraCharacteristics.SHADING_AVAILABLE_MODES)
+            val shade = when {
+                modes == null -> null
+                modes.contains(CaptureRequest.SHADING_MODE_HIGH_QUALITY) -> CaptureRequest.SHADING_MODE_HIGH_QUALITY
+                modes.contains(CaptureRequest.SHADING_MODE_FAST) -> CaptureRequest.SHADING_MODE_FAST
+                else -> null
+            }
+            if (shade != null) {
+                b.set(CaptureRequest.SHADING_MODE, shade)
+                any = true
+            }
+        }.onFailure { Log.w("Camera2Controller", "lens shading mode rejected", it) }
+        return any
+    }
+
+    /**
+     * Write STATISTICS_LENS_SHADING_CORRECTION_MAP as `FLSM` v1:
+     * magic[4] "FLSM", int32 version=1, int32 cols, int32 rows (big-endian),
+     * then rows*cols*4 float32 big-endian gains row-major, per sample
+     * [R, Geven, Godd, B] (LensShadingMap channel order). Returns false when
+     * the result has no usable map (normal if unsupported).
+     */
+    private fun writeLensShadingMap(target: File, result: CaptureResult): Boolean {
+        val map = runCatching {
+            result.get(CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP)
+        }.getOrNull() ?: return false
+        val cols = map.columnCount
+        val rows = map.rowCount
+        if (cols !in 1..256 || rows !in 1..256) return false
+        val gains = FloatArray(cols * rows * 4)
+        var i = 0
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                for (chan in 0 until 4) {
+                    val g = map.getGainFactor(chan, c, r)
+                    if (!g.isFinite() || g <= 0f || g > 64f) return false
+                    gains[i++] = g
+                }
+            }
+        }
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        return try {
+            DataOutputStream(BufferedOutputStream(FileOutputStream(tmp))).use { out ->
+                out.write(byteArrayOf('F'.code.toByte(), 'L'.code.toByte(), 'S'.code.toByte(), 'M'.code.toByte()))
+                out.writeInt(1)
+                out.writeInt(cols)
+                out.writeInt(rows)
+                for (g in gains) out.writeFloat(g)
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            true
+        } catch (e: Exception) {
+            runCatching { tmp.delete() }
+            Log.w("Camera2Controller", "lens shading map write failed", e)
+            false
         }
     }
 
