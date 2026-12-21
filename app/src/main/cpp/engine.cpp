@@ -135,8 +135,10 @@ void boostHighlights(Image3& img, float boostEv, float boostRange, float protect
 // veiling glare and scanner optics), so what triggers matches what the eye sees
 // and behaves the same across film stocks.
 // Selectivity (why ordinary highlights do not get stars):
-//  - Peak must be near paper white (luminance >= 0.80 linear) - dim speculars
-//    and mid-bright chrome reflections are ignored.
+//  - Peak must be near the effective print white (luminance >= 0.80 linear at
+//    the usual 0.889 paper white; scaled by whiteScale when the scene HDR
+//    balance has rolled the highlight shoulder lower) - dim speculars and
+//    mid-bright chrome reflections are ignored.
 //  - Point-blob test: Hessian of the smoothed luminance must be concave in both
 //    principal directions (round glint). Long chrome slats, rails and lines of
 //    reflections are ridges (concave across only) and are rejected.
@@ -148,13 +150,14 @@ void boostHighlights(Image3& img, float boostEv, float boostRange, float protect
 // (+-8 deg), ray-length scale, and per-ray deterministic length, weight,
 // jitter and dropout, so neighbouring glints differ in size and reach.
 // Types: 1 = 4-point cross, 2 = 6-point star, 3 = 8-point star (default).
-void applyStarFilter(Image3& img, int type) {
+void applyStarFilter(Image3& img, int type, float whiteScale = 1.0f) {
   if (type < 1 || type > 3 || img.w < 16 || img.h < 16) return;
+  whiteScale = std::clamp(whiteScale, 0.45f, 1.0f);
   const int w = img.w, h = img.h;
   const int maxDim = std::max(w, h);
   const size_t npix = (size_t)w * h;
 
-  constexpr float kPeakMin = 0.80f;
+  const float kPeakMin = 0.80f * whiteScale;
   constexpr float kRelMedMax = 0.22f;
   constexpr float kRel75Max = 0.45f;
   constexpr float kBlobMin = 0.20f;
@@ -382,7 +385,7 @@ void applyStarFilter(Image3& img, int type) {
           const int bw = maxx - minx + 1, bh = maxy - miny + 1;
           if ((float)std::max(bw, bh) / (float)std::max(1, std::min(bw, bh)) > kElongMax) continue;
           // ---- intensity weighting ----
-          const float bright = std::clamp((p - 0.70f) / 0.30f, 0.f, 1.f);
+          const float bright = std::clamp((p - 0.70f * whiteScale) / (0.30f * whiteScale), 0.f, 1.f);
           const float amp = 0.35f + 0.65f * std::sqrt(bright);
           if (!(amp > 0.05f)) continue;
           // Intensity-weighted centroid of the local glint above background.
@@ -614,7 +617,7 @@ void applyHalation(Image3& img, float pixelSizeUm, const Pack& p, float halation
 }
 
 // Shape-preserving cubic Hermite (PCHIP) evaluation, used by the automatic
-// print balance curve below (monotone anchors in log2 luminance).
+// scene HDR curve below (monotone anchors in log2 luminance).
 double pchipEval(const double* x, const double* y, const double* m, int n, double t) {
   if (t <= x[0]) return t + (y[0] - x[0]);  // continuous through deepest blacks
   if (t >= x[n - 1]) return y[n - 1];
@@ -657,33 +660,125 @@ void pchipSlopes(const double* x, const double* y, double* m, int n) {
   m[n - 1] = endSlope(h[n - 2], h[n - 3], d[n - 2], d[n - 3]);
 }
 
-// Automatic HDR print balance for normal negative develops (Path N, Auto print
-// exposure ON). Calibrated against a film beach scan (the target look): lifted
-// lower mids / ground, a rolled-off highlight shoulder safely below paper-white
-// clipping, and essentially identity for an already-balanced frame. Symptom
-// fixed: the beta.10 truck shot mapped its foreground to linear ~0.046 while
-// its overcast sky sat on the paper-white plateau (~0.87-0.89, 10.7% of pixels
-// >0.84) because the print placement was ~2 EV too hot and the paper curve is
-// steep. This stage operates on the finished linear ProPhoto print luminance
-// after the star filter (so glint detection still sees the un-balanced paper
-// whites) and before veiling glare / scanner optics. It never touches the
-// neutral compare render or Path P slides (which keep honest clipping).
+// ---------------------------------------------------------------------------
+// Scene-referred automatic HDR balance (normal negative develops with Auto
+// print exposure ON). Deliberately placed BEFORE the film simulation: it only
+// remaps scene luminance (each pixel's linear ProPhoto RGB is scaled by one
+// luminance ratio, so chroma is untouched) and the film pack then supplies all
+// colour/contrast character. Target look: open, lifted shadows/ground and a
+// long highlight roll-off with no paper-white sky plateau, while low-key/night
+// frames stay dark instead of becoming daylight. (Tone targets only - no
+// reference image's colour is used anywhere; validation is on app RAW DNGs.)
 //
-// Mechanism: percentile anchors in log2 luminance. The median is placed at
-// 0.19 linear (reference p50 = 0.198; identity / no change for 0.19+-); lower
-// mids (p5..p25) receive more lift than the median while deep blacks taper so
-// shadows stay grounded; p75..p99.5 are compressed with a single upper slope
-// chosen so p98 caps at 0.63 linear (reference p98 = 0.647) instead of the
-// old 0.85-0.89 plateau. A smooth exponential shoulder above 0.64 linear caps
-// the top at 0.80 linear (~sRGB 0.91). Low-key scenes (p98 below 0.22 linear)
-// get their lift reduced up to 60%, and the automatic lift is capped at
-// +2.6 EV, so night/dim scenes are not turned into daylight. If the manual
-// Print exposure trim is set, it is applied after the balance (2^-EV, the
-// same direction as more paper exposure: + darkens, - brightens) with an
-// extra rolloff for brightened output; manual mode (Auto print OFF) keeps the
-// original literal print pipeline and its paper-stage trim.
-void applyAutoHdrBalance(Image3& img, float printTrimEv) {
-  if (img.w < 8 || img.h < 8) return;
+// Calibration is per pack, not hard-coded: a neutral gray ramp is pushed
+// through this pack's own film+print response (LUT-A -> film curves_0 -> LUT-B
+// -> baseline print factor at EV 0 -> paper curves -> LUT-C -> B/W correction,
+// at the reference develop exposure filmEv=+1) and inverted. That yields the
+// pre-filmEv scene values which print at the reference tonal anchors:
+//   median -> 0.22 linear, p98 -> 0.63, p99.5 -> 0.72, tail -> 0.85
+// (Gold 200: S50 0.0233, S98 0.0371, S99.5 0.0420, tail 0.0633.)
+// The frame's own log2-luminance percentiles are then mapped so its median
+// lands on S50 (identity for an already-balanced frame), p75..p99.5 share one
+// compressed upper slope placing p98 at S98, and the lower mids are lifted by
+// slope-based shadow anchors (1.10/0.85/0.70/0.55/0.45 from deepest black to
+// p25, blended in by min(g,1)). Slopes are non-increasing toward the median,
+// so the shadow anchors are monotone by construction (the beta.12 additive
+// shadow lifts could invert anchors on low-key frames and brighten them).
+// Lift is capped at +2.6 EV and reduced up to 60% on low-key frames (scene p98
+// below the level that would print at 0.22 linear); already-bright frames get
+// only a gentle negative trim.
+//
+// Because this runs before filmEv, the user's re-develop rescue EV and the
+// manual Print exposure trim still act afterwards exactly as before.
+//
+// Returns the star-filter white scale: the print luminance of the rolled-off
+// glint ceiling relative to the usual 0.889 paper white, so glint detection
+// still fires on rolled-off highlights instead of silently never triggering.
+float printFactorAt(const Pack& p, float ev);
+
+struct SceneHdrCalib {
+  std::vector<double> x, y;  // log2 pre-filmEv neutral scene gray -> print Y
+  double s50 = 0, s98 = 0, s995 = 0, slow = 0, stail = 0;
+  bool ok = false;
+  double yAt(double logScene) const {
+    if (x.empty()) return 0.0;
+    if (logScene <= x[0]) return y[0];
+    for (size_t i = 1; i < x.size(); ++i) {
+      if (x[i] >= logScene) {
+        const double t = std::clamp((logScene - x[i - 1]) / (x[i] - x[i - 1] + 1e-12), 0.0, 1.0);
+        return y[i - 1] + t * (y[i] - y[i - 1]);
+      }
+    }
+    return y.back();
+  }
+  double sceneForY(double target) const {
+    if (target <= y[0]) return x[0];
+    for (size_t i = 1; i < y.size(); ++i) {
+      if (y[i] >= target) {
+        const double y0 = std::max(y[i - 1], 1e-9), y1 = std::max(y[i], 1e-9);
+        const double t = std::clamp((std::log2(target) - std::log2(y0)) /
+                                    (std::log2(y1) - std::log2(y0) + 1e-12), 0.0, 1.0);
+        return x[i - 1] + t * (x[i] - x[i - 1]);
+      }
+    }
+    return x.back();
+  }
+};
+
+SceneHdrCalib buildSceneHdrCalib(const Pack& pack) {
+  SceneHdrCalib c;
+  constexpr int N = 1024;
+  Image3 ramp(N, 1);
+  c.x.resize(N);
+  c.y.resize(N);
+  for (int i = 0; i < N; ++i) {
+    const double ls = -14.0 + 17.0 * (double)i / (double)(N - 1);
+    c.x[i] = ls;
+    const float v = (float)std::exp2(ls) * 2.0f;  // filmEv = +1 reference develop
+    ramp.px[3 * i] = v;
+    ramp.px[3 * i + 1] = v;
+    ramp.px[3 * i + 2] = v;
+  }
+  for (float& v : ramp.px) v = std::log10(std::max(v, 1e-10f));
+  float loA[3] = {pack.f[0], pack.f[0], pack.f[0]};
+  float hiA[3] = {pack.f[1], pack.f[1], pack.f[1]};
+  sampleLut(ramp, pack.lutA, (int)pack.resA, loA, hiA);
+  if (pack.filmingFactor != 1.0f)
+    for (float& v : ramp.px) v *= pack.filmingFactor;
+  for (float& v : ramp.px) v = std::log10(std::max(v, 0.f) + 1e-10f);
+  interpCurvesInPlace(ramp, pack.filmCurves0);
+  float loB[3] = {pack.f[2], pack.f[3], pack.f[4]};
+  float hiB[3] = {pack.f[5], pack.f[6], pack.f[7]};
+  sampleLut(ramp, pack.lutB, (int)pack.resBC, loB, hiB);
+  const float mul = printFactorAt(pack, 0.f);  // baseline, wheel EV excluded
+  for (float& v : ramp.px) {
+    const float raw = std::pow(10.f, v) * mul;
+    v = std::log10(std::max(raw, 0.f) + 1e-10f);
+  }
+  interpCurvesInPlace(ramp, pack.paperCurves);
+  float loC[3] = {pack.f[8], pack.f[9], pack.f[10]};
+  float hiC[3] = {pack.f[11], pack.f[12], pack.f[13]};
+  sampleLut(ramp, pack.lutC, (int)pack.resBC, loC, hiC);
+  Mat3 pp2xyz = proPhotoToXyz();
+  const float wy0 = pp2xyz[1][0], wy1 = pp2xyz[1][1], wy2 = pp2xyz[1][2];
+  for (int i = 0; i < N; ++i) {
+    double Y = wy0 * ramp.px[3 * i] + wy1 * ramp.px[3 * i + 1] + wy2 * ramp.px[3 * i + 2];
+    if (pack.f[72] > 0.5f) Y = std::clamp(pack.f[73] * (float)Y + pack.f[74], 0.f, 1.f);
+    c.y[i] = Y;
+  }
+  c.s50 = std::exp2(c.sceneForY(0.22));
+  c.s98 = std::exp2(c.sceneForY(0.63));
+  c.s995 = std::exp2(c.sceneForY(0.72));
+  c.slow = std::exp2(c.sceneForY(0.22));
+  c.stail = std::exp2(c.sceneForY(0.85));
+  c.ok = std::isfinite(c.s50) && std::isfinite(c.s98) && c.s50 > 0.0 && c.s98 > c.s50 && c.stail > c.s98;
+  return c;
+}
+
+float applySceneHdrBalance(Image3& img, const Pack& pack) {
+  if (img.w < 8 || img.h < 8) return 1.0f;
+  const SceneHdrCalib calib = buildSceneHdrCalib(pack);
+  if (!calib.ok) return 1.0f;
   const size_t npix = (size_t)img.w * img.h;
   const int step = (int)std::max(1.0, std::ceil(std::sqrt((double)npix / 262144.0)));
   std::vector<float> lum;
@@ -695,7 +790,7 @@ void applyAutoHdrBalance(Image3& img, float printTrimEv) {
       if (Y > 1e-5f) lum.push_back(Y);  // skip pure-black sensor borders
     }
   }
-  if (lum.size() < 64) return;
+  if (lum.size() < 64) return 1.0f;
   std::sort(lum.begin(), lum.end());
   auto quantile = [&](double p) {
     const double pos = p * 0.01 * (double)(lum.size() - 1);
@@ -706,60 +801,58 @@ void applyAutoHdrBalance(Image3& img, float printTrimEv) {
   };
   static constexpr double kQ[10] = {0.5, 2.0, 5.0, 10.0, 25.0, 50.0, 75.0, 90.0, 98.0, 99.5};
   double kx[11], ky[11], km[11];
-  double v50 = 0.0, v98 = 0.0;
+  double v50 = 0.0;
   for (int k = 0; k < 10; ++k) {
     const double v = std::max(quantile(kQ[k]), 1e-7);
     kx[k] = std::log2(v);
     if (k == 5) v50 = v;
-    if (k == 8) v98 = v;
   }
   auto sstep = [](double a, double b, double v) {
     const double t = std::clamp((v - a) / (b - a), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
   };
-  const double liftNeed = std::log2(0.19 / v50);
-  const double lowkey = std::clamp((std::log2(0.22) - kx[8]) / 1.2, 0.0, 1.0);
+  const double liftNeed = std::log2(calib.s50 / v50);
+  const double lowkey = std::clamp((std::log2(calib.slow) - kx[8]) / 1.2, 0.0, 1.0);
   double g = 0.0;
   if (liftNeed > 0.0) {
     g = std::min(liftNeed, 2.6) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
   } else if (liftNeed < -0.30) {
     g = std::max(liftNeed, -1.0) * 0.45 * sstep(0.30, 0.70, -liftNeed);
   }
-  const double trimGain = std::pow(2.0, -(double)printTrimEv);
-  const bool hasCurve = std::fabs(g) >= 0.02;
-  double hiSlope = 1.0;
-  if (hasCurve) {
-    const double y50t = kx[5] + g;
-    if (g > 0.0) {
-      const double cap98 = std::max(std::log2(0.63), y50t + 0.10);
-      hiSlope = std::clamp((cap98 - y50t) / std::max(kx[8] - kx[5], 0.6), 0.22, 1.0);
-      const double b = std::clamp(g, 0.0, 1.0);
-      ky[0] = kx[0] + g * (1.0 - 0.55 * b);
-      ky[1] = kx[1] + g * (1.0 - 0.15 * b);
-      ky[2] = kx[2] + g * (1.0 + 0.12 * b);
-      ky[3] = kx[3] + g * (1.0 + 0.25 * b);
-      ky[4] = kx[4] + g * (1.0 + 0.18 * b);
-      ky[5] = y50t;
-      ky[6] = y50t + hiSlope * (kx[6] - kx[5]);
-      ky[7] = y50t + hiSlope * (kx[7] - kx[5]);
-      ky[8] = y50t + hiSlope * (kx[8] - kx[5]);
-      ky[9] = std::min(y50t + hiSlope * (kx[9] - kx[5]), std::log2(0.74));
-    } else {
-      for (int k = 0; k < 10; ++k) ky[k] = kx[k] + g;
+  if (std::fabs(g) < 0.02) return 1.0f;  // already balanced: identity
+  const double y50t = kx[5] + g;
+  const double cap98 = std::max(std::log2(calib.s98), y50t + 0.10);
+  const double hiSlope = std::clamp((cap98 - y50t) / std::max(kx[8] - kx[5], 0.6), 0.22, 1.0);
+  if (g > 0.0) {
+    // Non-increasing slopes from the deepest black up to the median keep the
+    // shadow anchors ordered for any input distribution (monotone by design).
+    static constexpr double kShadowSlope[5] = {1.10, 0.85, 0.70, 0.55, 0.45};
+    const double b = std::clamp(g, 0.0, 1.0);
+    for (int k = 0; k < 5; ++k) {
+      const double se = 1.0 - b * (1.0 - kShadowSlope[k]);
+      const double y = y50t - se * (kx[5] - kx[k]);
+      const double lift = std::clamp(y - kx[k], 0.0, g + 1.0);
+      ky[k] = kx[k] + lift;
     }
-    for (int k = 1; k < 10; ++k) {
-      if (kx[k] <= kx[k - 1] + 0.02) kx[k] = kx[k - 1] + 0.02;
-      if (ky[k] < ky[k - 1] + 0.01) ky[k] = ky[k - 1] + 0.01;
-    }
-    kx[10] = kx[9] + 3.0;
-    ky[10] = std::max(std::min(ky[9] + 0.9 * hiSlope, std::log2(0.86)), ky[9] + 0.05);
-    pchipSlopes(kx, ky, km, 11);
+    ky[5] = y50t;
+    for (int k = 6; k <= 8; ++k) ky[k] = y50t + hiSlope * (kx[k] - kx[5]);
+    ky[9] = std::min(y50t + hiSlope * (kx[9] - kx[5]), std::log2(calib.s995));
+  } else {
+    for (int k = 0; k < 10; ++k) ky[k] = kx[k] + g;
   }
-  const bool hasTrim = std::fabs(trimGain - 1.0) >= 1e-3;
-  if (!hasCurve && !hasTrim) return;
+  for (int k = 1; k < 10; ++k) {
+    if (kx[k] <= kx[k - 1] + 0.02) kx[k] = kx[k - 1] + 0.02;
+  }
+  for (int k = 8; k >= 0; --k) {  // safety net only; normally already monotone
+    if (ky[k] > ky[k + 1] - 0.01) ky[k] = ky[k + 1] - 0.01;
+  }
+  kx[10] = kx[9] + 3.0;
+  ky[10] = std::max(std::min(ky[9] + 0.9 * hiSlope, std::log2(calib.stail)), ky[9] + 0.05);
+  pchipSlopes(kx, ky, km, 11);
+  const float whiteScale = std::clamp((float)(calib.yAt(ky[10]) / 0.889), 0.45f, 1.0f);
   if (std::getenv("FC_DEBUG")) {
-    std::fprintf(stderr, "[fc] auto HDR balance p50=%.4f p98=%.4f g=%.2f hiSlope=%.2f trimGain=%.2f\n",
-                 v50, v98, g, hiSlope, trimGain);
+    std::fprintf(stderr, "[fc] scene HDR p50=%.5f S50=%.5f S98=%.5f g=%.2f hi=%.2f lowkey=%.2f white=%.2f\n",
+                 v50, calib.s50, calib.s98, g, hiSlope, lowkey, whiteScale);
   }
   parallelBlocks(img.h, [&](int y0, int y1) {
     for (int y = y0; y < y1; ++y) {
@@ -767,20 +860,8 @@ void applyAutoHdrBalance(Image3& img, float printTrimEv) {
         const size_t i = ((size_t)y * img.w + x) * 3;
         const double Y = 0.288 * img.px[i] + 0.712 * img.px[i + 1] + 0.0001 * img.px[i + 2];
         if (Y <= 1e-7) continue;
-        double Yt = Y;
-        if (hasCurve) {
-          const double t = std::log2(Y);
-          Yt = std::exp2(pchipEval(kx, ky, km, 11, t));
-          constexpr double knee = 0.64, top = 0.80, span = top - knee;
-          if (Yt > knee) Yt = knee + span * (1.0 - std::exp(-(Yt - knee) / span));
-        }
-        if (hasTrim) {
-          Yt *= trimGain;
-          if (trimGain > 1.0) {
-            constexpr double knee2 = 0.66, top2 = 0.88, span2 = top2 - knee2;
-            if (Yt > knee2) Yt = knee2 + span2 * (1.0 - std::exp(-(Yt - knee2) / span2));
-          }
-        }
+        const double t = std::log2(Y);
+        const double Yt = std::exp2(pchipEval(kx, ky, km, 11, t));
         const double sc = Yt / Y;
         img.px[i] = (float)(img.px[i] * sc);
         img.px[i + 1] = (float)(img.px[i + 1] * sc);
@@ -788,6 +869,7 @@ void applyAutoHdrBalance(Image3& img, float printTrimEv) {
       }
     }
   });
+  return whiteScale;
 }
 
 float printFactorAt(const Pack& p, float ev) {
@@ -888,11 +970,27 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   // User EV wheel = scene exposure at develop time (linear light, before the film).
   // Keep it here: applying EV at the print stage fights auto print-exposure and
   // clips whites (pink highlights). Reference film_ev stays 0 (box speed).
-  float exposureScale = std::pow(2.f, -prm.appliedAeBiasEv) * prm.kDevice * std::pow(2.f, prm.filmEv);
+  // The AE/device restore is applied first, then the scene-referred HDR balance
+  // (negative prints with Auto print exposure ON), then filmEv: keeping filmEv
+  // after the automatic placement means the re-develop rescue EV still moves
+  // brightness instead of being normalised away.
+  const float aeScale = std::pow(2.f, -prm.appliedAeBiasEv) * prm.kDevice;
   parallelBlocks(img.h, [&](int y0, int y1) {
     const size_t rowElems = (size_t)img.w * 3;
-    for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] *= exposureScale;
+    for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] *= aeScale;
   });
+  float starWhiteScale = 1.0f;
+  if (!neutral && !pack.positive && prm.autoPrintExposure) {
+    starWhiteScale = applySceneHdrBalance(img, pack);
+    stageMean("scene HDR balance", img);
+  }
+  const float filmScale = std::pow(2.f, prm.filmEv);
+  if (filmScale != 1.0f) {
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      const size_t rowElems = (size_t)img.w * 3;
+      for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] *= filmScale;
+    });
+  }
 
   // Camera lens blur (scene-linear, before filming): gaussian sigma from µm.
   if (prm.lensBlurUm > 0.f) {
@@ -1161,11 +1259,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // The +1.0 develop baseline and re-develop rescue EV are intentional lifts OUTSIDE
     // this compensation (they are not part of sceneEv), so they still brighten/darken.
     float factor = prm.autoPrintExposure ? printFactorAt(pack, prm.sceneEv) : 1.f;
-    // In Auto print mode the manual Print exposure trim is applied later, after
-    // applyAutoHdrBalance(), so the automatic HDR placement cannot cancel it
-    // and the trim keeps its paper-exposure direction (+EV darkens, -EV brightens).
-    // Manual mode (Auto print OFF) keeps the literal print-stage factor.
-    float mul = factor * (prm.autoPrintExposure ? 1.f : std::pow(2.f, prm.printExposureCompensationEv));
+    float mul = factor * std::pow(2.f, prm.printExposureCompensationEv);
     // Enlarger filtration (M/Y CC shifts) + preflash, applied in LINEAR print
     // exposure exactly where the reference applies them (after the mid-grey
     // factor, raw += preflash). Filtration constants are the standard
@@ -1239,17 +1333,10 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   // Star filter / glints (deliberate camera-filter look; default 8-point):
   // applied to the finished linear ProPhoto image before veiling glare and the
   // scanner optics, so detection works on what the eye actually sees.
-  if (prm.starFilterType > 0) applyStarFilter(img, prm.starFilterType);
+  // starWhiteScale follows the scene-HDR highlight shoulder (1.0 = the usual
+  // 0.889 paper white), so glints still trigger after the HDR roll-off.
+  if (prm.starFilterType > 0) applyStarFilter(img, prm.starFilterType, starWhiteScale);
   stageMean("star filter", img);
-
-  // Automatic HDR print balance (negative prints with Auto print exposure ON):
-  // runs after the star filter so glint detection still sees the un-balanced
-  // paper whites, then rolls highlights off (and lifts ground/shadows) below
-  // clipping; veiling glare and scanner optics follow on the balanced print.
-  if (!pack.positive && prm.autoPrintExposure) {
-    applyAutoHdrBalance(img, prm.printExposureCompensationEv);
-    stageMean("auto HDR balance", img);
-  }
 
   // Veiling glare (print path only; reference scanning order: after B/W
   // correction, before scanner blur/unsharp). A constant neutral veil in
