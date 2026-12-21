@@ -306,13 +306,13 @@ class Camera2Controller(
         }
     }
 
-    private fun previewBuilder(dev: CameraDevice): CaptureRequest.Builder {
+    private fun previewBuilder(dev: CameraDevice, comp: Int = evSteps): CaptureRequest.Builder {
         val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
         previewSurface?.let { b.addTarget(it) }
         b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
         b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
         b.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-        b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evSteps)
+        b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, comp)
         current?.let { b.set(CaptureRequest.SCALER_CROP_REGION, cropRectFor(it, zoomRatio)) }
         applyFocusRegions(b)
         b.set(CaptureRequest.FLASH_MODE,
@@ -588,14 +588,14 @@ class Camera2Controller(
                 runCatching { img?.close() }
             }
         }, handler)
-        fun buildStill(): CaptureRequest.Builder {
+        fun buildStill(comp: Int = evSteps): CaptureRequest.Builder {
             val r = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
             previewSurface?.let { r.addTarget(it) }
             r.addTarget(rdr.surface)
             r.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             r.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
             r.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-            r.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evSteps)
+            r.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, comp)
             applyFocusRegions(r)
             r.set(CaptureRequest.FLASH_MODE,
                 if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
@@ -603,7 +603,14 @@ class Camera2Controller(
             r.set(CaptureRequest.JPEG_ORIENTATION, info.sensorRotation)
             return r
         }
-        val b = buildStill()
+        // RAW-metered AE (fully guarded): spend the sensor's real highlight headroom
+        // instead of trusting the phone's preview metering, then let AE converge on
+        // the correction before the still request. Any failure keeps today's path.
+        val biasSteps = runCatching { meterRawAeBias() }.getOrDefault(0)
+        val stillComp = (evSteps + biasSteps).coerceIn(info.aeRange.first, info.aeRange.last)
+        if (stillComp != evSteps) settleAe(stillComp)
+        drainReader(rdr)
+        val b = buildStill(stillComp)
         val shadingRequested = applyLensShading(b, info)
         val cb = object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(s: CameraCaptureSession, req: CaptureRequest, result: android.hardware.camera2.TotalCaptureResult) {
@@ -617,11 +624,12 @@ class Camera2Controller(
         if (!captureOk && shadingRequested) {
             // Never let an OEM-rejected shading key break capture: retry plain.
             Log.w("Camera2Controller", "capture rejected with lens shading keys; retrying without")
-            captureOk = runCatching { ses.capture(buildStill().build(), cb, handler) }.isSuccess
+            captureOk = runCatching { ses.capture(buildStill(stillComp).build(), cb, handler) }.isSuccess
         }
         if (!captureOk) {
             rdr.setOnImageAvailableListener(null, null)
             drainReader(rdr)
+            if (stillComp != evSteps) runCatching { ses.setRepeatingRequest(previewBuilder(dev).build(), null, handler) }
             return false
         }
         // Await result and image in parallel under one deadline (previously sequential:
@@ -633,6 +641,10 @@ class Camera2Controller(
         }
         rdr.setOnImageAvailableListener(null, null)
         drainReader(rdr)
+        if (stillComp != evSteps) {
+            // Restore the user's wheel EV on the live preview.
+            runCatching { ses.setRepeatingRequest(previewBuilder(dev).build(), null, handler) }
+        }
         if (result == null || image == null) {
             runCatching { image?.close() }
             return false
@@ -734,6 +746,93 @@ class Camera2Controller(
             Log.w("Camera2Controller", "lens shading map write failed", e)
             false
         }
+    }
+
+    /** Re-submits the preview request at [comp] and waits for a couple of frames so AE
+     *  applies it before a still capture. Bounded; a rejected request keeps the old one. */
+    private suspend fun settleAe(comp: Int) {
+        val dev = device ?: return
+        val ses = session ?: return
+        val settled = CompletableDeferred<Unit>()
+        var frames = 0
+        val cb = object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(s: CameraCaptureSession, req: CaptureRequest, result: android.hardware.camera2.TotalCaptureResult) {
+                frames++
+                if (frames >= 2 && !settled.isCompleted) settled.complete(Unit)
+            }
+        }
+        if (runCatching { ses.setRepeatingRequest(previewBuilder(dev, comp).build(), cb, handler) }.isSuccess) {
+            withTimeoutOrNull(400) { settled.await() }
+        }
+    }
+
+    /** RAW-metered AE: measures the actual highlight headroom of one frame and returns the
+     *  AE compensation (in AE steps) that puts the linear-RAW 99.9th percentile at ~88% of the
+     *  sensor white level. Film protects its highlights in its shoulder; a phone sensor clips
+     *  hard at white, so auto exposure must not spend that headroom. The correction is bounded
+     *  to +-2 EV and returns 0 whenever it cannot be measured. */
+    private suspend fun meterRawAeBias(): Int {
+        val dev = device ?: return 0
+        val ses = session ?: return 0
+        val rdr = reader ?: return 0
+        val info = current ?: return 0
+        val ch = info.characteristics
+        val white = (ch.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL) ?: return 0).toFloat()
+        val bp = ch.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)
+        val black = if (bp != null) maxOf(
+            bp.getOffsetForIndex(0, 0), bp.getOffsetForIndex(1, 0),
+            bp.getOffsetForIndex(0, 1), bp.getOffsetForIndex(1, 1),
+        ).toFloat() else 0f
+        if (white - black < 64f) return 0
+        val image = CompletableDeferred<android.media.Image?>()
+        rdr.setOnImageAvailableListener({ r ->
+            val img = runCatching { r.acquireLatestImage() }.getOrNull()
+            if (img != null && !image.isCompleted) image.complete(img) else runCatching { img?.close() }
+        }, handler)
+        val b = previewBuilder(dev)
+        b.addTarget(rdr.surface)
+        val submitted = runCatching { ses.capture(b.build(), null, handler) }.isSuccess
+        val img = if (submitted) withTimeoutOrNull(1500) { image.await() } else null
+        rdr.setOnImageAvailableListener(null, null)
+        if (img == null) return 0
+        val p = try { rawPercentile(img, 0.999, black, white) } finally { runCatching { img.close() } }
+        if (p <= 1e-4f) return 0
+        val biasStops = (kotlin.math.ln(0.88f / p) / kotlin.math.ln(2f)).coerceIn(-2f, 2f)
+        if (abs(biasStops) < 0.25f) return 0
+        val steps = (biasStops / info.aeStep.coerceAtLeast(0.01f)).roundToInt()
+        val applied = (evSteps + steps).coerceIn(info.aeRange.first, info.aeRange.last) - evSteps
+        Log.d("Camera2Controller", "raw AE p99.9=%.3f bias=%.2fEV applied=%d steps".format(p, biasStops, applied))
+        return applied
+    }
+
+    /** p-quantile of the RAW plane, normalized to the black->white range (subsampled). */
+    private fun rawPercentile(img: android.media.Image, q: Double, black: Float, white: Float): Float {
+        val plane = img.planes.firstOrNull() ?: return 0f
+        val buf = plane.buffer
+        buf.order(java.nio.ByteOrder.nativeOrder())
+        val limit = buf.limit()
+        val rowStride = plane.rowStride
+        val pixelStride = plane.pixelStride.coerceAtLeast(2)
+        val stepX = 8
+        val stepY = 8
+        val cap = (img.width / stepX + 1) * (img.height / stepY + 1)
+        val arr = IntArray(cap)
+        var n = 0
+        var y = 0
+        while (y < img.height) {
+            val row = y * rowStride
+            var x = 0
+            while (x < img.width) {
+                val i = row + x * pixelStride
+                if (i + 1 < limit && n < cap) arr[n++] = buf.getShort(i).toInt() and 0xFFFF
+                x += stepX
+            }
+            y += stepY
+        }
+        if (n < 64) return 0f
+        java.util.Arrays.sort(arr, 0, n)
+        val v = arr[((n - 1) * q).roundToInt().coerceIn(0, n - 1)]
+        return ((v - black) / (white - black)).coerceIn(0f, 1.5f)
     }
 
     /** Close any queued reader images so a timed-out capture cannot hand a stale
