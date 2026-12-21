@@ -5,7 +5,7 @@
 namespace fc {
 
 /** Default veiling glare (linear ProPhoto veil, Path N prints; 0.4%). */
-inline constexpr float kDefaultViewGlare = 0.004f;
+inline constexpr float kDefaultViewGlare = 0.002f;
 
 /** Star filter / glints type: 0=off, 1=4-point cross, 2=6-point star, 3=8-point star (default). */
 inline constexpr int kDefaultStarFilterType = 0;

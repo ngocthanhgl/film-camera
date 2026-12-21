@@ -20,7 +20,7 @@ object Exposure {
      * print density constant, so scene-exposure lift at develop is the reliable brightness lever.
      * User wheel (±2 EV) adds on top of this baseline.
      */
-    const val DEFAULT_DEVELOP_EV = 1.0f
+    const val DEFAULT_DEVELOP_EV = 0.5f
 
     /** User EV compensation range from tap sun handle (§11.4): −2…+2 EV. */
     const val EV_COMP_MIN = -2f

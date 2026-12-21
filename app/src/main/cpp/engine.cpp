@@ -152,19 +152,19 @@ void boostHighlights(Image3& img, float boostEv, float boostRange, float protect
 // Types: 1 = 4-point cross, 2 = 6-point star, 3 = 8-point star (default).
 void applyStarFilter(Image3& img, int type, float whiteScale = 1.0f) {
   if (type < 1 || type > 3 || img.w < 16 || img.h < 16) return;
-  whiteScale = std::clamp(whiteScale, 0.45f, 1.0f);
+  whiteScale = std::clamp(whiteScale, 0.50f, 1.0f);
   const int w = img.w, h = img.h;
   const int maxDim = std::max(w, h);
   const size_t npix = (size_t)w * h;
 
-  const float kPeakMin = 0.80f * whiteScale;
-  constexpr float kRelMedMax = 0.22f;
-  constexpr float kRel75Max = 0.45f;
-  constexpr float kBlobMin = 0.20f;
-  constexpr float kElongMax = 2.4f;
-  constexpr int kMaxSources = 72;
+  const float kPeakMin = 0.88f * whiteScale;
+  constexpr float kRelMedMax = 0.17f;
+  constexpr float kRel75Max = 0.36f;
+  constexpr float kBlobMin = 0.25f;
+  constexpr float kElongMax = 2.0f;
+  constexpr int kMaxSources = 48;
   constexpr int kBlockCap = 128;
-  constexpr float kGlowGain = 1.55f;
+  constexpr float kGlowGain = 0.85f;
   const float sPx = (float)maxDim / 2000.f;
   const float kAmberR = 1.0f, kAmberG = 0.22f, kAmberB = 0.02f;
 
@@ -237,7 +237,7 @@ void applyStarFilter(Image3& img, int type, float whiteScale = 1.0f) {
   const int R1 = std::max(2, (int)std::lround(2.5f * sPx));
   const int R2 = std::max(5, (int)std::lround(7.5f * sPx));
   const int Rc = std::max(6, (int)std::lround(8.0f * sPx));
-  const int areaMax = std::max(20, (int)std::lround(150.f * sPx * sPx));
+  const int areaMax = std::max(20, (int)std::lround(80.f * sPx * sPx));
 
   // Annulus offsets and the 5x5 local-max offsets, precomputed once.
   std::vector<int> annDx, annDy;
@@ -449,8 +449,8 @@ void applyStarFilter(Image3& img, int type, float whiteScale = 1.0f) {
   }
 
   // ---- Bloom: two-scale additive halo, smooth taper, per-source radius/gain ----
-  const float sig1 = 0.0016f * (float)maxDim;
-  const float sig2 = 0.0034f * (float)maxDim;
+  const float sig1 = 0.0012f * (float)maxDim;
+  const float sig2 = 0.0025f * (float)maxDim;
   for (const Source& src : chosen) {
     const float hSize = hash01(src.seed ^ 0x27d4eb2fu);
     const float hGain = hash01(src.seed ^ 0x165667b1u);
@@ -458,7 +458,7 @@ void applyStarFilter(Image3& img, int type, float whiteScale = 1.0f) {
     const float gs = kGlowGain * src.amp * (0.82f + 0.36f * hGain);
     if (!(gs > 0.f)) continue;
     const float inv1 = 1.f / (sig1 * bs), inv2 = 1.f / (sig2 * bs);
-    const float rmaxS = 3.4f * sig2 * bs;
+    const float rmaxS = 2.7f * sig2 * bs;
     const int radS = (int)std::ceil(rmaxS);
     const float gr = gs * src.r, gg = gs * src.g, gb = gs * src.b;
     const int x0 = std::max(0, (int)std::floor(src.x) - radS);
@@ -483,7 +483,7 @@ void applyStarFilter(Image3& img, int type, float whiteScale = 1.0f) {
   }
 
   // ---- Thin diffraction spikes: short-to-long, thin, tapered, orange ----
-  const float L = std::clamp(0.027f * (float)maxDim, 22.f, 62.f);
+  const float L = std::clamp(0.018f * (float)maxDim, 18.f, 44.f);
   const float widthScale = std::clamp((float)maxDim / 2000.f, 0.7f, 2.2f);
   const float tapOff = 0.58f * widthScale;
   static const float kTapW[3] = {0.20f, 0.60f, 0.20f};
@@ -554,13 +554,20 @@ void applyStarFilter(Image3& img, int type, float whiteScale = 1.0f) {
       }
     }
   }
+  // Clamp so additive bloom/spikes cannot blow past paper white into a flat
+  // white plateau.
+  parallelBlocks(img.h, [&](int y0, int y1) {
+    const size_t rowElems = (size_t)img.w * 3;
+    for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i)
+      img.px[i] = std::clamp(img.px[i], 0.f, 1.f);
+  });
 }
 
 void applyHalation(Image3& img, float pixelSizeUm, const Pack& p, float halationScale, float scatterScale, float halationSize, float boostScale) {
   const float* F = p.f;
   if (F[27] < 0.5f) return;  // hal_active
   boostHighlights(img, F[28], F[29], F[30], boostScale);
-  float sAmount = F[31] * scatterScale, sScale = F[32] * halationSize;
+  float sAmount = std::min(F[31] * scatterScale, 0.7f), sScale = F[32] * halationSize;
   float wS[3] = {F[39], F[40], F[41]};
   float sigmaCore[3], lambdaTail[3];
   for (int c = 0; c < 3; ++c) {
@@ -583,6 +590,7 @@ void applyHalation(Image3& img, float pixelSizeUm, const Pack& p, float halation
   }
   float hAmount = F[42], hScale = F[43];
   float aTot[3] = {F[44] * hAmount * halationScale, F[45] * hAmount * halationScale, F[46] * hAmount * halationScale};
+  aTot[0] = std::min(aTot[0], 0.03f); aTot[1] = std::min(aTot[1], 0.01f); aTot[2] = std::min(aTot[2], 0.005f);
   float sigmaH[3] = {F[47] * hScale * halationSize / pixelSizeUm, F[48] * hScale * halationSize / pixelSizeUm, F[49] * hScale * halationSize / pixelSizeUm};
   int nB = (int)std::round(F[50]);
   float rho = F[51];
@@ -886,7 +894,7 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
   const double lowkey = std::clamp((std::log2(0.22) - std::log2(std::max(baseY995, 1e-6))) / 1.2, 0.0, 1.0);
   double g = 0.0;
   if (liftNeed > 0.0) {
-    g = std::min(liftNeed, 1.0) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
+    g = std::min(liftNeed, 0.5) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
   } else if (liftNeed < -0.30) {
     g = std::max(liftNeed, -1.0) * 0.45 * sstep(0.30, 0.70, -liftNeed);
   }
@@ -898,14 +906,17 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
   // p98 overshoots, even for zero/negative mid-tone trim (Portra 400/160,
   // Ultramax otherwise kept a clipped 0.95-encoded plateau).
   if (std::fabs(g) < 0.02 && hiSlope > 0.995) return 1.0f;
-  // Depth-first curve: the deep toe is slightly steepened (the print scans
-  // have real blacks, not lifted ones), mid-tones keep slope 1.0 so the frame
-  // does NOT go flat/artificial, and only the shoulder above p90 is remapped
-  // onto the stock's own bright roll-off anchors.
-  ky[3] = kx[3] + g;
-  ky[2] = ky[3] + 1.15 * (kx[2] - kx[3]);
-  ky[1] = ky[3] + 1.15 * (kx[1] - kx[3]);
-  ky[0] = ky[3] + 1.15 * (kx[0] - kx[3]);
+  // Depth-first curve: keep mid-tones at slope 1.0 (depth preserved) and only
+  // open the deep toe when lifting; steepening the toe on every frame (the
+  // beta.19 regression) brightened shadows and lower mid-tones.
+  if (g > 0.0) {
+    ky[3] = kx[3] + g;
+    ky[2] = ky[3] + 0.95 * (kx[2] - kx[3]);
+    ky[1] = ky[3] + 1.00 * (kx[1] - kx[3]);
+    ky[0] = ky[3] + 1.05 * (kx[0] - kx[3]);
+  } else {
+    for (int k = 0; k <= 3; ++k) ky[k] = kx[k] + g;
+  }
   ky[4] = kx[4] + g;
   ky[5] = y50t;
   ky[6] = kx[6] + g;
@@ -913,8 +924,8 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
   const double S98 = std::log2(calib.s98), S995 = std::log2(calib.s995), Stail = std::log2(calib.stail);
   ky[8] = S98;
   ky[9] = S995;
-  ky[6] = std::min(ky[6], S98 - 0.15);
-  ky[7] = std::min(ky[7], S98 - 0.06);
+  ky[6] = std::min(ky[6], S98 - 0.45);
+  ky[7] = std::min(ky[7], S98 - 0.30);
   for (int k = 1; k < 10; ++k) {
     if (kx[k] <= kx[k - 1] + 0.02) kx[k] = kx[k - 1] + 0.02;
   }

@@ -18,7 +18,7 @@ import java.io.File
 enum class OutputGamut { SRGB, DISPLAY_P3 }
 
 /** Default veiling glare: neutral linear ProPhoto veil on Path N prints (0.4%). */
-const val DEFAULT_VIEW_GLARE = 0.004f
+const val DEFAULT_VIEW_GLARE = 0.002f
 
 /** Star filter / glints type values (camera-filter look, automatic on normal shots). */
 const val STAR_FILTER_OFF = 0
