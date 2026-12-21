@@ -768,9 +768,19 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv
     Image3 dFinal = ramp;
     interpCurvesInPlace(dFinal, pack.filmCurves);
     const float da = std::clamp(dirAmount, 0.f, 1.f);
+    float dmaxF[3] = {-1e30f, -1e30f, -1e30f};
+    if (pack.positive) {
+      const int nf = pack.nFilm();
+      for (int i = 0; i < nf; ++i)
+        for (int c = 0; c < 3; ++c) dmaxF[c] = std::max(dmaxF[c], pack.filmCurves[(size_t)i * 4 + 1 + c]);
+    }
     for (int i = 0; i < N; ++i) {
       const size_t j = (size_t)i * 3;
-      float sil[3] = {dFinal.px[j], dFinal.px[j + 1], dFinal.px[j + 2]};  // negative path
+      float sil[3];
+      for (int c = 0; c < 3; ++c) {
+        const float d = dFinal.px[j + c];
+        sil[c] = pack.positive ? (dmaxF[c] - d) : d;  // runtime positive DIR sign (engine.cpp DIR ctx)
+      }
       for (int m = 0; m < 3; ++m) {
         float corr = 0.f;
         for (int k = 0; k < 3; ++k) corr += sil[k] * (pack.f[14 + k * 3 + m] * da);
@@ -784,8 +794,9 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv
   if (pack.positive) {
     // Path P ramp mirrors runtime: filmCurves0 -> LUT-C' (loadF16 puts lut_cp
     // in lutC for positives; lutB/paperCurves are absent and must not be read).
-    float loCp[3] = {pack.f[8], pack.f[9], pack.f[10]};
-    float hiCp[3] = {pack.f[11], pack.f[12], pack.f[13]};
+    // Runtime Path P axes are f[2..7] (LUT-C' density range), NOT f[8..13].
+    float loCp[3] = {pack.f[2], pack.f[3], pack.f[4]};
+    float hiCp[3] = {pack.f[5], pack.f[6], pack.f[7]};
     sampleLut(ramp, pack.lutC, (int)pack.resBC, loCp, hiCp);
   } else {
   sampleLut(ramp, pack.lutB, (int)pack.resBC, loB, hiB);
@@ -818,8 +829,8 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv
   auto band = [&](double stops, double lo, double hi) {
     return std::clamp(c.yAt(std::log2(sWhite) - stops), lo, hi);
   };
-  const double y98 = band(0.75, 0.76, 0.86);
-  const double y995 = std::max(band(0.35, 0.83, 0.90), y98 + 0.02);
+  const double y98 = band(0.75, std::min(0.76, c.whiteY * 0.85), std::min(0.86, c.whiteY * 0.97));
+  const double y995 = std::min(std::max(band(0.35, std::min(0.83, c.whiteY * 0.92), std::min(0.90, c.whiteY * 0.99)), y98 + 0.01), c.whiteY * 0.999);
   c.s98 = std::exp2(c.sceneForY(y98));
   c.s995 = std::exp2(c.sceneForY(y995));
   c.stail = std::exp2(c.sceneForY(c.whiteY));  // glints keep a white-hot core
@@ -827,7 +838,7 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv
   return c;
 }
 
-float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float filmEv, float sceneEv) {
+float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float filmEv, float sceneEv, bool slideMode = false) {
   if (img.w < 8 || img.h < 8) return 1.0f;
   const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount, filmEv, sceneEv);
   if (!calib.ok) return 1.0f;
@@ -895,15 +906,15 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
       }
     });
   }
-  // Low-key is judged on the UN-HDR print's brightest 0.5% (lights) on this
-  // pack, not on absolute scene level or the mid-tones: a slow cine stock with
-  // tiny bright lights is an HDR frame, not a night frame. If even the lights
-  // print below 0.22 linear, reduce the automatic lift (up to 60%).
-  const double baseY995 = calib.yAt(kx[9]);
-  const double lowkey = std::clamp((std::log2(0.22) - std::log2(std::max(baseY995, 1e-6))) / 1.2, 0.0, 1.0);
+  // Low-key is judged in SCENE terms relative to this pack's own anchor:
+  // needing more than ~4 EV of lift to reach S50 means a genuinely dark
+  // frame (night), whatever the pack. (The old un-HDR-print test misjudged
+  // slow/dark-printing stocks — C200, X-Tra, Vision3 — as night in daylight
+  // and cut their lift by up to 60%.)
+  const double lowkey = std::clamp((std::log2(calib.s50 / 16.0) - std::log2(std::max(v50, 1e-9))) / 2.0, 0.0, 1.0);
   double g = 0.0;
   if (liftNeed > 0.0) {
-    g = std::min(liftNeed, 1.5) * (1.0 - 0.6 * lowkey) * sstep(0.0, 0.15, liftNeed);
+    g = std::min(liftNeed, 2.6) * (1.0 - 0.6 * lowkey) * sstep(0.0, 0.15, liftNeed);
   } else if (liftNeed < -0.30) {
     g = std::max(liftNeed, -1.0) * 0.45 * sstep(0.30, 0.70, -liftNeed);
   }
@@ -918,7 +929,11 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   // Depth-first curve: keep mid-tones at slope 1.0 (depth preserved) and only
   // open the deep toe when lifting; steepening the toe on every frame (the
   // beta.19 regression) brightened shadows and lower mid-tones.
-  if (g > 0.0) {
+  if (slideMode) {
+    // Slides: uniform placement shift only (median -> S50). Highlights keep
+    // slope 1.0 into the LUT-C' top and clip honestly — no shoulder anchors.
+    for (int k = 0; k < 10; ++k) ky[k] = kx[k] + g;
+  } else if (g > 0.0) {
     ky[3] = kx[3] + g;
     ky[2] = ky[3] + 0.95 * (kx[2] - kx[3]);
     ky[1] = ky[3] + 1.00 * (kx[1] - kx[3]);
@@ -931,10 +946,12 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   ky[6] = kx[6] + g;
   ky[7] = kx[7] + g;
   const double S98 = std::log2(calib.s98), S995 = std::log2(calib.s995), Stail = std::log2(calib.stail);
-  ky[8] = S98;
-  ky[9] = S995;
-  ky[6] = std::min(ky[6], S98 - 0.45);
-  ky[7] = std::min(ky[7], S98 - 0.30);
+  if (!slideMode) {
+    ky[8] = S98;
+    ky[9] = S995;
+    ky[6] = std::min(ky[6], S98 - 0.45);
+    ky[7] = std::min(ky[7], S98 - 0.30);
+  }
   for (int k = 1; k < 10; ++k) {
     if (kx[k] <= kx[k - 1] + 0.02) kx[k] = kx[k - 1] + 0.02;
   }
@@ -942,7 +959,7 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
     if (ky[k] > ky[k + 1] - 0.01) ky[k] = ky[k + 1] - 0.01;
   }
   kx[10] = kx[9] + 3.0;
-  ky[10] = std::max(Stail, ky[9] + 0.05);
+  ky[10] = slideMode ? ky[9] + 3.0 : std::max(Stail, ky[9] + 0.05);
   pchipSlopes(kx, ky, km, 11);
   const float whiteScale = std::clamp((float)(calib.yAt(ky[10]) / 0.889), 0.45f, 1.0f);
   if (std::getenv("FC_DEBUG")) {
@@ -1026,44 +1043,6 @@ void applyLocalExposure(Image3& img) {
         img.px[i] *= sc; img.px[i + 1] *= sc; img.px[i + 2] *= sc;
       }
     }
-  });
-}
-
-// Slide (Path P) placement: darken-only shoulder compression. Slides have no
-// print stage to roll highlights off, so when the scene p99.5 overshoots the
-// pack's own p99.5 anchor, compress luminance above it (slope 0.45 in log2,
-// capped at the glint tail). Shadows/mid-tones are never lifted here.
-void applySlidePlacement(Image3& img, const Pack& pack, float dirAmount, float filmEv, float sceneEv) {
-  if (img.w < 8 || img.h < 8) return;
-  const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount, filmEv, sceneEv);
-  if (!calib.ok) return;
-  const size_t npix = (size_t)img.w * img.h;
-  const int step = (int)std::max(1.0, std::ceil(std::sqrt((double)npix / 262144.0)));
-  std::vector<float> lum;
-  lum.reserve((size_t)((img.w + step - 1) / step) * (size_t)((img.h + step - 1) / step));
-  for (int y = 0; y < img.h; y += step)
-    for (int x = 0; x < img.w; x += step) {
-      const size_t i = ((size_t)y * img.w + x) * 3;
-      const float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
-      if (Y > 1e-5f) lum.push_back(Y);
-    }
-  if (lum.size() < 64) return;
-  std::sort(lum.begin(), lum.end());
-  const double p995 = lum[(size_t)(0.995 * (double)(lum.size() - 1))];
-  if (p995 <= calib.s995) return;
-  const double l995 = std::log2(calib.s995), ltail = std::log2(calib.stail);
-  parallelBlocks(img.h, [&](int y0, int y1) {
-    for (int y = y0; y < y1; ++y)
-      for (int x = 0; x < img.w; ++x) {
-        const size_t i = ((size_t)y * img.w + x) * 3;
-        const double Y = 0.288 * img.px[i] + 0.712 * img.px[i + 1] + 0.0001 * img.px[i + 2];
-        if (Y <= 1e-7) continue;
-        const double t = std::log2(Y);
-        if (t <= l995) continue;
-        const double t2 = std::min(l995 + 0.45 * (t - l995), ltail);
-        const float sc = (float)std::exp2(t2 - t);
-        img.px[i] *= sc; img.px[i + 1] *= sc; img.px[i + 2] *= sc;
-      }
   });
 }
 
@@ -1178,9 +1157,11 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   if (!neutral && prm.autoPrintExposure) {
     if (!pack.positive) {
       starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount, prm.filmEv, prm.sceneEv);
+    } else {
+      // Slides: median placement shift only (uniform lift to S50, honest
+      // highlight clipping kept) — no shoulder compression.
+      starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount, prm.filmEv, prm.sceneEv, true);
     }
-    // Path P: no auto placement (honest slide clipping, as before); the
-    // bounded local exposure below still applies.
     applyLocalExposure(img);
     stageMean("scene HDR balance", img);
   }
