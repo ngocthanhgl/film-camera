@@ -675,7 +675,8 @@ void pchipSlopes(const double* x, const double* y, double* m, int n) {
 // -> baseline print factor at EV 0 -> paper curves -> LUT-C -> B/W correction,
 // at the reference develop exposure filmEv=+1) and inverted. That yields the
 // pre-filmEv scene values which place the mid-tone at the lab-print target
-// (median -> 0.22 linear). Highlight anchors follow THIS STOCK'S OWN paper
+// (median -> 0.18 linear; the earlier 0.22 target lifted shadows too hard and
+// amplified chroma noise on small sensors). Highlight anchors follow THIS STOCK'S OWN paper
 // white, but stay BRIGHT (filmic whites, not a dull grey ceiling) and are
 // reached with a soft shoulder rather than by compressing the upper mid-tones:
 //   p98  -> 1.25 stops below white, output clamped to 0.68..0.82 linear
@@ -686,9 +687,9 @@ void pchipSlopes(const double* x, const double* y, double* m, int n) {
 // The frame's own log2-luminance percentiles then place its median at S50
 // (identity for an already-balanced frame) while p10..p90 KEEP slope 1.0, so
 // mid-tone contrast and depth are preserved (the earlier global compression
-// looked artificial/flat). Only the deep toe is opened mildly (p5 x0.85,
-// p2 x0.95) and the shoulder above p90 is mapped onto the per-stock bright
-// anchors below. Lift is capped at +2.6 EV and reduced up to 60% on low-key
+// looked artificial/flat). Only the deep toe is opened mildly (p5 x0.95,
+// p2 x1.00) and the shoulder above p90 is mapped onto the per-stock bright
+// anchors below. Lift is capped at +1.5 EV and reduced up to 60% on low-key
 // frames (un-HDR print's brightest 0.5% below 0.22 linear).
 //
 // Because this runs before filmEv, the user's re-develop rescue EV and the
@@ -788,7 +789,7 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
     if (pack.f[72] > 0.5f) Y = std::clamp(pack.f[73] * (float)Y + pack.f[74], 0.f, 1.f);
     c.y[i] = Y;
   }
-  c.s50 = std::exp2(c.sceneForY(0.22));
+  c.s50 = std::exp2(c.sceneForY(0.18));
   // Per-stock shoulder anchors (stops below this pack's own paper white),
   // clamped to a usable band; see the design comment above.
   c.whiteY = c.y.back();
@@ -842,6 +843,37 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
     return t * t * (3.0 - 2.0 * t);
   };
   const double liftNeed = std::log2(calib.s50 / v50);
+  // Shadow chroma denoise (user feedback: lifted asphalt showed colour noise /
+  // hot pixels). Runs on EVERY auto negative develop, before the tone curve,
+  // so shadow noise is not amplified. It blurs ONLY the chroma channels in
+  // deep shadow (w -> 1 below 0.20*median, -> 0 above 0.75*median); luminance
+  // is reconstructed exactly, so depth, texture and the pack's grain are
+  // untouched. Tone placement is unchanged by this (statistics are taken on
+  // the original scene).
+  {
+    const int maxDim = std::max(img.w, img.h);
+    const float sig = std::max(0.6f, 1.4f * (float)maxDim / 2000.f);
+    Image3 blurred(img.w, img.h);
+    float sig3[3] = {sig, sig, sig};
+    gaussianFilter(img, blurred, sig3);
+    const float lo = (float)(v50 * 0.20), hi = (float)(v50 * 0.75);
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y) {
+        for (int x = 0; x < img.w; ++x) {
+          const size_t i = ((size_t)y * img.w + x) * 3;
+          const float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+          const float bY = 0.288f * blurred.px[i] + 0.712f * blurred.px[i + 1] + 0.0001f * blurred.px[i + 2];
+          const float t = std::clamp((Y - lo) / std::max(hi - lo, 1e-9f), 0.f, 1.f);
+          const float w = 1.f - t * t * (3.f - 2.f * t);
+          for (int c = 0; c < 3; ++c) {
+            const float origC = img.px[i + c] - Y;
+            const float blurC = blurred.px[i + c] - bY;
+            img.px[i + c] = Y + origC * (1.f - w) + blurC * w;
+          }
+        }
+      }
+    });
+  }
   // Low-key is judged on the UN-HDR print's brightest 0.5% (lights) on this
   // pack, not on absolute scene level or the mid-tones: a slow cine stock with
   // tiny bright lights is an HDR frame, not a night frame. If even the lights
@@ -850,7 +882,7 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
   const double lowkey = std::clamp((std::log2(0.22) - std::log2(std::max(baseY995, 1e-6))) / 1.2, 0.0, 1.0);
   double g = 0.0;
   if (liftNeed > 0.0) {
-    g = std::min(liftNeed, 2.6) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
+    g = std::min(liftNeed, 1.5) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
   } else if (liftNeed < -0.30) {
     g = std::max(liftNeed, -1.0) * 0.45 * sstep(0.30, 0.70, -liftNeed);
   }
@@ -867,8 +899,8 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
   // shoulder above p90 is mapped onto the stock's own bright roll-off anchors.
   if (g > 0.0) {
     ky[3] = kx[3] + g;
-    ky[2] = ky[3] + 0.85 * (kx[2] - kx[3]);
-    ky[1] = ky[3] + 0.95 * (kx[1] - kx[3]);
+    ky[2] = ky[3] + 0.95 * (kx[2] - kx[3]);
+    ky[1] = ky[3] + 1.00 * (kx[1] - kx[3]);
     ky[0] = ky[3] + 1.05 * (kx[0] - kx[3]);
   } else {
     for (int k = 0; k <= 3; ++k) ky[k] = kx[k] + g;
