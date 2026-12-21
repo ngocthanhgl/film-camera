@@ -791,14 +791,16 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
   }
   c.s50 = std::exp2(c.sceneForY(0.18));
   // Per-stock shoulder anchors (stops below this pack's own paper white),
-  // clamped to a usable band; see the design comment above.
+  // clamped to a usable band. Real Kodak print scans sit at 0.95-1.0 encoded
+  // on p98, so the anchors stay close to this stock's own paper white (half a
+  // stop under it) instead of forming a grey ceiling two stops down.
   c.whiteY = c.y.back();
   const double sWhite = std::exp2(c.sceneForY(c.whiteY * 0.999));
   auto band = [&](double stops, double lo, double hi) {
     return std::clamp(c.yAt(std::log2(sWhite) - stops), lo, hi);
   };
-  const double y98 = band(1.25, 0.68, 0.82);
-  const double y995 = std::max(band(0.75, 0.76, 0.87), y98 + 0.02);
+  const double y98 = band(0.5, 0.80, 0.89);
+  const double y995 = std::max(band(0.25, 0.85, c.whiteY), y98 + 0.01);
   c.s98 = std::exp2(c.sceneForY(y98));
   c.s995 = std::exp2(c.sceneForY(y995));
   c.stail = std::exp2(c.sceneForY(c.whiteY));  // glints keep a white-hot core
@@ -882,7 +884,7 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
   const double lowkey = std::clamp((std::log2(0.22) - std::log2(std::max(baseY995, 1e-6))) / 1.2, 0.0, 1.0);
   double g = 0.0;
   if (liftNeed > 0.0) {
-    g = std::min(liftNeed, 1.5) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
+    g = std::min(liftNeed, 1.0) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
   } else if (liftNeed < -0.30) {
     g = std::max(liftNeed, -1.0) * 0.45 * sstep(0.30, 0.70, -liftNeed);
   }
@@ -894,17 +896,14 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
   // p98 overshoots, even for zero/negative mid-tone trim (Portra 400/160,
   // Ultramax otherwise kept a clipped 0.95-encoded plateau).
   if (std::fabs(g) < 0.02 && hiSlope > 0.995) return 1.0f;
-  // Depth-preserving curve: mid-tones (p10..p90) keep slope 1.0 so the frame
-  // does NOT go flat/artificial; only the deep toe is opened mildly and the
-  // shoulder above p90 is mapped onto the stock's own bright roll-off anchors.
-  if (g > 0.0) {
-    ky[3] = kx[3] + g;
-    ky[2] = ky[3] + 0.95 * (kx[2] - kx[3]);
-    ky[1] = ky[3] + 1.00 * (kx[1] - kx[3]);
-    ky[0] = ky[3] + 1.05 * (kx[0] - kx[3]);
-  } else {
-    for (int k = 0; k <= 3; ++k) ky[k] = kx[k] + g;
-  }
+  // Depth-first curve: the deep toe is slightly steepened (the print scans
+  // have real blacks, not lifted ones), mid-tones keep slope 1.0 so the frame
+  // does NOT go flat/artificial, and only the shoulder above p90 is remapped
+  // onto the stock's own bright roll-off anchors.
+  ky[3] = kx[3] + g;
+  ky[2] = ky[3] + 1.15 * (kx[2] - kx[3]);
+  ky[1] = ky[3] + 1.15 * (kx[1] - kx[3]);
+  ky[0] = ky[3] + 1.15 * (kx[0] - kx[3]);
   ky[4] = kx[4] + g;
   ky[5] = y50t;
   ky[6] = kx[6] + g;
