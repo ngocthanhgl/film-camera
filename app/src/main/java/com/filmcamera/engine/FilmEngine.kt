@@ -75,7 +75,7 @@ data class EngineParams(
     /** Enlarger filtration shifts in CC units (Path N; approximate per-channel exposure). */
     val filtrationM: Float = 0f,
     val filtrationY: Float = 0f,
-    /** Camera diffusion filter strength 0..1 (0 = off). */
+    /** Camera diffusion filter strength 0..1 (0 = off; 100% = reference 2-stop max). */
     val diffusionStrength: Float = 0f,
     /** Diffusion family: 0=Black Pro-Mist, 1=Pro-Mist, 2=Glimmerglass, 3=CineBloom. */
     val diffusionFamily: Int = 0,

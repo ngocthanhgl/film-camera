@@ -299,33 +299,111 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       img.px.swap(blurred.px);
     }
   }
-  // Camera diffusion filter (re-develop option): energy-conserving halo —
-  // a fraction of the image is replaced by a wide gaussian halo, tinted by
-  // family/warmth. Approximation of the upstream PSF families (see VERIFY).
+  // Camera diffusion filter (re-develop option): port of the upstream
+  // energy-conserving core/halo/bloom PSF families
+  // (spektrafilm.model.diffusion). Lambdas are image-plane µm on the 36 mm
+  // reference frame (pixelSizeUm = 36 mm / long edge), so the halo covers the
+  // same fraction of the frame as on the upstream 35 mm scans. Strength uses
+  // the reference commercial-stop table (log2-interpolated deflected fraction,
+  // family gain applied); the slider's 0..100% maps to 0..2 stops (the
+  // reference's commercial range, 50% = 1-stop). Halo warmth
+  // redistributes energy between an inner and an outer halo per channel,
+  // preserving each channel's halo energy (2-scale form of
+  // `_halo_channel_weights`).
   if (prm.diffusionStrength > 0.f) {
-    float famSigmaUm = 10.f, famStrength = 0.35f, famWarm = 0.1f;
+    struct DiffusionFamily {
+      float coreUm, haloUm, bloomUm;
+      float wCore, wHalo, wBloom;
+      float gain, warmthBase;
+    };
+    DiffusionFamily fam{16.f, 95.f, 380.f, 0.40f, 0.47f, 0.13f, 0.75f, 0.65f};  // Black Pro-Mist
     switch (prm.diffusionFamily) {
-      case 1: famSigmaUm = 20.f; famStrength = 0.30f; famWarm = 0.25f; break;   // Pro-Mist
-      case 2: famSigmaUm = 6.f;  famStrength = 0.20f; famWarm = -0.1f; break;   // Glimmerglass
-      case 3: famSigmaUm = 45.f; famStrength = 0.45f; famWarm = 0.15f; break;   // CineBloom
-      default: break;                                                            // Black Pro-Mist
+      case 1: fam = {14.f, 150.f, 650.f, 0.28f, 0.42f, 0.30f, 1.05f, 0.40f}; break;   // Pro-Mist
+      case 2: fam = {10.f, 50.f, 260.f, 0.60f, 0.30f, 0.10f, 0.65f, 0.00f}; break;    // Glimmerglass
+      case 3: fam = {20.f, 200.f, 1000.f, 0.22f, 0.30f, 0.48f, 1.00f, 0.85f}; break;  // CineBloom
+      default: break;
     }
-    float sAmt = std::clamp(prm.diffusionStrength * famStrength, 0.f, 0.85f);
-    float sigPx = famSigmaUm * std::max(prm.diffusionSize, 0.05f) / pixelSizeUm;
-    if (sAmt > 0.f && sigPx > 0.05f) {
-      Image3 halo(img.w, img.h);
-      float sig[3] = {sigPx, sigPx, sigPx};
-      gaussianFilter(img, halo, sig);
-      float wEff = famWarm + prm.diffusionWarmth;
-      float tint[3] = {1.f + 0.25f * wEff, 1.f + 0.05f * wEff, 1.f - 0.30f * wEff};
-      float tintMean = (tint[0] + tint[1] + tint[2]) / 3.f;
-      if (tintMean > 0.f) for (float& t : tint) t /= tintMean;
+    // Reference `_strength_to_scatter`: commercial stops -> deflected fraction.
+    auto scatterFraction = [](float strength, float gain) {
+      static const float kStops[5] = {0.125f, 0.25f, 0.5f, 1.f, 2.f};
+      static const float kFrac[5] = {0.10f, 0.20f, 0.35f, 0.55f, 0.75f};
+      if (strength <= 0.f) return 0.f;
+      float ls = std::log2(strength);
+      float base;
+      if (ls <= std::log2(kStops[0])) {
+        base = kFrac[0] * std::max(ls / std::log2(kStops[0]), 0.f);  // smooth 0 -> first stop
+      } else if (ls >= std::log2(kStops[4])) {
+        base = kFrac[4];
+      } else {
+        int i = 0;
+        while (i < 3 && ls > std::log2(kStops[i + 1])) ++i;
+        float l0 = std::log2(kStops[i]), l1 = std::log2(kStops[i + 1]);
+        float t = (ls - l0) / (l1 - l0);
+        base = kFrac[i] + t * (kFrac[i + 1] - kFrac[i]);
+      }
+      return std::clamp(base * gain, 0.f, 0.99f);
+    };
+    const float pS = scatterFraction(2.f * prm.diffusionStrength, fam.gain);
+    const float sizeScale = std::clamp(prm.diffusionSize, 0.05f, 4.f);
+    const float lamCore = fam.coreUm * sizeScale / pixelSizeUm;
+    const float lamHaloIn = 0.5f * fam.haloUm * sizeScale / pixelSizeUm;
+    const float lamHaloOut = 2.0f * fam.haloUm * sizeScale / pixelSizeUm;
+    const float lamBloom = fam.bloomUm * sizeScale / pixelSizeUm;
+    if (pS > 1e-4f) {
+      Image3 scattered(img.w, img.h), tmp(img.w, img.h);
+      float sigC[3] = {lamCore, lamCore, lamCore};
+      exponentialFilter(img, tmp, sigC);
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        const size_t rowElems = (size_t)img.w * 3;
+        for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i)
+          scattered.px[i] = fam.wCore * tmp.px[i];
+      });
+      float sigB[3] = {lamBloom, lamBloom, lamBloom};
+      exponentialFilter(img, tmp, sigB);
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        const size_t rowElems = (size_t)img.w * 3;
+        for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i)
+          scattered.px[i] += fam.wBloom * tmp.px[i];
+      });
+      // Halo inner/outer weights per channel (energy-preserving per channel).
+      const float warmth = std::clamp(fam.warmthBase + prm.diffusionWarmth, -1.5f, 1.5f);
+      static const float kWarmthAxis[3] = {1.30f, 0.15f, -1.45f};
+      float wIn[3], wOut[3];
+      for (int c = 0; c < 3; ++c) {
+        float a = warmth * kWarmthAxis[c];
+        float wi = std::max(0.5f * (1.f - a), 0.f);
+        float wo = std::max(0.5f * (1.f + a), 0.f);
+        float sum = wi + wo;
+        if (sum <= 0.f) { wi = 0.5f; wo = 0.5f; sum = 1.f; }
+        wIn[c] = wi / sum;
+        wOut[c] = wo / sum;
+      }
+      float sigHi[3] = {lamHaloIn, lamHaloIn, lamHaloIn};
+      exponentialFilter(img, tmp, sigHi);
       parallelBlocks(img.h, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y)
           for (int x = 0; x < img.w; ++x) {
             size_t i = ((size_t)y * img.w + x) * 3;
-            for (int c = 0; c < 3; ++c) img.px[i + c] = (1.f - sAmt) * img.px[i + c] + sAmt * halo.px[i + c] * tint[c];
+            for (int c = 0; c < 3; ++c)
+              scattered.px[i + c] += fam.wHalo * wIn[c] * tmp.px[i + c];
           }
+      });
+      float sigHo[3] = {lamHaloOut, lamHaloOut, lamHaloOut};
+      exponentialFilter(img, tmp, sigHo);
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y)
+          for (int x = 0; x < img.w; ++x) {
+            size_t i = ((size_t)y * img.w + x) * 3;
+            for (int c = 0; c < 3; ++c)
+              scattered.px[i + c] += fam.wHalo * wOut[c] * tmp.px[i + c];
+          }
+      });
+      // Energy-conserving mix: the deflected fraction pS is replaced by the
+      // PSF-scattered image; the rest stays unscattered.
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        const size_t rowElems = (size_t)img.w * 3;
+        for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i)
+          img.px[i] = (1.f - pS) * img.px[i] + pS * scattered.px[i];
       });
     }
   }
