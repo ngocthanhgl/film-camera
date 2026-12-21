@@ -738,7 +738,7 @@ struct SceneHdrCalib {
   }
 };
 
-SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
+SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv, float sceneEv) {
   SceneHdrCalib c;
   constexpr int N = 1024;
   Image3 ramp(N, 1);
@@ -747,7 +747,7 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
   for (int i = 0; i < N; ++i) {
     const double ls = -14.0 + 17.0 * (double)i / (double)(N - 1);
     c.x[i] = ls;
-    const float v = (float)std::exp2(ls) * 2.0f;  // filmEv = +1 reference develop
+    const float v = (float)std::exp2(ls) * std::pow(2.f, filmEv);  // actual runtime filmEv (calib must match develop)
     ramp.px[3 * i] = v;
     ramp.px[3 * i + 1] = v;
     ramp.px[3 * i + 2] = v;
@@ -781,8 +781,15 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
   interpCurvesInPlace(ramp, pack.filmCurves0);
   float loB[3] = {pack.f[2], pack.f[3], pack.f[4]};
   float hiB[3] = {pack.f[5], pack.f[6], pack.f[7]};
+  if (pack.positive) {
+    // Path P ramp mirrors runtime: filmCurves0 -> LUT-C' (loadF16 puts lut_cp
+    // in lutC for positives; lutB/paperCurves are absent and must not be read).
+    float loCp[3] = {pack.f[8], pack.f[9], pack.f[10]};
+    float hiCp[3] = {pack.f[11], pack.f[12], pack.f[13]};
+    sampleLut(ramp, pack.lutC, (int)pack.resBC, loCp, hiCp);
+  } else {
   sampleLut(ramp, pack.lutB, (int)pack.resBC, loB, hiB);
-  const float mul = printFactorAt(pack, 0.f);  // baseline, wheel EV excluded
+  const float mul = printFactorAt(pack, sceneEv);  // same wheel-EV key as runtime print stage
   for (float& v : ramp.px) {
     const float raw = std::pow(10.f, v) * mul;
     v = std::log10(std::max(raw, 0.f) + 1e-10f);
@@ -791,6 +798,7 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
   float loC[3] = {pack.f[8], pack.f[9], pack.f[10]};
   float hiC[3] = {pack.f[11], pack.f[12], pack.f[13]};
   sampleLut(ramp, pack.lutC, (int)pack.resBC, loC, hiC);
+  }
   Mat3 pp2xyz = proPhotoToXyz();
   const float wy0 = pp2xyz[1][0], wy1 = pp2xyz[1][1], wy2 = pp2xyz[1][2];
   for (int i = 0; i < N; ++i) {
@@ -819,9 +827,9 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
   return c;
 }
 
-float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
+float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float filmEv, float sceneEv) {
   if (img.w < 8 || img.h < 8) return 1.0f;
-  const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount);
+  const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount, filmEv, sceneEv);
   if (!calib.ok) return 1.0f;
   const size_t npix = (size_t)img.w * img.h;
   const int step = (int)std::max(1.0, std::ceil(std::sqrt((double)npix / 262144.0)));
@@ -895,7 +903,7 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
   const double lowkey = std::clamp((std::log2(0.22) - std::log2(std::max(baseY995, 1e-6))) / 1.2, 0.0, 1.0);
   double g = 0.0;
   if (liftNeed > 0.0) {
-    g = std::min(liftNeed, 0.5) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
+    g = std::min(liftNeed, 1.5) * (1.0 - 0.6 * lowkey) * sstep(0.0, 0.15, liftNeed);
   } else if (liftNeed < -0.30) {
     g = std::max(liftNeed, -1.0) * 0.45 * sstep(0.30, 0.70, -liftNeed);
   }
@@ -959,6 +967,106 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
   return whiteScale;
 }
 
+// Bounded local exposure (scene-linear, luminance only): a heavily smoothed
+// coarse log-luminance grid pulls each neighbourhood part-way toward the
+// frame median (max ±0.3 EV effective), so a bright sky and a dark interior
+// can both sit near film mid-gray without a global compromise. Chroma is
+// untouched (one scale per pixel); the coarse smoothed grid keeps halos
+// below visible levels on hard edges.
+void applyLocalExposure(Image3& img) {
+  if (img.w < 256 || img.h < 256) return;
+  const int sw = std::max(8, img.w / 16), sh = std::max(8, img.h / 16);
+  std::vector<float> grid((size_t)sw * sh, 0.f), samples;
+  samples.reserve(65536);
+  for (int sy = 0; sy < sh; ++sy) {
+    const int y = std::min(img.h - 1, (int)((sy + 0.5) * (double)img.h / sh));
+    for (int sx = 0; sx < sw; ++sx) {
+      const int x = std::min(img.w - 1, (int)((sx + 0.5) * (double)img.w / sw));
+      const size_t i = ((size_t)y * img.w + x) * 3;
+      const float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+      const float ly = std::log2(std::max(Y, 1e-6f));
+      grid[(size_t)sy * sw + sx] = ly;
+      if (Y > 1e-5f) samples.push_back(ly);
+    }
+  }
+  if (samples.size() < 64) return;
+  std::sort(samples.begin(), samples.end());
+  const double medianLog = samples[samples.size() / 2];
+  for (int pass = 0; pass < 2; ++pass) {
+    std::vector<float> next = grid;
+    for (int y = 0; y < sh; ++y)
+      for (int x = 0; x < sw; ++x) {
+        float s = 0.f; int n = 0;
+        for (int dy = -1; dy <= 1; ++dy)
+          for (int dx = -1; dx <= 1; ++dx) {
+            const int nx = std::clamp(x + dx, 0, sw - 1), ny = std::clamp(y + dy, 0, sh - 1);
+            s += grid[(size_t)ny * sw + nx]; ++n;
+          }
+        next[(size_t)y * sw + x] = s / (float)n;
+      }
+    grid.swap(next);
+  }
+  auto gridAt = [&](double fx, double fy) {
+    const double gx = std::clamp(fx, 0.0, sw - 1.0), gy = std::clamp(fy, 0.0, sh - 1.0);
+    const int x0 = std::min((int)gx, sw - 2), y0 = std::min((int)gy, sh - 2);
+    const double tx = gx - x0, ty = gy - y0;
+    const float v00 = grid[(size_t)y0 * sw + x0], v10 = grid[(size_t)y0 * sw + x0 + 1];
+    const float v01 = grid[(size_t)(y0 + 1) * sw + x0], v11 = grid[(size_t)(y0 + 1) * sw + x0 + 1];
+    return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
+  };
+  parallelBlocks(img.h, [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y) {
+      const double fy = (y + 0.5) * (double)sh / img.h - 0.5;
+      for (int x = 0; x < img.w; ++x) {
+        const double fx = (x + 0.5) * (double)sw / img.w - 0.5;
+        const double corr = std::clamp(medianLog - (double)gridAt(fx, fy), -0.5, 0.5) * 0.6;
+        if (std::fabs(corr) < 0.01) continue;
+        const float sc = (float)std::exp2(corr);
+        const size_t i = ((size_t)y * img.w + x) * 3;
+        img.px[i] *= sc; img.px[i + 1] *= sc; img.px[i + 2] *= sc;
+      }
+    }
+  });
+}
+
+// Slide (Path P) placement: darken-only shoulder compression. Slides have no
+// print stage to roll highlights off, so when the scene p99.5 overshoots the
+// pack's own p99.5 anchor, compress luminance above it (slope 0.45 in log2,
+// capped at the glint tail). Shadows/mid-tones are never lifted here.
+void applySlidePlacement(Image3& img, const Pack& pack, float dirAmount, float filmEv, float sceneEv) {
+  if (img.w < 8 || img.h < 8) return;
+  const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount, filmEv, sceneEv);
+  if (!calib.ok) return;
+  const size_t npix = (size_t)img.w * img.h;
+  const int step = (int)std::max(1.0, std::ceil(std::sqrt((double)npix / 262144.0)));
+  std::vector<float> lum;
+  lum.reserve((size_t)((img.w + step - 1) / step) * (size_t)((img.h + step - 1) / step));
+  for (int y = 0; y < img.h; y += step)
+    for (int x = 0; x < img.w; x += step) {
+      const size_t i = ((size_t)y * img.w + x) * 3;
+      const float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+      if (Y > 1e-5f) lum.push_back(Y);
+    }
+  if (lum.size() < 64) return;
+  std::sort(lum.begin(), lum.end());
+  const double p995 = lum[(size_t)(0.995 * (double)(lum.size() - 1))];
+  if (p995 <= calib.s995) return;
+  const double l995 = std::log2(calib.s995), ltail = std::log2(calib.stail);
+  parallelBlocks(img.h, [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y)
+      for (int x = 0; x < img.w; ++x) {
+        const size_t i = ((size_t)y * img.w + x) * 3;
+        const double Y = 0.288 * img.px[i] + 0.712 * img.px[i + 1] + 0.0001 * img.px[i + 2];
+        if (Y <= 1e-7) continue;
+        const double t = std::log2(Y);
+        if (t <= l995) continue;
+        const double t2 = std::min(l995 + 0.45 * (t - l995), ltail);
+        const float sc = (float)std::exp2(t2 - t);
+        img.px[i] *= sc; img.px[i + 1] *= sc; img.px[i + 2] *= sc;
+      }
+  });
+}
+
 float printFactorAt(const Pack& p, float ev) {
   if (p.printFactors.size() != 17) return 1.f;
   float t = std::clamp((ev + 4.f) * 2.f, 0.f, 16.f);  // index in 0.5EV steps
@@ -976,10 +1084,10 @@ float ignDither(int x, int y) {
   return v - std::floor(v);
 }
 
-uint8_t encodeByte(float lin, int x, int y) {
+uint8_t encodeByte(float lin, int x, int y, int ch = 0) {
   float c = std::max(lin, 0.f);
   float enc = (c <= 0.0031308f) ? 12.92f * c : 1.055f * std::pow(c, 1.f / 2.4f) - 0.055f;
-  float q = enc * 255.f + ignDither(x, y);
+  float q = enc * 255.f + ignDither(x + ch * 173, y + ch * 977);
   int qi = (int)std::floor(q);
   return (uint8_t)std::clamp(qi, 0, 255);
 }
@@ -1067,8 +1175,13 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] *= aeScale;
   });
   float starWhiteScale = 1.0f;
-  if (!neutral && !pack.positive && prm.autoPrintExposure) {
-    starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount);
+  if (!neutral && prm.autoPrintExposure) {
+    if (!pack.positive) {
+      starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount, prm.filmEv, prm.sceneEv);
+    }
+    // Path P: no auto placement (honest slide clipping, as before); the
+    // bounded local exposure below still applies.
+    applyLocalExposure(img);
     stageMean("scene HDR balance", img);
   }
   const float filmScale = std::pow(2.f, prm.filmEv);
@@ -1474,10 +1587,25 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         const size_t i = ((size_t)y * img.w + x) * 3;
         std::array<float, 3> in{img.px[i], img.px[i + 1], img.px[i + 2]};
         auto o = matVec(toGamut, in);
+        // Hue-preserving soft gamut fit: blend toward luminance just enough
+        // to bring every channel into [0,1] instead of clipping channels
+        // independently (which rotates hue on saturated highlights).
+        {
+          const float mx = std::max({o[0], o[1], o[2]});
+          const float mn = std::min({o[0], o[1], o[2]});
+          if (mx > 1.f || mn < 0.f) {
+            const float yy = 0.2126f * o[0] + 0.7152f * o[1] + 0.0722f * o[2];
+            float t = 1.f;
+            if (mx > 1.f) t = std::min(t, (1.f - yy) / std::max(mx - yy, 1e-6f));
+            if (mn < 0.f) t = std::min(t, yy / std::max(yy - mn, 1e-6f));
+            t = std::clamp(t, 0.f, 1.f);
+            if (t < 1.f) for (float& v : o) v = yy + (v - yy) * t;
+          }
+        }
         const size_t o3 = ((size_t)y * ow + x) * 3;
-        bytes[o3] = encodeByte(o[0], x, y);
-        bytes[o3 + 1] = encodeByte(o[1], x, y);
-        bytes[o3 + 2] = encodeByte(o[2], x, y);
+        bytes[o3] = encodeByte(o[0], x, y, 0);
+        bytes[o3 + 1] = encodeByte(o[1], x, y, 1);
+        bytes[o3 + 2] = encodeByte(o[2], x, y, 2);
       }
   });
   out.write((const char*)bytes.data(), (std::streamsize)bytes.size());

@@ -15,12 +15,13 @@ object Exposure {
     const val AE_BIAS_EV = -0.3f
 
     /**
-     * Default develop-stage EV applied automatically on every shot (owner: photos too dark,
-     * don't want to crank EV each time). Reference auto print-exposure deliberately holds
-     * print density constant, so scene-exposure lift at develop is the reliable brightness lever.
-     * User wheel (±2 EV) adds on top of this baseline.
+     * Default develop-stage EV applied automatically on every shot: 0 (reference
+     * box speed). Brightness is scene placement (percentile HDR anchors in the
+     * engine, calibrated at the actual filmEv) — NOT a blanket EV multiplier,
+     * which previously masked a calibration mismatch and over-brightened
+     * highlights. User rescue EV adds on top in Re-develop.
      */
-    const val DEFAULT_DEVELOP_EV = 0.5f
+    const val DEFAULT_DEVELOP_EV = 0.0f
 
     /** User EV compensation range from tap sun handle (§11.4): −2…+2 EV. */
     const val EV_COMP_MIN = -2f

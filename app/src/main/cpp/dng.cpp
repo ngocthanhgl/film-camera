@@ -613,10 +613,35 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
         }
   });
 
+  // --- Clip-aware highlight desaturation: channels that clipped at the
+  // sensor (or were pushed past white by WB gains) hue-shift because one
+  // channel pins while the others keep rising. Near white, blend each
+  // channel toward luminance (luma preserved) so clipped areas trend
+  // neutral instead of magenta/green. No effect below 90% of white. ---
+  parallelBlocks(rgb.h, [&](int y0, int y1) {
+    const float wy_[3] = {0.28807107f, 0.71184331f, 0.00008565f};
+    for (int y = y0; y < y1; ++y)
+      for (int x = 0; x < rgb.w; ++x) {
+        size_t i = ((size_t)y * rgb.w + x) * 3;
+        const float m = std::max({rgb.px[i], rgb.px[i + 1], rgb.px[i + 2]});
+        if (m <= 0.90f) continue;
+        const float k = std::clamp((m - 0.90f) / 0.10f, 0.f, 1.f) * 0.65f;
+        const float Y = wy_[0] * rgb.px[i] + wy_[1] * rgb.px[i + 1] + wy_[2] * rgb.px[i + 2];
+        for (int c = 0; c < 3; ++c) rgb.px[i + c] = rgb.px[i + c] * (1.f - k) + Y * k;
+      }
+  });
+
   // --- Light chroma denoise (documented v1 deviation from noise-profile denoise §7.7) ---
   {
+    // ISO-adaptive: stronger blur + a little deep-shadow luma smoothing as
+    // ISO rises (grain added later in the film stage re-textures shadows).
+    double iso = tags.get(34855, 400.0);
+    if (!std::isfinite(iso) || iso <= 0.0) iso = 400.0;
+    iso = std::clamp(iso, 50.0, 12800.0);
+    const float isoF = std::clamp((float)std::sqrt(iso / 400.0), 0.7f, 2.0f);
+    const float sigV = 0.7f * isoF;
     Image3 blurred(cw, ch);
-    float sig[3] = {0.7f, 0.7f, 0.7f};
+    float sig[3] = {sigV, sigV, sigV};
     gaussianFilter(rgb, blurred, sig);
     // Y from ProPhoto->XYZ row (luma); keep luma sharp, smooth chroma.
     const float wy[3] = {0.28807107f, 0.71184331f, 0.00008565f};  // verified vs colour-science (color.cpp test)
@@ -624,6 +649,10 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
       float Y = wy[0] * rgb.px[i] + wy[1] * rgb.px[i + 1] + wy[2] * rgb.px[i + 2];
       float Yb = wy[0] * blurred.px[i] + wy[1] * blurred.px[i + 1] + wy[2] * blurred.px[i + 2];
       float d = Y - Yb;
+      // Deep-shadow luma smoothing grows with ISO (0 at/below ISO 400):
+      // partial luma restore instead of full, only below 4% luminance.
+      const float lw = std::clamp((0.04f - Y) / 0.04f, 0.f, 1.f) * 0.30f * std::clamp(isoF - 1.f, 0.f, 1.f);
+      d *= (1.f - lw);
       rgb.px[i] += d; rgb.px[i + 1] += d; rgb.px[i + 2] += d;
     }
   }
