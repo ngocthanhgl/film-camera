@@ -791,16 +791,18 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
   }
   c.s50 = std::exp2(c.sceneForY(0.18));
   // Per-stock shoulder anchors (stops below this pack's own paper white),
-  // clamped to a usable band. Real Kodak print scans sit at 0.95-1.0 encoded
-  // on p98, so the anchors stay close to this stock's own paper white (half a
-  // stop under it) instead of forming a grey ceiling two stops down.
+  // clamped to a usable band. Real Kodak print scans sit at 0.93-1.0 encoded
+  // on p98 and 0.74-0.91 on p95, so the p98 anchor stays 0.75 stops below
+  // this stock's own paper white (not half a stop, which pinned p98 at paper
+  // white and flattened everything above p90 into a white plateau) and p99.5
+  // 0.35 stops below it, leaving the top ~1% as a white-hot glint tail.
   c.whiteY = c.y.back();
   const double sWhite = std::exp2(c.sceneForY(c.whiteY * 0.999));
   auto band = [&](double stops, double lo, double hi) {
     return std::clamp(c.yAt(std::log2(sWhite) - stops), lo, hi);
   };
-  const double y98 = band(0.5, 0.80, 0.89);
-  const double y995 = std::max(band(0.25, 0.85, c.whiteY), y98 + 0.01);
+  const double y98 = band(0.75, 0.76, 0.86);
+  const double y995 = std::max(band(0.35, 0.83, 0.90), y98 + 0.02);
   c.s98 = std::exp2(c.sceneForY(y98));
   c.s995 = std::exp2(c.sceneForY(y995));
   c.stail = std::exp2(c.sceneForY(c.whiteY));  // glints keep a white-hot core

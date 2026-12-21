@@ -26,7 +26,7 @@ const val STAR_FILTER_4_POINT = 1
 const val STAR_FILTER_6_POINT = 2
 const val STAR_FILTER_8_POINT = 3
 /** Default automatic star filter / glints type (8-point star, matches the reference glints). */
-const val DEFAULT_STAR_FILTER_TYPE = STAR_FILTER_8_POINT
+const val DEFAULT_STAR_FILTER_TYPE = STAR_FILTER_OFF
 
 /** Per-film runtime scalars — deliberately OUTSIDE baked tables (spec §8.2). */
 data class EngineParams(
