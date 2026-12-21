@@ -674,11 +674,17 @@ void pchipSlopes(const double* x, const double* y, double* m, int n) {
 // through this pack's own film+print response (LUT-A -> film curves_0 -> LUT-B
 // -> baseline print factor at EV 0 -> paper curves -> LUT-C -> B/W correction,
 // at the reference develop exposure filmEv=+1) and inverted. That yields the
-// pre-filmEv scene values which print at the reference tonal anchors:
-//   median -> 0.22 linear, p98 -> 0.63, p99.5 -> 0.72, tail -> 0.85
-// (Gold 200 with DIR: S50 0.1008, S98 0.2137, S99.5 0.2585, tail 0.4380. The
-// DIR coupler feedback is part of this response - a ramp without it is ~2 EV
-// too hot and mis-places every anchor, which was the beta.13 calibration bug.)
+// pre-filmEv scene values which place the mid-tone at the lab-print target
+// (median -> 0.22 linear). Highlight anchors are NOT a universal output value:
+// they follow this stock's own shoulder, measured in stops below its own paper
+// white, then clamped into a usable output band so no stock either plateaus at
+// paper white or goes muddy. Different stocks keep different roll-off levels
+// and shoulder shapes (and halation/bloom is untouched, per pack):
+//   p98  -> 2.25 stops below white, output clamped to 0.55..0.78 linear
+//   p99.5 -> 1.75 stops below white, output clamped to 0.66..0.85 linear
+//   glint tail -> 1.25 stops below white, output clamped to 0.75..paper white
+// (Example on the validation RAW: Gold 200 p98 = 0.883 encoded, Vision3 ~0.835,
+// Verita 200D 0.757 - deliberately not the same number for every stock.)
 // The frame's own log2-luminance percentiles are then mapped so its median
 // lands on S50 (identity for an already-balanced frame), p75..p99.5 share one
 // compressed upper slope placing p98 at S98, and the lower mids are lifted by
@@ -700,7 +706,7 @@ float printFactorAt(const Pack& p, float ev);
 
 struct SceneHdrCalib {
   std::vector<double> x, y;  // log2 pre-filmEv neutral scene gray -> print Y
-  double s50 = 0, s98 = 0, s995 = 0, stail = 0;
+  double s50 = 0, s98 = 0, s995 = 0, stail = 0, whiteY = 0;
   bool ok = false;
   double yAt(double logScene) const {
     if (x.empty()) return 0.0;
@@ -788,9 +794,19 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
     c.y[i] = Y;
   }
   c.s50 = std::exp2(c.sceneForY(0.22));
-  c.s98 = std::exp2(c.sceneForY(0.63));
-  c.s995 = std::exp2(c.sceneForY(0.72));
-  c.stail = std::exp2(c.sceneForY(0.85));
+  // Per-stock shoulder anchors (stops below this pack's own paper white),
+  // clamped to a usable band; see the design comment above.
+  c.whiteY = c.y.back();
+  const double sWhite = std::exp2(c.sceneForY(c.whiteY * 0.999));
+  auto band = [&](double stops, double lo, double hi) {
+    return std::clamp(c.yAt(std::log2(sWhite) - stops), lo, hi);
+  };
+  const double y98 = band(2.25, 0.55, 0.78);
+  const double y995 = std::max(band(1.75, 0.66, 0.85), y98 + 0.03);
+  const double ytail = std::max(band(1.25, 0.75, c.whiteY), y995 + 0.03);
+  c.s98 = std::exp2(c.sceneForY(y98));
+  c.s995 = std::exp2(c.sceneForY(y995));
+  c.stail = std::exp2(c.sceneForY(ytail));
   c.ok = std::isfinite(c.s50) && std::isfinite(c.s98) && c.s50 > 0.0 && c.s98 > c.s50 && c.stail > c.s98;
   return c;
 }
