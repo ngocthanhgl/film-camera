@@ -675,26 +675,21 @@ void pchipSlopes(const double* x, const double* y, double* m, int n) {
 // -> baseline print factor at EV 0 -> paper curves -> LUT-C -> B/W correction,
 // at the reference develop exposure filmEv=+1) and inverted. That yields the
 // pre-filmEv scene values which place the mid-tone at the lab-print target
-// (median -> 0.22 linear). Highlight anchors are NOT a universal output value:
-// they follow this stock's own shoulder, measured in stops below its own paper
-// white, then clamped into a usable output band so no stock either plateaus at
-// paper white or goes muddy. Different stocks keep different roll-off levels
-// and shoulder shapes (and halation/bloom is untouched, per pack):
-//   p98  -> 2.25 stops below white, output clamped to 0.55..0.78 linear
-//   p99.5 -> 1.75 stops below white, output clamped to 0.66..0.85 linear
-//   glint tail -> 1.25 stops below white, output clamped to 0.75..paper white
-// (Example on the validation RAW: Gold 200 p98 = 0.883 encoded, Vision3 ~0.835,
-// Verita 200D 0.757 - deliberately not the same number for every stock.)
-// The frame's own log2-luminance percentiles are then mapped so its median
-// lands on S50 (identity for an already-balanced frame), p75..p99.5 share one
-// compressed upper slope placing p98 at S98, and the lower mids are lifted by
-// slope-based shadow anchors (1.10/0.85/0.70/0.55/0.45 from deepest black to
-// p25, blended in by min(g,1)). Slopes are non-increasing toward the median,
-// so the shadow anchors are monotone by construction (the beta.12 additive
-// shadow lifts could invert anchors on low-key frames and brighten them).
-// Lift is capped at +2.6 EV and reduced up to 60% on low-key frames (scene p98
-// below the level that would print at 0.22 linear); already-bright frames get
-// only a gentle negative trim.
+// (median -> 0.22 linear). Highlight anchors follow THIS STOCK'S OWN paper
+// white, but stay BRIGHT (filmic whites, not a dull grey ceiling) and are
+// reached with a soft shoulder rather than by compressing the upper mid-tones:
+//   p98  -> 1.25 stops below white, output clamped to 0.68..0.82 linear
+//   p99.5 -> 0.75 stops below white, output clamped to 0.76..0.87 linear
+//   glint tail -> paper white (glints keep a white-hot core)
+// Different stocks keep different roll-off levels and shoulder shapes, and
+// halation/bloom stays entirely pack-defined.
+// The frame's own log2-luminance percentiles then place its median at S50
+// (identity for an already-balanced frame) while p10..p90 KEEP slope 1.0, so
+// mid-tone contrast and depth are preserved (the earlier global compression
+// looked artificial/flat). Only the deep toe is opened mildly (p5 x0.85,
+// p2 x0.95) and the shoulder above p90 is mapped onto the per-stock bright
+// anchors below. Lift is capped at +2.6 EV and reduced up to 60% on low-key
+// frames (un-HDR print's brightest 0.5% below 0.22 linear).
 //
 // Because this runs before filmEv, the user's re-develop rescue EV and the
 // manual Print exposure trim still act afterwards exactly as before.
@@ -801,12 +796,11 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
   auto band = [&](double stops, double lo, double hi) {
     return std::clamp(c.yAt(std::log2(sWhite) - stops), lo, hi);
   };
-  const double y98 = band(2.25, 0.55, 0.78);
-  const double y995 = std::max(band(1.75, 0.66, 0.85), y98 + 0.03);
-  const double ytail = std::max(band(1.25, 0.75, c.whiteY), y995 + 0.03);
+  const double y98 = band(1.25, 0.68, 0.82);
+  const double y995 = std::max(band(0.75, 0.76, 0.87), y98 + 0.02);
   c.s98 = std::exp2(c.sceneForY(y98));
   c.s995 = std::exp2(c.sceneForY(y995));
-  c.stail = std::exp2(c.sceneForY(ytail));
+  c.stail = std::exp2(c.sceneForY(c.whiteY));  // glints keep a white-hot core
   c.ok = std::isfinite(c.s50) && std::isfinite(c.s98) && c.s50 > 0.0 && c.s98 > c.s50 && c.stail > c.s98;
   return c;
 }
@@ -868,23 +862,26 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
   // p98 overshoots, even for zero/negative mid-tone trim (Portra 400/160,
   // Ultramax otherwise kept a clipped 0.95-encoded plateau).
   if (std::fabs(g) < 0.02 && hiSlope > 0.995) return 1.0f;
+  // Depth-preserving curve: mid-tones (p10..p90) keep slope 1.0 so the frame
+  // does NOT go flat/artificial; only the deep toe is opened mildly and the
+  // shoulder above p90 is mapped onto the stock's own bright roll-off anchors.
   if (g > 0.0) {
-    // Non-increasing slopes from the deepest black up to the median keep the
-    // shadow anchors ordered for any input distribution (monotone by design).
-    static constexpr double kShadowSlope[5] = {1.10, 0.85, 0.70, 0.55, 0.45};
-    const double b = std::clamp(g, 0.0, 1.0);
-    for (int k = 0; k < 5; ++k) {
-      const double se = 1.0 - b * (1.0 - kShadowSlope[k]);
-      const double y = y50t - se * (kx[5] - kx[k]);
-      const double lift = std::clamp(y - kx[k], 0.0, g + 1.0);
-      ky[k] = kx[k] + lift;
-    }
-    ky[5] = y50t;
+    ky[3] = kx[3] + g;
+    ky[2] = ky[3] + 0.85 * (kx[2] - kx[3]);
+    ky[1] = ky[3] + 0.95 * (kx[1] - kx[3]);
+    ky[0] = ky[3] + 1.05 * (kx[0] - kx[3]);
   } else {
-    for (int k = 0; k <= 5; ++k) ky[k] = kx[k] + g;
+    for (int k = 0; k <= 3; ++k) ky[k] = kx[k] + g;
   }
-  for (int k = 6; k <= 8; ++k) ky[k] = y50t + hiSlope * (kx[k] - kx[5]);
-  ky[9] = std::min(y50t + hiSlope * (kx[9] - kx[5]), std::log2(calib.s995));
+  ky[4] = kx[4] + g;
+  ky[5] = y50t;
+  ky[6] = kx[6] + g;
+  ky[7] = kx[7] + g;
+  const double S98 = std::log2(calib.s98), S995 = std::log2(calib.s995), Stail = std::log2(calib.stail);
+  ky[8] = S98;
+  ky[9] = S995;
+  ky[6] = std::min(ky[6], S98 - 0.15);
+  ky[7] = std::min(ky[7], S98 - 0.06);
   for (int k = 1; k < 10; ++k) {
     if (kx[k] <= kx[k - 1] + 0.02) kx[k] = kx[k - 1] + 0.02;
   }
@@ -892,7 +889,7 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
     if (ky[k] > ky[k + 1] - 0.01) ky[k] = ky[k + 1] - 0.01;
   }
   kx[10] = kx[9] + 3.0;
-  ky[10] = std::max(std::min(ky[9] + 0.9 * hiSlope, std::log2(calib.stail)), ky[9] + 0.05);
+  ky[10] = std::max(Stail, ky[9] + 0.05);
   pchipSlopes(kx, ky, km, 11);
   const float whiteScale = std::clamp((float)(calib.yAt(ky[10]) / 0.889), 0.45f, 1.0f);
   if (std::getenv("FC_DEBUG")) {
