@@ -700,7 +700,7 @@ float printFactorAt(const Pack& p, float ev);
 
 struct SceneHdrCalib {
   std::vector<double> x, y;  // log2 pre-filmEv neutral scene gray -> print Y
-  double s50 = 0, s98 = 0, s995 = 0, slow = 0, stail = 0;
+  double s50 = 0, s98 = 0, s995 = 0, stail = 0;
   bool ok = false;
   double yAt(double logScene) const {
     if (x.empty()) return 0.0;
@@ -790,7 +790,6 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
   c.s50 = std::exp2(c.sceneForY(0.22));
   c.s98 = std::exp2(c.sceneForY(0.63));
   c.s995 = std::exp2(c.sceneForY(0.72));
-  c.slow = std::exp2(c.sceneForY(0.22));
   c.stail = std::exp2(c.sceneForY(0.85));
   c.ok = std::isfinite(c.s50) && std::isfinite(c.s98) && c.s50 > 0.0 && c.s98 > c.s50 && c.stail > c.s98;
   return c;
@@ -833,17 +832,26 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
     return t * t * (3.0 - 2.0 * t);
   };
   const double liftNeed = std::log2(calib.s50 / v50);
-  const double lowkey = std::clamp((std::log2(calib.slow) - kx[8]) / 1.2, 0.0, 1.0);
+  // Low-key is judged on the UN-HDR print's brightest 0.5% (lights) on this
+  // pack, not on absolute scene level or the mid-tones: a slow cine stock with
+  // tiny bright lights is an HDR frame, not a night frame. If even the lights
+  // print below 0.22 linear, reduce the automatic lift (up to 60%).
+  const double baseY995 = calib.yAt(kx[9]);
+  const double lowkey = std::clamp((std::log2(0.22) - std::log2(std::max(baseY995, 1e-6))) / 1.2, 0.0, 1.0);
   double g = 0.0;
   if (liftNeed > 0.0) {
     g = std::min(liftNeed, 2.6) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
   } else if (liftNeed < -0.30) {
     g = std::max(liftNeed, -1.0) * 0.45 * sstep(0.30, 0.70, -liftNeed);
   }
-  if (std::fabs(g) < 0.02) return 1.0f;  // already balanced: identity
   const double y50t = kx[5] + g;
   const double cap98 = std::max(std::log2(calib.s98), y50t + 0.10);
   const double hiSlope = std::clamp((cap98 - y50t) / std::max(kx[8] - kx[5], 0.6), 0.22, 1.0);
+  // Identity only when the mid-tones are already placed AND the highlights do
+  // not overshoot the roll-off anchor. Highlight compression applies whenever
+  // p98 overshoots, even for zero/negative mid-tone trim (Portra 400/160,
+  // Ultramax otherwise kept a clipped 0.95-encoded plateau).
+  if (std::fabs(g) < 0.02 && hiSlope > 0.995) return 1.0f;
   if (g > 0.0) {
     // Non-increasing slopes from the deepest black up to the median keep the
     // shadow anchors ordered for any input distribution (monotone by design).
@@ -856,11 +864,11 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
       ky[k] = kx[k] + lift;
     }
     ky[5] = y50t;
-    for (int k = 6; k <= 8; ++k) ky[k] = y50t + hiSlope * (kx[k] - kx[5]);
-    ky[9] = std::min(y50t + hiSlope * (kx[9] - kx[5]), std::log2(calib.s995));
   } else {
-    for (int k = 0; k < 10; ++k) ky[k] = kx[k] + g;
+    for (int k = 0; k <= 5; ++k) ky[k] = kx[k] + g;
   }
+  for (int k = 6; k <= 8; ++k) ky[k] = y50t + hiSlope * (kx[k] - kx[5]);
+  ky[9] = std::min(y50t + hiSlope * (kx[9] - kx[5]), std::log2(calib.s995));
   for (int k = 1; k < 10; ++k) {
     if (kx[k] <= kx[k - 1] + 0.02) kx[k] = kx[k - 1] + 0.02;
   }
