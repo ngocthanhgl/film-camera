@@ -592,6 +592,7 @@ void applyHalation(Image3& img, float pixelSizeUm, const Pack& p, float halation
   float aTot[3] = {F[44] * hAmount * halationScale, F[45] * hAmount * halationScale, F[46] * hAmount * halationScale};
   aTot[0] = std::min(aTot[0], 0.03f); aTot[1] = std::min(aTot[1], 0.01f); aTot[2] = std::min(aTot[2], 0.005f);
   float sigmaH[3] = {F[47] * hScale * halationSize / pixelSizeUm, F[48] * hScale * halationSize / pixelSizeUm, F[49] * hScale * halationSize / pixelSizeUm};
+  for (int c = 0; c < 3; ++c) sigmaH[c] = std::min(sigmaH[c], 6.0f);
   int nB = (int)std::round(F[50]);
   float rho = F[51];
   bool anyH = (aTot[0] > 0 || aTot[1] > 0 || aTot[2] > 0);
