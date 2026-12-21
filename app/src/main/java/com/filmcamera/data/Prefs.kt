@@ -3,6 +3,7 @@ package com.filmcamera.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.filmcamera.domain.Exposure
+import com.filmcamera.engine.DEFAULT_STAR_FILTER_TYPE
 import com.filmcamera.engine.DEFAULT_VIEW_GLARE
 import org.json.JSONObject
 import java.io.File
@@ -261,6 +262,7 @@ object Prefs {
         val diffusionFamily: Int = 0,
         val diffusionSize: Float = 1f,
         val diffusionWarmth: Float = 0f,
+        val starFilterType: Int = DEFAULT_STAR_FILTER_TYPE,
         val paperProfileId: String = "",
         /** MediaStore photo to overwrite in place (blank = legacy/new photo). */
         val targetUri: String = "",
@@ -303,6 +305,7 @@ object Prefs {
         val diffusionFamily: Int = 0,
         val diffusionSize: Float = 1f,
         val diffusionWarmth: Float = 0f,
+        val starFilterType: Int = DEFAULT_STAR_FILTER_TYPE,
     )
 
     private const val REDEVELOP_STATE_PREFIX = "redevelop_state:"
@@ -329,6 +332,7 @@ object Prefs {
             put("filtrationM", s.filtrationM.toDouble()); put("filtrationY", s.filtrationY.toDouble())
             put("diffusionStrength", s.diffusionStrength.toDouble()); put("diffusionFamily", s.diffusionFamily)
             put("diffusionSize", s.diffusionSize.toDouble()); put("diffusionWarmth", s.diffusionWarmth.toDouble())
+            put("starFilterType", s.starFilterType.coerceIn(0, 3))
         }
         prefs(context).edit().putString(REDEVELOP_STATE_PREFIX + photoUri, o.toString()).commit()
     }
@@ -374,6 +378,9 @@ object Prefs {
             diffusionFamily = o.optInt("diffusionFamily", 0),
             diffusionSize = o.optDouble("diffusionSize", 1.0).toFloat(),
             diffusionWarmth = o.optDouble("diffusionWarmth", 0.0).toFloat(),
+            // Legacy saved states predate the star filter: default to the new
+            // automatic look (8-point) unless an explicit choice was saved.
+            starFilterType = o.optInt("starFilterType", DEFAULT_STAR_FILTER_TYPE).coerceIn(0, 3),
         )
     }
 
@@ -435,6 +442,7 @@ object Prefs {
                 diffusionFamily = o.optInt("diffusionFamily", 0),
                 diffusionSize = o.optDouble("diffusionSize", 1.0).toFloat(),
                 diffusionWarmth = o.optDouble("diffusionWarmth", 0.0).toFloat(),
+                starFilterType = o.optInt("starFilterType", DEFAULT_STAR_FILTER_TYPE).coerceIn(0, 3),
                 paperProfileId = o.optString("paperProfileId", ""),
                 targetUri = o.optString("targetUri", ""),
             )
@@ -475,6 +483,7 @@ object Prefs {
                 put("filtrationM", job.filtrationM.toDouble()); put("filtrationY", job.filtrationY.toDouble())
                 put("diffusionStrength", job.diffusionStrength.toDouble()); put("diffusionFamily", job.diffusionFamily)
                 put("diffusionSize", job.diffusionSize.toDouble()); put("diffusionWarmth", job.diffusionWarmth.toDouble())
+                put("starFilterType", job.starFilterType.coerceIn(0, 3))
                 put("paperProfileId", job.paperProfileId)
                 put("targetUri", job.targetUri)
             }

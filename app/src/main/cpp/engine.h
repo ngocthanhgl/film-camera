@@ -7,6 +7,9 @@ namespace fc {
 /** Default veiling glare (linear ProPhoto veil, Path N prints; 0.4%). */
 inline constexpr float kDefaultViewGlare = 0.004f;
 
+/** Star filter / glints type: 0=off, 1=4-point cross, 2=6-point star, 3=8-point star (default). */
+inline constexpr int kDefaultStarFilterType = 3;
+
 struct EngineParams {
   float filmEv = 0.f;
   float appliedAeBiasEv = -0.3f;
@@ -45,6 +48,8 @@ struct EngineParams {
   int diffusionFamily = 0;  // 0 BlackProMist 1 ProMist 2 Glimmerglass 3 CineBloom
   float diffusionSize = 1.f;
   float diffusionWarmth = 0.f;
+  /** Star filter / glints: 0=off, 1=4-point cross, 2=6-point star, 3=8-point star (default). */
+  int starFilterType = kDefaultStarFilterType;
 };
 
 // Returns 0 ok; -1 pack missing/corrupt; -2 bad args; -4 DNG develop failed; -5 IO failed.

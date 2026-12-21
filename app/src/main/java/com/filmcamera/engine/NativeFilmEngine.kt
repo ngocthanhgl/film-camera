@@ -73,6 +73,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
         diffusionFamily: Int,
         diffusionSize: Float,
         diffusionWarmth: Float,
+        starFilterType: Int,
     ): Int
 
     private fun ensurePack(profileId: String): File? {
@@ -175,6 +176,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
                 request.params.diffusionFamily.coerceIn(0, 3),
                 fin(request.params.diffusionSize, 1f).coerceIn(0.1f, 4f),
                 fin(request.params.diffusionWarmth, 0f).coerceIn(-1.5f, 1.5f),
+                request.params.starFilterType.coerceIn(0, 3),
             )
         }
         if (rc == -1) throw EngineNotBakedException("pack missing/corrupt for $packId (rc=$rc)")
@@ -200,6 +202,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
                 appContext.filesDir.absolutePath, rotationDegrees, 0f, 1f, 1f, 0f, 0f, true, 0f,
                 1f, 1f, 1f, 1f, 1f, 1f, 1f, true,
                 1f, 1f, 1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0, 1f, 0f,
+                STAR_FILTER_OFF,
             )
             }
         } catch (e: Throwable) {

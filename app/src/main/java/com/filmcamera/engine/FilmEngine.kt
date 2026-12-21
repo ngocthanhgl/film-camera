@@ -20,6 +20,14 @@ enum class OutputGamut { SRGB, DISPLAY_P3 }
 /** Default veiling glare: neutral linear ProPhoto veil on Path N prints (0.4%). */
 const val DEFAULT_VIEW_GLARE = 0.004f
 
+/** Star filter / glints type values (camera-filter look, automatic on normal shots). */
+const val STAR_FILTER_OFF = 0
+const val STAR_FILTER_4_POINT = 1
+const val STAR_FILTER_6_POINT = 2
+const val STAR_FILTER_8_POINT = 3
+/** Default automatic star filter / glints type (8-point star, matches the reference glints). */
+const val DEFAULT_STAR_FILTER_TYPE = STAR_FILTER_8_POINT
+
 /** Per-film runtime scalars — deliberately OUTSIDE baked tables (spec §8.2). */
 data class EngineParams(
     val film: Film,
@@ -83,6 +91,8 @@ data class EngineParams(
     val diffusionSize: Float = 1f,
     /** Diffusion halo warmth -1.5..1.5 (+ warm outer halo, - cool). */
     val diffusionWarmth: Float = 0f,
+    /** Star filter / glints: 0=off, 1=4-point cross, 2=6-point star, 3=8-point star (default). */
+    val starFilterType: Int = DEFAULT_STAR_FILTER_TYPE,
     /** Print paper override (pack selection); null = film's target paper. */
     val paperProfileIdOverride: String? = null,
 )

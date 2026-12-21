@@ -17,6 +17,8 @@
 #include <cstring>
 #include <fstream>
 #include <cstdlib>
+#include <mutex>
+#include <vector>
 
 namespace fc {
 namespace {
@@ -123,6 +125,295 @@ void boostHighlights(Image3& img, float boostEv, float boostRange, float protect
       }
     }
   });
+}
+
+// Star filter / glints (deliberate camera-filter look, enabled on normal shots):
+// cross-screen diffraction effect on bright glints, modelled on real
+// sunset-on-water footage: a white-hot highlight core wrapped in a soft warm
+// bloom (two-scale additive halo) plus thin orange diffraction spikes of
+// irregular length. Works in the linear layer raw domain after LUT-A (the
+// same exposure domain as halation/bloom). Point-like local maxima with high
+// local contrast seed the star; broad bright surfaces are ignored.
+// Natural variation: brighter glints get a larger bloom and longer rays, dim
+// glints stay compact; each ray has its own length, weight, jitter and dropout
+// (deterministic from the pixel), so opposite rays and neighbouring glints
+// mismatch in size and reach instead of looking like stamped symbols.
+// Types: 1 = 4-point cross, 2 = 6-point star, 3 = 8-point star (default).
+void applyStarFilter(Image3& img, int type) {
+  if (type < 1 || type > 3 || img.w < 8 || img.h < 8) return;
+  const int w = img.w, h = img.h;
+  const int maxDim = std::max(w, h);
+
+  constexpr float kLumLo = 0.50f;
+  constexpr float kLumHi = 1.05f;
+  constexpr float kContrastLo = 0.035f;
+  constexpr float kContrastHi = 0.22f;
+  constexpr int kRadius = 2;
+  constexpr int kMaxSources = 320;
+  constexpr int kBlockCap = 256;
+  constexpr float kAmberR = 1.0f, kAmberG = 0.18f, kAmberB = 0.035f;
+
+  auto smoothstep = [](float a, float b, float v) {
+    const float t = std::clamp((v - a) / (b - a), 0.f, 1.f);
+    return t * t * (3.f - 2.f * t);
+  };
+  auto hash01 = [](uint32_t h) {
+    h ^= h >> 16; h *= 0x7feb352dU; h ^= h >> 15; h *= 0x846ca68bU; h ^= h >> 16;
+    return (float)(h & 0x00FFFFFFu) * (1.f / 16777216.f);
+  };
+
+  std::vector<float> lum((size_t)w * h);
+  parallelBlocks(h, [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y) {
+      const size_t row = (size_t)y * w;
+      for (int x = 0; x < w; ++x) {
+        const size_t i = (row + x) * 3;
+        lum[row + x] = std::max({img.px[i], img.px[i + 1], img.px[i + 2]});
+      }
+    }
+  });
+
+  struct Source { float x, y, r, g, b, amp, bright; uint32_t seed; };
+  struct TopSources {
+    std::vector<Source> v;
+    float minAmp = -1.f;
+    size_t minIdx = 0;
+    int cap = 256;
+    void offer(const Source& s) {
+      if ((int)v.size() < cap) {
+        v.push_back(s);
+        if ((int)v.size() == cap) {
+          minIdx = 0; minAmp = v[0].amp;
+          for (size_t i = 1; i < v.size(); ++i)
+            if (v[i].amp < minAmp) { minAmp = v[i].amp; minIdx = i; }
+        }
+        return;
+      }
+      if (!(s.amp > minAmp)) return;
+      v[minIdx] = s;
+      minIdx = 0; minAmp = v[0].amp;
+      for (size_t i = 1; i < v.size(); ++i)
+        if (v[i].amp < minAmp) { minAmp = v[i].amp; minIdx = i; }
+    }
+  };
+
+  std::vector<Source> pool;
+  std::mutex poolMx;
+  parallelBlocks(h, [&](int y0, int y1) {
+    TopSources top;
+    top.cap = kBlockCap;
+    for (int y = y0; y < y1; ++y) {
+      for (int x = 0; x < w; ++x) {
+        const size_t ci = (size_t)y * w + x;
+        const float l = lum[ci];
+        if (!std::isfinite(l) || l <= kLumLo) continue;
+        const float thrW = smoothstep(kLumLo, kLumHi, l);
+        if (!(thrW > 0.f)) continue;
+        bool isMax = true, tieSkip = false;
+        float nbSum = 0.f;
+        int nbCount = 0;
+        for (int dy = -kRadius; dy <= kRadius && isMax; ++dy) {
+          const int yy = y + dy;
+          if (yy < 0 || yy >= h) continue;
+          for (int dx = -kRadius; dx <= kRadius; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            const int xx = x + dx;
+            if (xx < 0 || xx >= w) continue;
+            const size_t ni = (size_t)yy * w + xx;
+            const float n = lum[ni];
+            if (!std::isfinite(n)) continue;
+            if (n > l) { isMax = false; break; }
+            // Ties (saturated plateaus) pick the lowest row-major pixel so a
+            // clipped highlight seeds one star instead of a cluster.
+            if (n == l && ni < ci) tieSkip = true;
+            nbSum += n;
+            ++nbCount;
+          }
+        }
+        if (!isMax || tieSkip || nbCount == 0) continue;
+        const float nbMean = nbSum / (float)nbCount;
+        const float contrast = l - nbMean;
+        const float pointW = smoothstep(kContrastLo, kContrastHi, contrast);
+        if (!(pointW > 0.f)) continue;
+        // Brighter glints get larger stars; dim glints stay compact.
+        const float bright = std::clamp((l - 0.5f) / 2.2f, 0.f, 1.f);
+        const float amp = thrW * pointW * (0.30f + 0.70f * std::sqrt(bright));
+        if (!(amp > 0.02f)) continue;
+        // Intensity-weighted centroid of the local glint above its background,
+        // so the star sits on the middle of the highlight rather than its
+        // first plateau pixel.
+        float cwx = 0.f, cwy = 0.f, cwSum = 0.f;
+        for (int dy = -kRadius; dy <= kRadius; ++dy) {
+          const int yy = y + dy;
+          if (yy < 0 || yy >= h) continue;
+          for (int dx = -kRadius; dx <= kRadius; ++dx) {
+            const int xx = x + dx;
+            if (xx < 0 || xx >= w) continue;
+            const float v = lum[(size_t)yy * w + xx] - nbMean;
+            if (v > 0.f && std::isfinite(v)) {
+              const float wgt = v * v;
+              cwx += (float)xx * wgt; cwy += (float)yy * wgt; cwSum += wgt;
+            }
+          }
+        }
+        const float sx = cwSum > 0.f ? cwx / cwSum : (float)x;
+        const float sy = cwSum > 0.f ? cwy / cwSum : (float)y;
+        const size_t i = ci * 3;
+        const float inv = 1.f / l;
+        // Warm saturated glow colour: the highlight's own chroma pushed toward
+        // a halation amber (amber glow, warm rays even on near-white glints).
+        float cr = std::pow(std::max(img.px[i] * inv, 0.f), 1.8f);
+        float cg = std::pow(std::max(img.px[i + 1] * inv, 0.f), 1.8f);
+        float cb = std::pow(std::max(img.px[i + 2] * inv, 0.f), 1.8f);
+        const float cmax = std::max({cr, cg, cb, 1e-6f});
+        cr /= cmax; cg /= cmax; cb /= cmax;
+        float orr = 0.20f * cr + 0.80f * kAmberR;
+        float og = 0.20f * cg + 0.80f * kAmberG;
+        float ob = 0.20f * cb + 0.80f * kAmberB;
+        const float omax = std::max({orr, og, ob, 1e-6f});
+        top.offer(Source{
+            sx, sy, orr / omax, og / omax, ob / omax,
+            amp, bright,
+            (uint32_t)(ci * 2654435761u + 0x9e3779b9u)});
+      }
+    }
+    if (!top.v.empty()) {
+      std::lock_guard<std::mutex> lk(poolMx);
+      pool.insert(pool.end(), top.v.begin(), top.v.end());
+    }
+  });
+  if (pool.empty()) return;
+  std::sort(pool.begin(), pool.end(), [](const Source& a, const Source& b) {
+    return a.amp > b.amp;
+  });
+  std::vector<Source> chosen;
+  chosen.reserve(kMaxSources);
+  const float supp = std::max(3.0f, 0.0045f * (float)maxDim);
+  const float supp2 = supp * supp;
+  for (const Source& s : pool) {
+    bool near = false;
+    for (const Source& c : chosen) {
+      const float dx = s.x - c.x, dy = s.y - c.y;
+      if (dx * dx + dy * dy < supp2) { near = true; break; }
+    }
+    if (near) continue;
+    chosen.push_back(s);
+    if ((int)chosen.size() >= kMaxSources) break;
+  }
+
+  // ---- Bloom: two-scale additive halo (soft glow around the glint core,
+  // smoothly tapered to zero so no box edges appear) ----
+  const float sig1 = 0.0016f * (float)maxDim;
+  const float sig2 = 0.0034f * (float)maxDim;
+  const float rmax = 3.4f * sig2;
+  const int rad = (int)std::ceil(rmax);
+  std::vector<float> kern((size_t)rad + 1);
+  for (int r = 0; r <= rad; ++r) {
+    const float rr = (float)r;
+    const float taper = 1.f - smoothstep(0.72f * rmax, rmax, rr);
+    kern[(size_t)r] = (0.55f * std::exp(-rr / sig1) + 0.45f * std::exp(-rr / sig2)) * taper;
+  }
+  constexpr float kGlowGain = 1.90f;
+  for (const Source& s : chosen) {
+    const float gain = kGlowGain * s.amp;
+    if (!(gain > 0.f)) continue;
+    const float gr = gain * s.r, gg = gain * s.g, gb = gain * s.b;
+    const int x0 = std::max(0, (int)std::floor(s.x) - rad);
+    const int x1 = std::min(w - 1, (int)std::ceil(s.x) + rad);
+    const int y0 = std::max(0, (int)std::floor(s.y) - rad);
+    const int y1 = std::min(h - 1, (int)std::ceil(s.y) + rad);
+    for (int y = y0; y <= y1; ++y) {
+      const float dy = (float)y - s.y;
+      for (int x = x0; x <= x1; ++x) {
+        const float dx = (float)x - s.x;
+        const float rr = std::sqrt(dx * dx + dy * dy);
+        if (rr >= (float)rad) continue;
+        const int r0 = (int)rr;
+        const int r1 = std::min(r0 + 1, rad);
+        const float fr = rr - (float)r0;
+        const float k = kern[(size_t)r0] + (kern[(size_t)r1] - kern[(size_t)r0]) * fr;
+        if (k <= 1e-5f) continue;
+        const size_t i = ((size_t)y * w + x) * 3;
+        img.px[i] += gr * k;
+        img.px[i + 1] += gg * k;
+        img.px[i + 2] += gb * k;
+      }
+    }
+  }
+
+  // ---- Thin diffraction spikes: short-to-long, thin, tapered, orange ----
+  const float L = std::clamp(0.027f * (float)maxDim, 22.f, 62.f);
+  const float widthScale = std::clamp((float)maxDim / 2000.f, 0.7f, 2.2f);
+  const float tapOff = 0.58f * widthScale;
+  static const float kTapW[3] = {0.20f, 0.60f, 0.20f};
+  constexpr float kStep = 0.5f;
+  const float c0 = 0.0045f * (float)maxDim;
+  const float dropMin = (type == 3) ? 0.08f : 0.05f;
+  constexpr float kPi = 3.14159265358979323846f;
+  constexpr float kDegToRad = kPi / 180.f;
+  float baseAng[8];
+  int nRays = 0;
+  if (type == 1) {
+    nRays = 4;
+    for (int k = 0; k < nRays; ++k) baseAng[k] = (float)k * (kPi * 0.5f);
+  } else if (type == 2) {
+    nRays = 6;
+    for (int k = 0; k < nRays; ++k) baseAng[k] = (kPi * 0.5f) + (float)k * (kPi / 3.f);
+  } else {
+    nRays = 8;
+    for (int k = 0; k < nRays; ++k) baseAng[k] = (float)k * (kPi * 0.25f);
+  }
+
+  auto deposit = [&](float sx, float sy, float val, const Source& s) {
+    if (sx < 0.f || sy < 0.f || sx > (float)(w - 1) || sy > (float)(h - 1)) return;
+    const int x0 = (int)std::floor(sx), y0 = (int)std::floor(sy);
+    const int x1 = std::min(x0 + 1, w - 1), y1 = std::min(y0 + 1, h - 1);
+    const float fx = sx - (float)x0, fy = sy - (float)y0;
+    const float w00 = (1.f - fx) * (1.f - fy), w10 = fx * (1.f - fy);
+    const float w01 = (1.f - fx) * fy, w11 = fx * fy;
+    // Rays run slightly redder than the bloom.
+    const float rr = s.r, rg = s.g * 0.88f, rb = s.b * 0.82f;
+    auto add = [&](int x, int y, float wgt) {
+      const float v = val * wgt;
+      const size_t i = ((size_t)y * w + x) * 3;
+      img.px[i] += v * rr;
+      img.px[i + 1] += v * rg;
+      img.px[i + 2] += v * rb;
+    };
+    if (w00 > 0.f) add(x0, y0, w00);
+    if (w10 > 0.f) add(x1, y0, w10);
+    if (w01 > 0.f) add(x0, y1, w01);
+    if (w11 > 0.f) add(x1, y1, w11);
+  };
+
+  for (const Source& s : chosen) {
+    for (int k = 0; k < nRays; ++k) {
+      const uint32_t hb = s.seed + (uint32_t)k * 0x9e3779b9u;
+      const float hLen = hash01(hb ^ 0x1b873593u);
+      const float hAmp = hash01(hb ^ 0xcc9e2d51u);
+      const float hDrop = hash01(hb ^ 0x7feb352du);
+      const float hJit = hash01(hb ^ 0x846ca68bu);
+      if (hDrop < dropMin) continue;
+      const float ang = baseAng[k] + (-3.f + 6.f * hJit) * kDegToRad;
+      const float dx = std::cos(ang), dy = std::sin(ang);
+      const float px = -dy, py = dx;  // perpendicular for the antialiased width
+      // Each ray has its own reach and weight: opposite rays and neighbouring
+      // glints mismatch in size/length instead of forming stamped symbols.
+      const float rayLen = std::max(5.f, L * (0.15f + 0.85f * std::pow(hLen, 1.55f)) *
+          (0.62f + 0.50f * s.bright));
+      const float rayAmp = s.amp * (0.30f + 0.70f * hAmp);
+      for (float t = 1.5f; t < rayLen; t += kStep) {
+        const float u = t / rayLen;
+        const float f = rayAmp * (0.90f * std::pow(1.f - u, 1.5f) + 0.80f * std::exp(-t / c0));
+        if (f <= 1e-6f) continue;
+        const float bx = s.x + dx * t, by = s.y + dy * t;
+        for (int tap = 0; tap < 3; ++tap) {
+          const float off = ((float)tap - 1.f) * tapOff;
+          deposit(bx + px * off, by + py * off, f * kTapW[tap], s);
+        }
+      }
+    }
+  }
 }
 
 void applyHalation(Image3& img, float pixelSizeUm, const Pack& p, float halationScale, float scatterScale, float halationSize, float boostScale) {
@@ -430,6 +721,10 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   sampleLut(img, pack.lutA, (int)pack.resA, logLo, logHi);
   stageMean("LUT-A", img);
   progress(0.25f);
+
+  // Star filter / glints (deliberate camera-filter look; default 8-point).
+  if (prm.starFilterType > 0) applyStarFilter(img, prm.starFilterType);
+  stageMean("star filter", img);
 
   // Halation (linear layer raw; includes boost when configured)
   applyHalation(img, pixelSizeUm, pack, prm.halationScale, prm.scatterScale, prm.halationSize, prm.boostScale);

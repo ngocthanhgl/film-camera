@@ -15,6 +15,7 @@ import com.filmcamera.data.Prefs
 import com.filmcamera.diagnostics.CrashReporter
 import com.filmcamera.domain.Exposure
 import com.filmcamera.domain.Film
+import com.filmcamera.engine.DEFAULT_STAR_FILTER_TYPE
 import com.filmcamera.engine.DEFAULT_VIEW_GLARE
 import com.filmcamera.engine.DevelopRequest
 import com.filmcamera.engine.EngineNotBakedException
@@ -94,6 +95,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val diffusionFamily = inputData.getInt(KEY_DIFFUSION_FAMILY, 0)
         val diffusionSize = inputData.getFloat(KEY_DIFFUSION_SIZE, 1f)
         val diffusionWarmth = inputData.getFloat(KEY_DIFFUSION_WARMTH, 0f)
+        val starFilterType = inputData.getInt(KEY_STAR_FILTER_TYPE, DEFAULT_STAR_FILTER_TYPE).coerceIn(0, 3)
         val paperProfileId = inputData.getString(KEY_PAPER_PROFILE) ?: ""
         // Re-develop updates the current photo in place through this URI; capture
         // jobs and legacy records leave it blank and insert a new photo.
@@ -154,6 +156,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                         diffusionFamily = diffusionFamily,
                         diffusionSize = diffusionSize,
                         diffusionWarmth = diffusionWarmth,
+                        starFilterType = starFilterType,
                         paperProfileId = paperProfileId,
                         targetUri = targetUri ?: "",
                     ),
@@ -231,6 +234,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                                     diffusionFamily = diffusionFamily,
                                     diffusionSize = diffusionSize,
                                     diffusionWarmth = diffusionWarmth,
+                                    starFilterType = starFilterType,
                                     paperProfileIdOverride = paperProfileId.takeIf { it.isNotBlank() },
                                 ),
                                 appliedAeBiasEv = appliedBias,
@@ -380,6 +384,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         const val KEY_DIFFUSION_FAMILY = "diffusion_family"
         const val KEY_DIFFUSION_SIZE = "diffusion_size"
         const val KEY_DIFFUSION_WARMTH = "diffusion_warmth"
+        const val KEY_STAR_FILTER_TYPE = "star_filter_type"
         const val KEY_PAPER_PROFILE = "paper_profile"
         const val KEY_TARGET_URI = "target_uri"
         const val KEY_JOB_KEY = "job_key"
@@ -406,7 +411,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 ?.removePrefix("frame:")
                 ?.toIntOrNull()
 
-        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = 1f, grainScale: Float = 1f, bloomScale: Float = 0f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = 1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = 1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = 1f, printGammaR: Float = 1f, printGammaG: Float = 1f, printGammaB: Float = 1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = 0f, viewGlare: Float = DEFAULT_VIEW_GLARE, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, paperProfileId: String = "", targetUri: String? = null) {
+        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = 1f, grainScale: Float = 1f, bloomScale: Float = 0f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = 1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = 1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = 1f, printGammaR: Float = 1f, printGammaG: Float = 1f, printGammaB: Float = 1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = 0f, viewGlare: Float = DEFAULT_VIEW_GLARE, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, starFilterType: Int = DEFAULT_STAR_FILTER_TYPE, paperProfileId: String = "", targetUri: String? = null) {
             val jobKey = "${dng.absolutePath}|$frame|${System.nanoTime()}"
             val data = workDataOf(
                 KEY_DNG_PATH to dng.absolutePath,
@@ -451,6 +456,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 KEY_DIFFUSION_FAMILY to diffusionFamily,
                 KEY_DIFFUSION_SIZE to diffusionSize,
                 KEY_DIFFUSION_WARMTH to diffusionWarmth,
+                KEY_STAR_FILTER_TYPE to starFilterType.coerceIn(0, 3),
                 KEY_PAPER_PROFILE to paperProfileId,
                 KEY_TARGET_URI to (targetUri ?: ""),
                 KEY_JOB_KEY to jobKey,

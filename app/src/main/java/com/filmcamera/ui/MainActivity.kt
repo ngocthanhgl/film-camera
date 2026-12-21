@@ -510,6 +510,7 @@ class MainActivity : ComponentActivity() {
                                 filmEv = com.filmcamera.domain.Exposure.DEFAULT_DEVELOP_EV,  // baseline only; wheel EV already applied by camera (no double-count)
                                 rotationCw = com.filmcamera.domain.Exposure.displayRotationCw(state.sensorRotationDegrees, rotation),
                                 sceneEv = state.evComp,  // wheel EV keys auto print-exposure compensation in the engine
+                                starFilterType = com.filmcamera.engine.DEFAULT_STAR_FILTER_TYPE,  // automatic star filter on normal shots
                             )
                         } catch (e: CancellationException) {
                             throw e
@@ -613,6 +614,7 @@ class MainActivity : ComponentActivity() {
                         diffusionFamily = tweaks.diffusionFamily,
                         diffusionSize = tweaks.diffusionSize,
                         diffusionWarmth = tweaks.diffusionWarmth,
+                        starFilterType = tweaks.starFilterType,
                         paperProfileId = tweaks.paperProfileId,
                         targetUri = targetUri,
                     )
@@ -709,6 +711,7 @@ class MainActivity : ComponentActivity() {
                                             diffusionFamily = failed.diffusionFamily,
                                             diffusionSize = failed.diffusionSize,
                                             diffusionWarmth = failed.diffusionWarmth,
+                                            starFilterType = failed.starFilterType,
                                             paperProfileId = failed.paperProfileId,
                                             targetUri = failed.targetUri.takeIf { it.isNotBlank() },
                                         )

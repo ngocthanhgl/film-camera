@@ -88,8 +88,10 @@ import com.filmcamera.data.Prefs
 import com.filmcamera.domain.Exposure
 import com.filmcamera.domain.Film
 import com.filmcamera.domain.FilmPath
+import com.filmcamera.engine.DEFAULT_STAR_FILTER_TYPE
 import com.filmcamera.engine.DEFAULT_VIEW_GLARE
 import com.filmcamera.engine.NativeFilmEngine
+import com.filmcamera.engine.STAR_FILTER_OFF
 import com.filmcamera.engine.OutputGamut
 import com.filmcamera.ui.GlassColor
 import com.filmcamera.ui.IosTopBar
@@ -881,6 +883,7 @@ data class RedevelopTweaks(
     val diffusionFamily: Int = 0,
     val diffusionSize: Float = 1f,
     val diffusionWarmth: Float = 0f,
+    val starFilterType: Int = DEFAULT_STAR_FILTER_TYPE,
     val paperProfileId: String = "",
 )
 
@@ -948,6 +951,9 @@ private fun RedevelopSheet(
     var diffusionFamily by remember { mutableIntStateOf(saved?.diffusionFamily ?: 0) }
     var diffusionSize by remember { mutableStateOf(saved?.diffusionSize ?: 1f) }
     var diffusionWarmth by remember { mutableStateOf(saved?.diffusionWarmth ?: 0f) }
+    var starFilterType by remember {
+        mutableIntStateOf((saved?.starFilterType ?: DEFAULT_STAR_FILTER_TYPE).coerceIn(0, 3))
+    }
     var paperIndex by remember {
         mutableIntStateOf(
             saved?.paperProfileId
@@ -986,6 +992,7 @@ private fun RedevelopSheet(
     }
     val rotationLabels = listOf("Auto", "0°", "90°", "180°", "270°")
     val diffusionFamilies = listOf("Blk Pro-Mist", "Pro-Mist", "Glimmerglass", "CineBloom")
+    val starFilters = listOf("Off", "4-point", "6-point", "8-point")
     val filmChanges = mutableListOf<String>()
     if (halationScale != 1f) filmChanges += "Halation ${"%.1f".format(halationScale)}×"
     if (grainScale != 1f) filmChanges += "Grain ${"%.1f".format(grainScale)}×"
@@ -1016,6 +1023,12 @@ private fun RedevelopSheet(
     if (unsharpScale != 1f) opticsChanges += "Unsharp ${"%.1f".format(unsharpScale)}×"
     if (!bwCorrection) opticsChanges += "B/W correction off"
     val diffusionChanged = diffusionStrength != 0f || diffusionFamily != 0 || diffusionSize != 1f || diffusionWarmth != 0f
+    val starFilterChanged = starFilterType != DEFAULT_STAR_FILTER_TYPE
+    val starSummary = when {
+        starFilterType == STAR_FILTER_OFF -> "Off"
+        !starFilterChanged -> "${starFilters[DEFAULT_STAR_FILTER_TYPE]} · Default"
+        else -> starFilters[starFilterType.coerceIn(0, 3)]
+    }
     fun summarize(changes: List<String>): String =
         if (changes.isEmpty()) "Stock defaults" else changes.joinToString(" · ")
 
@@ -1338,6 +1351,29 @@ private fun RedevelopSheet(
                             RedevelopLabelRow("Diffusion warmth", "%+.1f".format(diffusionWarmth))
                             RedevelopRangeSlider(diffusionWarmth, -1.5f, 1.5f, 60, { diffusionWarmth = it }, accent, Prefs.haptics, "Diffusion warmth ${"%.1f".format(diffusionWarmth)}")
                         }
+                        Spacer(Modifier.height(10.dp))
+
+                        // ---- Star filter / Glints (automatic on normal shots) ----
+                        RedevelopCard(
+                            title = "Star filter / Glints",
+                            summary = starSummary,
+                            expanded = openSection == "star",
+                            hasChanges = starFilterChanged,
+                            accent = accent, reduceMotion = reduceMotion,
+                            onToggle = { openSection = if (openSection == "star") null else "star" },
+                        ) {
+                            RedevelopGroupLabel("Glint rays")
+                            IosSegmented(
+                                options = starFilters,
+                                selected = starFilterType.coerceIn(0, 3),
+                                accent = accent,
+                                reduceMotion = reduceMotion,
+                                description = "Star filter / Glints type",
+                            ) {
+                                CrashReporter.diag(ctx, "sheet: star filter segment $it")
+                                starFilterType = it.coerceIn(0, 3)
+                            }
+                        }
                         Spacer(Modifier.height(8.dp))
                     }
                     // Pinned primary action: always reachable without scrolling to the end.
@@ -1394,6 +1430,7 @@ private fun RedevelopSheet(
                                             diffusionFamily = diffusionFamily,
                                             diffusionSize = diffusionSize,
                                             diffusionWarmth = diffusionWarmth,
+                                            starFilterType = starFilterType,
                                         ),
                                     )
                                     onDevelop(
@@ -1430,6 +1467,7 @@ private fun RedevelopSheet(
                                             diffusionFamily = diffusionFamily,
                                             diffusionSize = diffusionSize,
                                             diffusionWarmth = diffusionWarmth,
+                                            starFilterType = starFilterType,
                                             paperProfileId = paperPid,
                                         ),
                                     )

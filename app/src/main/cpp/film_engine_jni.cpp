@@ -4,6 +4,7 @@
 #include <jni.h>
 #include <android/log.h>
 
+#include <algorithm>
 #include <cmath>
 #include <new>
 #include <string>
@@ -38,7 +39,8 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
     jfloat lensBlurUm, jfloat scannerBlurUm, jfloat viewGlare,
     jfloat preflashExposure, jfloat preflashM, jfloat preflashY,
     jfloat filtrationM, jfloat filtrationY,
-    jfloat diffusionStrength, jint diffusionFamily, jfloat diffusionSize, jfloat diffusionWarmth) {
+    jfloat diffusionStrength, jint diffusionFamily, jfloat diffusionSize, jfloat diffusionWarmth,
+    jint starFilterType) {
   (void)paperProfileId;  // pack selection is by film profile dir; paper encoded in pack choice
   if (!dngPath || !outputPath || !profileId || !assetsDir) return -2;
   if (png16) {
@@ -92,6 +94,7 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
   params.diffusionFamily = diffusionFamily;
   params.diffusionSize = fin(diffusionSize, 1.f);
   params.diffusionWarmth = fin(diffusionWarmth, 0.f);
+  params.starFilterType = std::clamp((int)starFilterType, 0, 3);
   auto cb = [&](float f) {
     if (progressMid) {
       env->CallVoidMethod(thiz, progressMid, (jfloat)f);
