@@ -613,6 +613,183 @@ void applyHalation(Image3& img, float pixelSizeUm, const Pack& p, float halation
   }
 }
 
+// Shape-preserving cubic Hermite (PCHIP) evaluation, used by the automatic
+// print balance curve below (monotone anchors in log2 luminance).
+double pchipEval(const double* x, const double* y, const double* m, int n, double t) {
+  if (t <= x[0]) return t + (y[0] - x[0]);  // continuous through deepest blacks
+  if (t >= x[n - 1]) return y[n - 1];
+  int lo = 0, hi = n - 1;
+  while (hi - lo > 1) {
+    int mid = (lo + hi) / 2;
+    if (x[mid] <= t) lo = mid; else hi = mid;
+  }
+  const double h = x[lo + 1] - x[lo];
+  const double s = (t - x[lo]) / h;
+  const double s2 = s * s, s3 = s2 * s;
+  return (2.0 * s3 - 3.0 * s2 + 1.0) * y[lo] +
+         (s3 - 2.0 * s2 + s) * h * m[lo] +
+         (-2.0 * s3 + 3.0 * s2) * y[lo + 1] +
+         (s3 - s2) * h * m[lo + 1];
+}
+
+void pchipSlopes(const double* x, const double* y, double* m, int n) {
+  double h[10], d[10];
+  for (int i = 0; i < n - 1; ++i) {
+    h[i] = x[i + 1] - x[i];
+    d[i] = (y[i + 1] - y[i]) / h[i];
+  }
+  m[0] = m[n - 1] = 0.0;
+  for (int i = 1; i < n - 1; ++i) {
+    if (d[i - 1] * d[i] <= 0.0) {
+      m[i] = 0.0;
+    } else {
+      const double w1 = 2.0 * h[i] + h[i - 1], w2 = h[i] + 2.0 * h[i - 1];
+      m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
+    }
+  }
+  auto endSlope = [](double h0, double h1, double d0, double d1) {
+    double s = ((2.0 * h0 + h1) * d0 - h0 * d1) / (h0 + h1);
+    if (s * d0 <= 0.0) return 0.0;
+    if (d0 * d1 <= 0.0 && std::fabs(s) > 3.0 * std::fabs(d0)) s = 3.0 * d0;
+    return s;
+  };
+  m[0] = endSlope(h[0], h[1], d[0], d[1]);
+  m[n - 1] = endSlope(h[n - 2], h[n - 3], d[n - 2], d[n - 3]);
+}
+
+// Automatic HDR print balance for normal negative develops (Path N, Auto print
+// exposure ON). Calibrated against a film beach scan (the target look): lifted
+// lower mids / ground, a rolled-off highlight shoulder safely below paper-white
+// clipping, and essentially identity for an already-balanced frame. Symptom
+// fixed: the beta.10 truck shot mapped its foreground to linear ~0.046 while
+// its overcast sky sat on the paper-white plateau (~0.87-0.89, 10.7% of pixels
+// >0.84) because the print placement was ~2 EV too hot and the paper curve is
+// steep. This stage operates on the finished linear ProPhoto print luminance
+// after the star filter (so glint detection still sees the un-balanced paper
+// whites) and before veiling glare / scanner optics. It never touches the
+// neutral compare render or Path P slides (which keep honest clipping).
+//
+// Mechanism: percentile anchors in log2 luminance. The median is placed at
+// 0.19 linear (reference p50 = 0.198; identity / no change for 0.19+-); lower
+// mids (p5..p25) receive more lift than the median while deep blacks taper so
+// shadows stay grounded; p75..p99.5 are compressed with a single upper slope
+// chosen so p98 caps at 0.63 linear (reference p98 = 0.647) instead of the
+// old 0.85-0.89 plateau. A smooth exponential shoulder above 0.64 linear caps
+// the top at 0.80 linear (~sRGB 0.91). Low-key scenes (p98 below 0.22 linear)
+// get their lift reduced up to 60%, and the automatic lift is capped at
+// +2.6 EV, so night/dim scenes are not turned into daylight. If the manual
+// Print exposure trim is set, it is applied after the balance (2^-EV, the
+// same direction as more paper exposure: + darkens, - brightens) with an
+// extra rolloff for brightened output; manual mode (Auto print OFF) keeps the
+// original literal print pipeline and its paper-stage trim.
+void applyAutoHdrBalance(Image3& img, float printTrimEv) {
+  if (img.w < 8 || img.h < 8) return;
+  const size_t npix = (size_t)img.w * img.h;
+  const int step = (int)std::max(1.0, std::ceil(std::sqrt((double)npix / 262144.0)));
+  std::vector<float> lum;
+  lum.reserve((size_t)((img.w + step - 1) / step) * (size_t)((img.h + step - 1) / step));
+  for (int y = 0; y < img.h; y += step) {
+    for (int x = 0; x < img.w; x += step) {
+      const size_t i = ((size_t)y * img.w + x) * 3;
+      const float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+      if (Y > 1e-5f) lum.push_back(Y);  // skip pure-black sensor borders
+    }
+  }
+  if (lum.size() < 64) return;
+  std::sort(lum.begin(), lum.end());
+  auto quantile = [&](double p) {
+    const double pos = p * 0.01 * (double)(lum.size() - 1);
+    const size_t lo = (size_t)std::floor(pos);
+    const size_t hi = std::min(lo + 1, lum.size() - 1);
+    const double f = pos - (double)lo;
+    return (double)lum[lo] * (1.0 - f) + (double)lum[hi] * f;
+  };
+  static constexpr double kQ[10] = {0.5, 2.0, 5.0, 10.0, 25.0, 50.0, 75.0, 90.0, 98.0, 99.5};
+  double kx[11], ky[11], km[11];
+  double v50 = 0.0, v98 = 0.0;
+  for (int k = 0; k < 10; ++k) {
+    const double v = std::max(quantile(kQ[k]), 1e-7);
+    kx[k] = std::log2(v);
+    if (k == 5) v50 = v;
+    if (k == 8) v98 = v;
+  }
+  auto sstep = [](double a, double b, double v) {
+    const double t = std::clamp((v - a) / (b - a), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+  };
+  const double liftNeed = std::log2(0.19 / v50);
+  const double lowkey = std::clamp((std::log2(0.22) - kx[8]) / 1.2, 0.0, 1.0);
+  double g = 0.0;
+  if (liftNeed > 0.0) {
+    g = std::min(liftNeed, 2.6) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
+  } else if (liftNeed < -0.30) {
+    g = std::max(liftNeed, -1.0) * 0.45 * sstep(0.30, 0.70, -liftNeed);
+  }
+  const double trimGain = std::pow(2.0, -(double)printTrimEv);
+  const bool hasCurve = std::fabs(g) >= 0.02;
+  double hiSlope = 1.0;
+  if (hasCurve) {
+    const double y50t = kx[5] + g;
+    if (g > 0.0) {
+      const double cap98 = std::max(std::log2(0.63), y50t + 0.10);
+      hiSlope = std::clamp((cap98 - y50t) / std::max(kx[8] - kx[5], 0.6), 0.22, 1.0);
+      const double b = std::clamp(g, 0.0, 1.0);
+      ky[0] = kx[0] + g * (1.0 - 0.55 * b);
+      ky[1] = kx[1] + g * (1.0 - 0.15 * b);
+      ky[2] = kx[2] + g * (1.0 + 0.12 * b);
+      ky[3] = kx[3] + g * (1.0 + 0.25 * b);
+      ky[4] = kx[4] + g * (1.0 + 0.18 * b);
+      ky[5] = y50t;
+      ky[6] = y50t + hiSlope * (kx[6] - kx[5]);
+      ky[7] = y50t + hiSlope * (kx[7] - kx[5]);
+      ky[8] = y50t + hiSlope * (kx[8] - kx[5]);
+      ky[9] = std::min(y50t + hiSlope * (kx[9] - kx[5]), std::log2(0.74));
+    } else {
+      for (int k = 0; k < 10; ++k) ky[k] = kx[k] + g;
+    }
+    for (int k = 1; k < 10; ++k) {
+      if (kx[k] <= kx[k - 1] + 0.02) kx[k] = kx[k - 1] + 0.02;
+      if (ky[k] < ky[k - 1] + 0.01) ky[k] = ky[k - 1] + 0.01;
+    }
+    kx[10] = kx[9] + 3.0;
+    ky[10] = std::max(std::min(ky[9] + 0.9 * hiSlope, std::log2(0.86)), ky[9] + 0.05);
+    pchipSlopes(kx, ky, km, 11);
+  }
+  const bool hasTrim = std::fabs(trimGain - 1.0) >= 1e-3;
+  if (!hasCurve && !hasTrim) return;
+  if (std::getenv("FC_DEBUG")) {
+    std::fprintf(stderr, "[fc] auto HDR balance p50=%.4f p98=%.4f g=%.2f hiSlope=%.2f trimGain=%.2f\n",
+                 v50, v98, g, hiSlope, trimGain);
+  }
+  parallelBlocks(img.h, [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y) {
+      for (int x = 0; x < img.w; ++x) {
+        const size_t i = ((size_t)y * img.w + x) * 3;
+        const double Y = 0.288 * img.px[i] + 0.712 * img.px[i + 1] + 0.0001 * img.px[i + 2];
+        if (Y <= 1e-7) continue;
+        double Yt = Y;
+        if (hasCurve) {
+          const double t = std::log2(Y);
+          Yt = std::exp2(pchipEval(kx, ky, km, 11, t));
+          constexpr double knee = 0.64, top = 0.80, span = top - knee;
+          if (Yt > knee) Yt = knee + span * (1.0 - std::exp(-(Yt - knee) / span));
+        }
+        if (hasTrim) {
+          Yt *= trimGain;
+          if (trimGain > 1.0) {
+            constexpr double knee2 = 0.66, top2 = 0.88, span2 = top2 - knee2;
+            if (Yt > knee2) Yt = knee2 + span2 * (1.0 - std::exp(-(Yt - knee2) / span2));
+          }
+        }
+        const double sc = Yt / Y;
+        img.px[i] = (float)(img.px[i] * sc);
+        img.px[i + 1] = (float)(img.px[i + 1] * sc);
+        img.px[i + 2] = (float)(img.px[i + 2] * sc);
+      }
+    }
+  });
+}
+
 float printFactorAt(const Pack& p, float ev) {
   if (p.printFactors.size() != 17) return 1.f;
   float t = std::clamp((ev + 4.f) * 2.f, 0.f, 16.f);  // index in 0.5EV steps
@@ -984,7 +1161,11 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // The +1.0 develop baseline and re-develop rescue EV are intentional lifts OUTSIDE
     // this compensation (they are not part of sceneEv), so they still brighten/darken.
     float factor = prm.autoPrintExposure ? printFactorAt(pack, prm.sceneEv) : 1.f;
-    float mul = factor * std::pow(2.f, prm.printExposureCompensationEv);
+    // In Auto print mode the manual Print exposure trim is applied later, after
+    // applyAutoHdrBalance(), so the automatic HDR placement cannot cancel it
+    // and the trim keeps its paper-exposure direction (+EV darkens, -EV brightens).
+    // Manual mode (Auto print OFF) keeps the literal print-stage factor.
+    float mul = factor * (prm.autoPrintExposure ? 1.f : std::pow(2.f, prm.printExposureCompensationEv));
     // Enlarger filtration (M/Y CC shifts) + preflash, applied in LINEAR print
     // exposure exactly where the reference applies them (after the mid-grey
     // factor, raw += preflash). Filtration constants are the standard
@@ -1060,6 +1241,15 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   // scanner optics, so detection works on what the eye actually sees.
   if (prm.starFilterType > 0) applyStarFilter(img, prm.starFilterType);
   stageMean("star filter", img);
+
+  // Automatic HDR print balance (negative prints with Auto print exposure ON):
+  // runs after the star filter so glint detection still sees the un-balanced
+  // paper whites, then rolls highlights off (and lifts ground/shadows) below
+  // clipping; veiling glare and scanner optics follow on the balanced print.
+  if (!pack.positive && prm.autoPrintExposure) {
+    applyAutoHdrBalance(img, prm.printExposureCompensationEv);
+    stageMean("auto HDR balance", img);
+  }
 
   // Veiling glare (print path only; reference scanning order: after B/W
   // correction, before scanner blur/unsharp). A constant neutral veil in
