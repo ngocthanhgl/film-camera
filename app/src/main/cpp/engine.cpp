@@ -328,15 +328,15 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       static const float kStops[5] = {0.125f, 0.25f, 0.5f, 1.f, 2.f};
       static const float kFrac[5] = {0.10f, 0.20f, 0.35f, 0.55f, 0.75f};
       if (strength <= 0.f) return 0.f;
-      float ls = std::log2(strength);
       float base;
-      if (ls <= std::log2(kStops[0])) {
-        base = kFrac[0] * std::max(ls / std::log2(kStops[0]), 0.f);  // smooth 0 -> first stop
-      } else if (ls >= std::log2(kStops[4])) {
+      if (strength <= kStops[0]) {
+        base = kFrac[0] * (strength / kStops[0]);  // smooth 0 -> first stop
+      } else if (strength >= kStops[4]) {
         base = kFrac[4];
       } else {
+        float ls = std::log2(strength);
         int i = 0;
-        while (i < 3 && ls > std::log2(kStops[i + 1])) ++i;
+        while (i < 3 && strength > kStops[i + 1]) ++i;
         float l0 = std::log2(kStops[i]), l1 = std::log2(kStops[i + 1]);
         float t = (ls - l0) / (l1 - l0);
         base = kFrac[i] + t * (kFrac[i + 1] - kFrac[i]);
