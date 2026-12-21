@@ -577,6 +577,15 @@ class Camera2Controller(
         val dev = device ?: return false
         val ses = session ?: return false
         val rdr = reader ?: return false
+        // RAW-metered AE (fully guarded): spend the sensor's real highlight headroom
+        // instead of trusting the phone's preview metering, then let AE converge on
+        // the correction before the still request. Any failure keeps today's path.
+        // MUST run before the still-capture image listener is armed (it installs its
+        // own listener on the same reader and clears it afterwards).
+        val biasSteps = runCatching { meterRawAeBias() }.getOrDefault(0)
+        val stillComp = (evSteps + biasSteps).coerceIn(info.aeRange.first, info.aeRange.last)
+        if (stillComp != evSteps) settleAe(stillComp)
+        drainReader(rdr)
         val resultDeferred = CompletableDeferred<CaptureResult?>()
         val imageDeferred = CompletableDeferred<android.media.Image?>()
         rdr.setOnImageAvailableListener({ reader ->
@@ -603,13 +612,6 @@ class Camera2Controller(
             r.set(CaptureRequest.JPEG_ORIENTATION, info.sensorRotation)
             return r
         }
-        // RAW-metered AE (fully guarded): spend the sensor's real highlight headroom
-        // instead of trusting the phone's preview metering, then let AE converge on
-        // the correction before the still request. Any failure keeps today's path.
-        val biasSteps = runCatching { meterRawAeBias() }.getOrDefault(0)
-        val stillComp = (evSteps + biasSteps).coerceIn(info.aeRange.first, info.aeRange.last)
-        if (stillComp != evSteps) settleAe(stillComp)
-        drainReader(rdr)
         val b = buildStill(stillComp)
         val shadingRequested = applyLensShading(b, info)
         val cb = object : CameraCaptureSession.CaptureCallback() {
@@ -792,9 +794,13 @@ class Camera2Controller(
         val b = previewBuilder(dev)
         b.addTarget(rdr.surface)
         val submitted = runCatching { ses.capture(b.build(), null, handler) }.isSuccess
-        val img = if (submitted) withTimeoutOrNull(1500) { image.await() } else null
+        val img = if (submitted) withTimeoutOrNull(1000) { image.await() } else null
         rdr.setOnImageAvailableListener(null, null)
-        if (img == null) return 0
+        if (img == null) {
+            // A late metering frame must never be mistaken for the still capture.
+            drainReader(rdr)
+            return 0
+        }
         val p = try { rawPercentile(img, 0.999, black, white) } finally { runCatching { img.close() } }
         if (p <= 1e-4f) return 0
         val biasStops = (kotlin.math.ln(0.88f / p) / kotlin.math.ln(2f)).coerceIn(-2f, 2f)
