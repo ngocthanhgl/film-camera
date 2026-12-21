@@ -676,7 +676,9 @@ void pchipSlopes(const double* x, const double* y, double* m, int n) {
 // at the reference develop exposure filmEv=+1) and inverted. That yields the
 // pre-filmEv scene values which print at the reference tonal anchors:
 //   median -> 0.22 linear, p98 -> 0.63, p99.5 -> 0.72, tail -> 0.85
-// (Gold 200: S50 0.0233, S98 0.0371, S99.5 0.0420, tail 0.0633.)
+// (Gold 200 with DIR: S50 0.1008, S98 0.2137, S99.5 0.2585, tail 0.4380. The
+// DIR coupler feedback is part of this response - a ramp without it is ~2 EV
+// too hot and mis-places every anchor, which was the beta.13 calibration bug.)
 // The frame's own log2-luminance percentiles are then mapped so its median
 // lands on S50 (identity for an already-balanced frame), p75..p99.5 share one
 // compressed upper slope placing p98 at S98, and the lower mids are lifted by
@@ -725,7 +727,7 @@ struct SceneHdrCalib {
   }
 };
 
-SceneHdrCalib buildSceneHdrCalib(const Pack& pack) {
+SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
   SceneHdrCalib c;
   constexpr int N = 1024;
   Image3 ramp(N, 1);
@@ -746,6 +748,25 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack) {
   if (pack.filmingFactor != 1.0f)
     for (float& v : ramp.px) v *= pack.filmingFactor;
   for (float& v : ramp.px) v = std::log10(std::max(v, 0.f) + 1e-10f);
+  // DIR couplers (pointwise form; diffusion_size == 0 on Gold 200 and the blur
+  // is irrelevant for a neutral calibration ramp). Same donor->receiver matrix
+  // and final-vs-DIR-precorrected curve split as the real film stage: density
+  // for the correction uses filmCurves, then logE -= M*sil before filmCurves0.
+  if (pack.f[23] > 0.5f && dirAmount > 0.f) {
+    const std::vector<float> logF = ramp.px;
+    Image3 dFinal = ramp;
+    interpCurvesInPlace(dFinal, pack.filmCurves);
+    const float da = std::clamp(dirAmount, 0.f, 1.f);
+    for (int i = 0; i < N; ++i) {
+      const size_t j = (size_t)i * 3;
+      float sil[3] = {dFinal.px[j], dFinal.px[j + 1], dFinal.px[j + 2]};  // negative path
+      for (int m = 0; m < 3; ++m) {
+        float corr = 0.f;
+        for (int k = 0; k < 3; ++k) corr += sil[k] * (pack.f[14 + k * 3 + m] * da);
+        ramp.px[j + m] = logF[j + m] - corr;
+      }
+    }
+  }
   interpCurvesInPlace(ramp, pack.filmCurves0);
   float loB[3] = {pack.f[2], pack.f[3], pack.f[4]};
   float hiB[3] = {pack.f[5], pack.f[6], pack.f[7]};
@@ -775,9 +796,9 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack) {
   return c;
 }
 
-float applySceneHdrBalance(Image3& img, const Pack& pack) {
+float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
   if (img.w < 8 || img.h < 8) return 1.0f;
-  const SceneHdrCalib calib = buildSceneHdrCalib(pack);
+  const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount);
   if (!calib.ok) return 1.0f;
   const size_t npix = (size_t)img.w * img.h;
   const int step = (int)std::max(1.0, std::ceil(std::sqrt((double)npix / 262144.0)));
@@ -981,7 +1002,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   });
   float starWhiteScale = 1.0f;
   if (!neutral && !pack.positive && prm.autoPrintExposure) {
-    starWhiteScale = applySceneHdrBalance(img, pack);
+    starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount);
     stageMean("scene HDR balance", img);
   }
   const float filmScale = std::pow(2.f, prm.filmEv);
