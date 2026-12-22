@@ -490,7 +490,15 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float calibE
 // store per channel, then float multiply), saving one full-image pass.
 // *appliedPost reports whether postScale was consumed here (false on the
 // early-return paths, where the caller applies filmScale itself as before).
-float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float postScale = 1.f, bool* appliedPost = nullptr, const float* gam = nullptr, bool slideMode = false) {
+float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float postScale = 1.f, bool* appliedPost = nullptr, const float* gam = nullptr, bool slideMode = false, float sceneEv = 0.f) {
+  // Scanner-EV correctness (beta.46): placement quantiles are measured on
+  // the compensation-free scene (wheel EV divided out) for negatives, like
+  // the reference autoexposure measurement (filming.py measures before
+  // applying exposure_compensation_ev). The wheel's film-density effect is
+  // then cancelled by printFactorAt(sceneEv) at the print stage instead of
+  // being double-compensated by placement + print factor (was up to ~1.2 EV
+  // bright at -2 wheel). Slides keep the wheel in placement (no print stage).
+  const double compFree = slideMode ? 0.0 : (double)sceneEv;
   if (appliedPost) *appliedPost = false;
   if (img.w < 8 || img.h < 8) return 1.0f;
   // ADJ-1: calib EV frozen at the DEFAULT_DEVELOP_EV baseline (0.0f), separate
@@ -530,7 +538,9 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
     const double t = std::clamp((v - a) / (b - a), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
   };
-  const double liftNeed = std::log2(calib.s50 / v50);
+  const double v50cf = v50 * std::exp2(-compFree);
+  if (compFree != 0.0) for (int k = 0; k < 10; ++k) kx[k] -= compFree;
+  const double liftNeed = std::log2(calib.s50 / v50cf);
   // Low-key is scene-relative to this pack's anchor: a frame only counts as
   // night when it needs more than 4 EV of lift to reach S50 (beta.26 fix,
   // cherry-picked onto the beta.17 base after simulation on FC_Gold200_0118:
@@ -539,7 +549,7 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   // 60% — at -4 EV equivalent it gave g=+1.04 instead of the needed +2.6,
   // rendering p50 at 0.105 encoded instead of ~0.35. That was the 'Gold 200
   // comes out dark, needs lots of light / EV crank-up' defect.)
-  const double lowkey = std::clamp((std::log2(calib.s50 / 16.0) - std::log2(std::max(v50, 1e-9))) / 2.0, 0.0, 1.0);
+  const double lowkey = std::clamp((std::log2(calib.s50 / 16.0) - std::log2(std::max(v50cf, 1e-9))) / 2.0, 0.0, 1.0);
   double g = 0.0;
   if (liftNeed > 0.0) {
     g = std::min(liftNeed, 2.6) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
@@ -623,8 +633,8 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
           img.px[i + 2] *= postScale;
           continue;
         }
-        const double t = std::log2(Y);
-        const double Yt = std::exp2(pchipEval(kx, ky, km, 11, t));
+        const double t = std::log2(Y) - compFree;
+        const double Yt = std::exp2(pchipEval(kx, ky, km, 11, t)) * std::exp2(compFree);
         const double sc = Yt / Y;
         // Intermediate float store per channel preserves the old two-pass
         // rounding exactly (placement float, then filmScale float multiply).
@@ -775,7 +785,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         std::max(prm.printGamma * prm.printGammaG, 0.05f),
         std::max(prm.printGamma * prm.printGammaB, 0.05f),
     };
-    starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount, filmScale, &filmScaleApplied, gamArr, pack.positive);
+    starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount, filmScale, &filmScaleApplied, gamArr, pack.positive, prm.sceneEv);
     msHdr = msSince(tHdr0);
     stageMean("scene HDR balance", img);
   }
