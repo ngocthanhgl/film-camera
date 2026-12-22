@@ -10,7 +10,6 @@ import com.filmcamera.domain.CameraLens
 import com.filmcamera.domain.CameraUiState
 import com.filmcamera.domain.Exposure
 import com.filmcamera.domain.Film
-import com.filmcamera.domain.FilmPath
 import com.filmcamera.domain.FlashMode
 import com.filmcamera.domain.GridType
 import kotlinx.coroutines.Dispatchers
@@ -448,12 +447,9 @@ class CameraViewModel : ViewModel() {
     }
 
     /** Capture one RAW frame to [file] from the currently open lens session. */
-    suspend fun captureRaw(file: File): RawCaptureOutcome {
-        // Stock-aware highlight protection: slide stocks clip honestly at
-        // white with no print shoulder, so meter them to a stricter target.
-        controller?.rawMeterTarget =
-            if (_uiState.value.film.path == FilmPath.POSITIVE_SCAN) 0.70f else 0.88f
-        return controller?.captureRaw(file) ?: RawCaptureOutcome(false)
+    suspend fun captureRaw(file: File): Boolean {
+        val ok = controller?.captureRaw(file) ?: false
+        return ok
     }
 
     fun currentZoomRatio(): Float = (lensZoomBase * _uiState.value.zoom).coerceAtLeast(0.1f)

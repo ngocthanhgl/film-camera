@@ -42,11 +42,6 @@ import kotlin.math.sqrt
  * Lens switching = close session/device, open the target physical camera, recreate
  * the session with that sensor's own stream sizes.
  */
-/** Capture result: success plus the RAW-metering AE bias (EV) actually applied
- *  to the still, so develop can account for the exposure the sensor really got
- *  (previously the bias was computed, applied, and lost). */
-data class RawCaptureOutcome(val ok: Boolean, val meteringBiasEv: Float = 0f)
-
 class Camera2Controller(
     private val context: Context,
 ) {
@@ -122,9 +117,6 @@ class Camera2Controller(
         private set
     @Volatile var evSteps: Int = 0
         private set
-    /** RAW-metering highlight target (fraction of sensor white at p99.9):
-     *  0.88 for negatives, 0.70 for slide stocks (set per shot by the ViewModel). */
-    @Volatile var rawMeterTarget: Float = 0.88f
     @Volatile var zoomRatio: Float = 1f
         private set
     var onFocusResult: ((Boolean) -> Unit)? = null
@@ -314,13 +306,13 @@ class Camera2Controller(
         }
     }
 
-    private fun previewBuilder(dev: CameraDevice, comp: Int = evSteps): CaptureRequest.Builder {
+    private fun previewBuilder(dev: CameraDevice): CaptureRequest.Builder {
         val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
         previewSurface?.let { b.addTarget(it) }
         b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
         b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
         b.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-        b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, comp)
+        b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evSteps)
         current?.let { b.set(CaptureRequest.SCALER_CROP_REGION, cropRectFor(it, zoomRatio)) }
         applyFocusRegions(b)
         b.set(CaptureRequest.FLASH_MODE,
@@ -580,21 +572,11 @@ class Camera2Controller(
     }
 
     /** Capture one RAW frame to [file] via DngCreator. Returns true on success. */
-    suspend fun captureRaw(file: File): RawCaptureOutcome {
-        val info = current ?: return RawCaptureOutcome(false)
-        val dev = device ?: return RawCaptureOutcome(false)
-        val ses = session ?: return RawCaptureOutcome(false)
-        val rdr = reader ?: return RawCaptureOutcome(false)
-        // RAW-metered AE (fully guarded): spend the sensor's real highlight headroom
-        // instead of trusting the phone's preview metering, then let AE converge on
-        // the correction before the still request. Any failure keeps today's path.
-        // MUST run before the still-capture image listener is armed (it installs its
-        // own listener on the same reader and clears it afterwards).
-        val biasSteps = runCatching { meterRawAeBias() }.getOrDefault(0)
-        val stillComp = (evSteps + biasSteps).coerceIn(info.aeRange.first, info.aeRange.last)
-        val appliedBiasEv = (stillComp - evSteps) * info.aeStep.coerceAtLeast(0.01f)
-        if (stillComp != evSteps) settleAe(stillComp)
-        drainReader(rdr)
+    suspend fun captureRaw(file: File): Boolean {
+        val info = current ?: return false
+        val dev = device ?: return false
+        val ses = session ?: return false
+        val rdr = reader ?: return false
         val resultDeferred = CompletableDeferred<CaptureResult?>()
         val imageDeferred = CompletableDeferred<android.media.Image?>()
         rdr.setOnImageAvailableListener({ reader ->
@@ -606,14 +588,14 @@ class Camera2Controller(
                 runCatching { img?.close() }
             }
         }, handler)
-        fun buildStill(comp: Int = evSteps): CaptureRequest.Builder {
+        fun buildStill(): CaptureRequest.Builder {
             val r = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
             previewSurface?.let { r.addTarget(it) }
             r.addTarget(rdr.surface)
             r.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             r.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
             r.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-            r.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, comp)
+            r.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evSteps)
             applyFocusRegions(r)
             r.set(CaptureRequest.FLASH_MODE,
                 if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
@@ -621,7 +603,7 @@ class Camera2Controller(
             r.set(CaptureRequest.JPEG_ORIENTATION, info.sensorRotation)
             return r
         }
-        val b = buildStill(stillComp)
+        val b = buildStill()
         val shadingRequested = applyLensShading(b, info)
         val cb = object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(s: CameraCaptureSession, req: CaptureRequest, result: android.hardware.camera2.TotalCaptureResult) {
@@ -635,13 +617,12 @@ class Camera2Controller(
         if (!captureOk && shadingRequested) {
             // Never let an OEM-rejected shading key break capture: retry plain.
             Log.w("Camera2Controller", "capture rejected with lens shading keys; retrying without")
-            captureOk = runCatching { ses.capture(buildStill(stillComp).build(), cb, handler) }.isSuccess
+            captureOk = runCatching { ses.capture(buildStill().build(), cb, handler) }.isSuccess
         }
         if (!captureOk) {
             rdr.setOnImageAvailableListener(null, null)
             drainReader(rdr)
-            if (stillComp != evSteps) runCatching { ses.setRepeatingRequest(previewBuilder(dev).build(), null, handler) }
-            return RawCaptureOutcome(false)
+            return false
         }
         // Await result and image in parallel under one deadline (previously sequential:
         // a known-failed capture still waited a second full 8 s timeout).
@@ -652,13 +633,9 @@ class Camera2Controller(
         }
         rdr.setOnImageAvailableListener(null, null)
         drainReader(rdr)
-        if (stillComp != evSteps) {
-            // Restore the user's wheel EV on the live preview.
-            runCatching { ses.setRepeatingRequest(previewBuilder(dev).build(), null, handler) }
-        }
         if (result == null || image == null) {
             runCatching { image?.close() }
-            return RawCaptureOutcome(false)
+            return false
         }
         return try {
             withContext(Dispatchers.IO) {
@@ -673,10 +650,10 @@ class Camera2Controller(
                 val lsm = File(file.parentFile, file.nameWithoutExtension + ".lsm")
                 if (!writeLensShadingMap(lsm, result)) runCatching { lsm.delete() }
             }
-            RawCaptureOutcome(true, appliedBiasEv)
+            true
         } catch (e: Exception) {
             Log.w("Camera2Controller", "DNG write failed", e)
-            RawCaptureOutcome(false)
+            false
         } finally {
             runCatching { image.close() }
         }
@@ -757,149 +734,6 @@ class Camera2Controller(
             Log.w("Camera2Controller", "lens shading map write failed", e)
             false
         }
-    }
-
-    /** Re-submits the preview request at [comp] and waits for a couple of frames so AE
-     *  applies it before a still capture. Bounded; a rejected request keeps the old one. */
-    private suspend fun settleAe(comp: Int) {
-        val dev = device ?: return
-        val ses = session ?: return
-        val settled = CompletableDeferred<Unit>()
-        var frames = 0
-        val cb = object : CameraCaptureSession.CaptureCallback() {
-            override fun onCaptureCompleted(s: CameraCaptureSession, req: CaptureRequest, result: android.hardware.camera2.TotalCaptureResult) {
-                frames++
-                if (frames >= 2 && !settled.isCompleted) settled.complete(Unit)
-            }
-        }
-        if (runCatching { ses.setRepeatingRequest(previewBuilder(dev, comp).build(), cb, handler) }.isSuccess) {
-            withTimeoutOrNull(400) { settled.await() }
-        }
-    }
-
-    /** RAW-metered AE: measures the actual highlight headroom of one frame and returns the
-     *  AE compensation (in AE steps) that puts the linear-RAW 99.9th percentile at ~88% of the
-     *  sensor white level. Film protects its highlights in its shoulder; a phone sensor clips
-     *  hard at white, so auto exposure must not spend that headroom. The correction is bounded
-     *  to +-2 EV and returns 0 whenever it cannot be measured. */
-    private suspend fun meterRawAeBias(): Int {
-        val dev = device ?: return 0
-        val ses = session ?: return 0
-        val rdr = reader ?: return 0
-        val info = current ?: return 0
-        val ch = info.characteristics
-        val white = (ch.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL) ?: return 0).toFloat()
-        val bp = ch.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)
-        val black = if (bp != null) maxOf(
-            bp.getOffsetForIndex(0, 0), bp.getOffsetForIndex(1, 0),
-            bp.getOffsetForIndex(0, 1), bp.getOffsetForIndex(1, 1),
-        ).toFloat() else 0f
-        if (white - black < 64f) return 0
-        val image = CompletableDeferred<android.media.Image?>()
-        rdr.setOnImageAvailableListener({ r ->
-            val img = runCatching { r.acquireLatestImage() }.getOrNull()
-            if (img != null && !image.isCompleted) image.complete(img) else runCatching { img?.close() }
-        }, handler)
-        val b = previewBuilder(dev)
-        b.addTarget(rdr.surface)
-        val submitted = runCatching { ses.capture(b.build(), null, handler) }.isSuccess
-        val img = if (submitted) withTimeoutOrNull(1000) { image.await() } else null
-        rdr.setOnImageAvailableListener(null, null)
-        if (img == null) {
-            // A late metering frame must never be mistaken for the still capture.
-            drainReader(rdr)
-            return 0
-        }
-        // Stats per CFA site over the metering region (tap rect when set,
-        // else full frame): [maxSiteP999, -, -, maxSiteP98, maxSiteClipFrac].
-        val st = try { rawMeterStats(img, black, white) } finally { runCatching { img.close() } }
-        val p = st[0]
-        if (p <= 1e-4f) return 0
-        val target = rawMeterTarget.coerceIn(0.3f, 0.98f)
-        var biasStops: Float
-        if (p < 0.97f) {
-            biasStops = (kotlin.math.ln(target / p) / kotlin.math.ln(2f)).coerceIn(-2f, 2f)
-        } else {
-            // Saturated tail: p99.9 no longer measures headroom (the old code
-            // returned ~0 here — no protection exactly when highlights were
-            // already blown). Estimate from the still-unsaturated p98 tail,
-            // with an extra half stop for the unseen clipped mass; if even
-            // p98 is saturated, protect hard.
-            val p98 = st[3]
-            biasStops = if (p98 < 0.97f) {
-                (kotlin.math.ln(target / p98) / kotlin.math.ln(2f)) - 0.5f
-            } else {
-                -1.5f
-            }
-            biasStops = biasStops.coerceIn(-2f, -0.3f)
-        }
-        if (abs(biasStops) < 0.25f) return 0
-        val steps = (biasStops / info.aeStep.coerceAtLeast(0.01f)).roundToInt()
-        val applied = (evSteps + steps).coerceIn(info.aeRange.first, info.aeRange.last) - evSteps
-        Log.d("Camera2Controller", "raw AE p99.9=%.3f clip=%.5f target=%.2f bias=%.2fEV applied=%d steps".format(p, st[4], target, biasStops, applied))
-        return applied
-    }
-
-    /** Per-CFA-site RAW statistics over the metering region (tap rect when set,
-     *  else full frame): returns [maxSiteP999, maxSiteP995, maxSiteP99,
-     *  maxSiteP98, maxSiteClipFrac], values normalized black->white. Sampling
-     *  offsets (0/1, 0/1) with step 8 cover all four Bayer sites separately —
-     *  the old single-grid sampling read one colour only and missed saturated
-     *  channels. The max across sites drives the bias (most-clipped channel
-     *  protects the frame). */
-    private fun rawMeterStats(img: android.media.Image, black: Float, white: Float): FloatArray {
-        val plane = img.planes.firstOrNull() ?: return floatArrayOf(0f, 0f, 0f, 0f, 0f)
-        val buf = plane.buffer
-        buf.order(java.nio.ByteOrder.nativeOrder())
-        val limit = buf.limit()
-        val rowStride = plane.rowStride
-        val pixelStride = plane.pixelStride.coerceAtLeast(2)
-        // Metering region in sensor coords when the user tapped to focus.
-        var left = 0; var top = 0; var right = img.width; var bottom = img.height
-        val rect = runCatching { focusRect?.rect }.getOrNull()
-        if (rect != null && rect.width() > 16 && rect.height() > 16) {
-            left = rect.left.coerceIn(0, img.width - 1)
-            top = rect.top.coerceIn(0, img.height - 1)
-            right = rect.right.coerceIn(left + 1, img.width)
-            bottom = rect.bottom.coerceIn(top + 1, img.height)
-        }
-        val out = FloatArray(5)
-        val step = 8
-        val cap = ((right - left) / step + 2) * ((bottom - top) / step + 2)
-        val arr = IntArray(cap)
-        for (oy in 0..1) for (ox in 0..1) {
-            var n = 0
-            var y = top + oy
-            while (y < bottom) {
-                val row = y * rowStride
-                var x = left + ox
-                while (x < right) {
-                    val i = row + x * pixelStride
-                    if (i + 1 < limit && n < cap) arr[n++] = buf.getShort(i).toInt() and 0xFFFF
-                    x += step
-                }
-                y += step
-            }
-            if (n < 64) continue
-            java.util.Arrays.sort(arr, 0, n)
-            fun pct(q: Double): Float {
-                val v = arr[((n - 1) * q).roundToInt().coerceIn(0, n - 1)]
-                return ((v - black) / (white - black)).coerceIn(0f, 1.5f)
-            }
-            var clip = 0
-            val clipRaw = white - 0.005f * (white - black)
-            for (k in 0 until n) if (arr[k].toFloat() >= clipRaw) clip++
-            out[0] = maxOf(out[0], pct(0.999))
-            out[1] = maxOf(out[1], pct(0.995))
-            out[2] = maxOf(out[2], pct(0.99))
-            out[3] = maxOf(out[3], pct(0.98))
-            out[4] = maxOf(out[4], clip.toFloat() / n.toFloat())
-        }
-        if (out[0] <= 0f) {
-            // Region too small to sample per-site: fall back to full-frame max site (0,0) stats already attempted; report zeros -> caller keeps old path.
-            return out
-        }
-        return out
     }
 
     /** Close any queued reader images so a timed-out capture cannot hand a stale

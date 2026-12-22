@@ -613,35 +613,10 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
         }
   });
 
-  // --- Clip-aware highlight desaturation: channels that clipped at the
-  // sensor (or were pushed past white by WB gains) hue-shift because one
-  // channel pins while the others keep rising. Near white, blend each
-  // channel toward luminance (luma preserved) so clipped areas trend
-  // neutral instead of magenta/green. No effect below 90% of white. ---
-  parallelBlocks(rgb.h, [&](int y0, int y1) {
-    const float wy_[3] = {0.28807107f, 0.71184331f, 0.00008565f};
-    for (int y = y0; y < y1; ++y)
-      for (int x = 0; x < rgb.w; ++x) {
-        size_t i = ((size_t)y * rgb.w + x) * 3;
-        const float m = std::max({rgb.px[i], rgb.px[i + 1], rgb.px[i + 2]});
-        if (m <= 0.90f) continue;
-        const float k = std::clamp((m - 0.90f) / 0.10f, 0.f, 1.f) * 0.65f;
-        const float Y = wy_[0] * rgb.px[i] + wy_[1] * rgb.px[i + 1] + wy_[2] * rgb.px[i + 2];
-        for (int c = 0; c < 3; ++c) rgb.px[i + c] = rgb.px[i + c] * (1.f - k) + Y * k;
-      }
-  });
-
   // --- Light chroma denoise (documented v1 deviation from noise-profile denoise §7.7) ---
   {
-    // ISO-adaptive: stronger blur + a little deep-shadow luma smoothing as
-    // ISO rises (grain added later in the film stage re-textures shadows).
-    double iso = tags.get(34855, 400.0);
-    if (!std::isfinite(iso) || iso <= 0.0) iso = 400.0;
-    iso = std::clamp(iso, 50.0, 12800.0);
-    const float isoF = std::clamp((float)std::sqrt(iso / 400.0), 0.7f, 2.0f);
-    const float sigV = 0.7f * isoF;
     Image3 blurred(cw, ch);
-    float sig[3] = {sigV, sigV, sigV};
+    float sig[3] = {0.7f, 0.7f, 0.7f};
     gaussianFilter(rgb, blurred, sig);
     // Y from ProPhoto->XYZ row (luma); keep luma sharp, smooth chroma.
     const float wy[3] = {0.28807107f, 0.71184331f, 0.00008565f};  // verified vs colour-science (color.cpp test)
@@ -649,10 +624,6 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
       float Y = wy[0] * rgb.px[i] + wy[1] * rgb.px[i + 1] + wy[2] * rgb.px[i + 2];
       float Yb = wy[0] * blurred.px[i] + wy[1] * blurred.px[i + 1] + wy[2] * blurred.px[i + 2];
       float d = Y - Yb;
-      // Deep-shadow luma smoothing grows with ISO (0 at/below ISO 400):
-      // partial luma restore instead of full, only below 4% luminance.
-      const float lw = std::clamp((0.04f - Y) / 0.04f, 0.f, 1.f) * 0.30f * std::clamp(isoF - 1.f, 0.f, 1.f);
-      d *= (1.f - lw);
       rgb.px[i] += d; rgb.px[i + 1] += d; rgb.px[i + 2] += d;
     }
   }
@@ -787,81 +758,8 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
       }
   }, &cctx);
 
-  // --- DefaultCrop (tags 50719 Origin / 50720 Size), sensor space, pre-rotation ---
-  // Coordinator reversal of the 2026-12-13 full-sensor decision (beta.27 P0-4;
-  // sign-off given). Origin = (left, top), Size = (width, height) in FULL-IMAGE
-  // sensor coordinates; intersected with ActiveArea and converted to plane
-  // coords. Applied here — after the pattern-anchored stages above (levels,
-  // shading, demosaic, WB, FM) and before the orientation rotation below — so
-  // border geometry is sensor-space correct and the inactive margin (rendered
-  // at the film-black floor) no longer pollutes downstream placement and
-  // local-exposure statistics. Absent/invalid tags: full ActiveArea, as before.
-  if (auto* co = tags.arr(50719); co && co->size() >= 2) {
-    if (auto* cs = tags.arr(50720); cs && cs->size() >= 2) {
-      auto finiteI = [](double v, int fb) {
-        return std::isfinite(v) && v >= -1000000 && v <= 1000000 ? (int)v : fb;
-      };
-      const int ox = finiteI((*co)[0], aLeft), oy = finiteI((*co)[1], aTop);
-      const int cwid = finiteI((*cs)[0], 0), chei = finiteI((*cs)[1], 0);
-      const int x0 = std::clamp(std::max(ox, aLeft) - aLeft, 0, cw);
-      const int y0 = std::clamp(std::max(oy, aTop) - aTop, 0, ch);
-      const int x1 = std::clamp(std::min(ox + cwid, aRight) - aLeft, x0, cw);
-      const int y1 = std::clamp(std::min(oy + chei, aBottom) - aTop, y0, ch);
-      if (x1 > x0 && y1 > y0 && (x1 - x0 < cw || y1 - y0 < ch)) {
-        Image3 cropped(x1 - x0, y1 - y0);
-        for (int y = y0; y < y1; ++y) {
-          const float* srcRow = &rgb.px[(size_t)y * cw * 3 + (size_t)x0 * 3];
-          std::memcpy(&cropped.px[(size_t)(y - y0) * cropped.w * 3], srcRow,
-                      (size_t)(x1 - x0) * 3 * sizeof(float));
-        }
-        rgb = std::move(cropped);
-      }
-    }
-  }
-
-  // --- Fully-black padding trim (beta.28; geometry-proven definite fix) ---
-  // vivo-class sensors deliver inactive padding BEYOND DefaultCrop (0117/0118:
-  // ~64 sensor rows + ~88 sensor cols survive the 8px DefaultCrop inset and
-  // render as film-floor black bands after rotation). In sensor space (here,
-  // pre-orientation) those border rows/cols carry no signal: every channel
-  // <= 1e-5 linear (black-level clamp upstream made them exactly 0 apart from
-  // a 1px denoise fringe). Trim all-black borders inward from each edge,
-  // capped at 1/4 of the dimension per side as a safety net. Live all-black
-  // border lines (extreme night) trim harmlessly — they carried no image.
-  {
-    auto rowBlack = [&](int y) {
-      const float* row = &rgb.px[(size_t)y * rgb.w * 3];
-      float mx = 0.f;
-      for (int i = 0; i < rgb.w * 3; ++i) mx = std::max(mx, std::fabs(row[i]));
-      return mx <= 1e-5f;
-    };
-    auto colBlack = [&](int x) {
-      float mx = 0.f;
-      for (int y = 0; y < rgb.h; ++y) {
-        const float* p = &rgb.px[((size_t)y * rgb.w + x) * 3];
-        mx = std::max(mx, std::fabs(p[0]));
-        mx = std::max(mx, std::fabs(p[1]));
-        mx = std::max(mx, std::fabs(p[2]));
-        if (mx > 1e-5f) return false;
-      }
-      return true;
-    };
-    const int capY = rgb.h / 4, capX = rgb.w / 4;
-    int ty0 = 0, ty1 = rgb.h, tx0 = 0, tx1 = rgb.w;
-    while (ty0 < capY && ty0 < ty1 - 8 && rowBlack(ty0)) ++ty0;
-    while (ty1 > rgb.h - capY && ty1 > ty0 + 8 && rowBlack(ty1 - 1)) --ty1;
-    while (tx0 < capX && tx0 < tx1 - 8 && colBlack(tx0)) ++tx0;
-    while (tx1 > rgb.w - capX && tx1 > tx0 + 8 && colBlack(tx1 - 1)) --tx1;
-    if ((tx1 - tx0 < rgb.w || ty1 - ty0 < rgb.h) && tx1 > tx0 && ty1 > ty0) {
-      Image3 trimmed(tx1 - tx0, ty1 - ty0);
-      for (int y = ty0; y < ty1; ++y) {
-        const float* srcRow = &rgb.px[(size_t)y * rgb.w * 3 + (size_t)tx0 * 3];
-        std::memcpy(&trimmed.px[(size_t)(y - ty0) * trimmed.w * 3], srcRow,
-                    (size_t)(tx1 - tx0) * 3 * sizeof(float));
-      }
-      rgb = std::move(trimmed);
-    }
-  }
+  // DefaultCrop intentionally NOT applied: owner decision — full sensor readout,
+  // do not crop anything (2026-12-13). ActiveArea (readout bounds) above still applies.
 
   // --- Orientation (TIFF tag 274): sensor-native pixels -> display orientation ---
   // CameraX DNGs store sensor orientation with EXIF orientation tag; output JPEG

@@ -152,19 +152,19 @@ void boostHighlights(Image3& img, float boostEv, float boostRange, float protect
 // Types: 1 = 4-point cross, 2 = 6-point star, 3 = 8-point star (default).
 void applyStarFilter(Image3& img, int type, float whiteScale = 1.0f) {
   if (type < 1 || type > 3 || img.w < 16 || img.h < 16) return;
-  whiteScale = std::clamp(whiteScale, 0.50f, 1.0f);
+  whiteScale = std::clamp(whiteScale, 0.45f, 1.0f);
   const int w = img.w, h = img.h;
   const int maxDim = std::max(w, h);
   const size_t npix = (size_t)w * h;
 
-  const float kPeakMin = 0.88f * whiteScale;
-  constexpr float kRelMedMax = 0.17f;
-  constexpr float kRel75Max = 0.36f;
-  constexpr float kBlobMin = 0.25f;
-  constexpr float kElongMax = 2.0f;
-  constexpr int kMaxSources = 48;
+  const float kPeakMin = 0.80f * whiteScale;
+  constexpr float kRelMedMax = 0.22f;
+  constexpr float kRel75Max = 0.45f;
+  constexpr float kBlobMin = 0.20f;
+  constexpr float kElongMax = 2.4f;
+  constexpr int kMaxSources = 72;
   constexpr int kBlockCap = 128;
-  constexpr float kGlowGain = 0.85f;
+  constexpr float kGlowGain = 1.55f;
   const float sPx = (float)maxDim / 2000.f;
   const float kAmberR = 1.0f, kAmberG = 0.22f, kAmberB = 0.02f;
 
@@ -237,7 +237,7 @@ void applyStarFilter(Image3& img, int type, float whiteScale = 1.0f) {
   const int R1 = std::max(2, (int)std::lround(2.5f * sPx));
   const int R2 = std::max(5, (int)std::lround(7.5f * sPx));
   const int Rc = std::max(6, (int)std::lround(8.0f * sPx));
-  const int areaMax = std::max(20, (int)std::lround(80.f * sPx * sPx));
+  const int areaMax = std::max(20, (int)std::lround(150.f * sPx * sPx));
 
   // Annulus offsets and the 5x5 local-max offsets, precomputed once.
   std::vector<int> annDx, annDy;
@@ -449,8 +449,8 @@ void applyStarFilter(Image3& img, int type, float whiteScale = 1.0f) {
   }
 
   // ---- Bloom: two-scale additive halo, smooth taper, per-source radius/gain ----
-  const float sig1 = 0.0012f * (float)maxDim;
-  const float sig2 = 0.0025f * (float)maxDim;
+  const float sig1 = 0.0016f * (float)maxDim;
+  const float sig2 = 0.0034f * (float)maxDim;
   for (const Source& src : chosen) {
     const float hSize = hash01(src.seed ^ 0x27d4eb2fu);
     const float hGain = hash01(src.seed ^ 0x165667b1u);
@@ -458,7 +458,7 @@ void applyStarFilter(Image3& img, int type, float whiteScale = 1.0f) {
     const float gs = kGlowGain * src.amp * (0.82f + 0.36f * hGain);
     if (!(gs > 0.f)) continue;
     const float inv1 = 1.f / (sig1 * bs), inv2 = 1.f / (sig2 * bs);
-    const float rmaxS = 2.7f * sig2 * bs;
+    const float rmaxS = 3.4f * sig2 * bs;
     const int radS = (int)std::ceil(rmaxS);
     const float gr = gs * src.r, gg = gs * src.g, gb = gs * src.b;
     const int x0 = std::max(0, (int)std::floor(src.x) - radS);
@@ -483,7 +483,7 @@ void applyStarFilter(Image3& img, int type, float whiteScale = 1.0f) {
   }
 
   // ---- Thin diffraction spikes: short-to-long, thin, tapered, orange ----
-  const float L = std::clamp(0.018f * (float)maxDim, 18.f, 44.f);
+  const float L = std::clamp(0.027f * (float)maxDim, 22.f, 62.f);
   const float widthScale = std::clamp((float)maxDim / 2000.f, 0.7f, 2.2f);
   const float tapOff = 0.58f * widthScale;
   static const float kTapW[3] = {0.20f, 0.60f, 0.20f};
@@ -554,20 +554,13 @@ void applyStarFilter(Image3& img, int type, float whiteScale = 1.0f) {
       }
     }
   }
-  // Clamp so additive bloom/spikes cannot blow past paper white into a flat
-  // white plateau.
-  parallelBlocks(img.h, [&](int y0, int y1) {
-    const size_t rowElems = (size_t)img.w * 3;
-    for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i)
-      img.px[i] = std::clamp(img.px[i], 0.f, 1.f);
-  });
 }
 
 void applyHalation(Image3& img, float pixelSizeUm, const Pack& p, float halationScale, float scatterScale, float halationSize, float boostScale) {
   const float* F = p.f;
   if (F[27] < 0.5f) return;  // hal_active
   boostHighlights(img, F[28], F[29], F[30], boostScale);
-  float sAmount = std::min(F[31] * scatterScale, 0.7f), sScale = F[32] * halationSize;
+  float sAmount = F[31] * scatterScale, sScale = F[32] * halationSize;
   float wS[3] = {F[39], F[40], F[41]};
   float sigmaCore[3], lambdaTail[3];
   for (int c = 0; c < 3; ++c) {
@@ -590,9 +583,7 @@ void applyHalation(Image3& img, float pixelSizeUm, const Pack& p, float halation
   }
   float hAmount = F[42], hScale = F[43];
   float aTot[3] = {F[44] * hAmount * halationScale, F[45] * hAmount * halationScale, F[46] * hAmount * halationScale};
-  aTot[0] = std::min(aTot[0], 0.03f); aTot[1] = std::min(aTot[1], 0.01f); aTot[2] = std::min(aTot[2], 0.005f);
   float sigmaH[3] = {F[47] * hScale * halationSize / pixelSizeUm, F[48] * hScale * halationSize / pixelSizeUm, F[49] * hScale * halationSize / pixelSizeUm};
-  for (int c = 0; c < 3; ++c) sigmaH[c] = std::min(sigmaH[c], 6.0f);
   int nB = (int)std::round(F[50]);
   float rho = F[51];
   bool anyH = (aTot[0] > 0 || aTot[1] > 0 || aTot[2] > 0);
@@ -684,8 +675,7 @@ void pchipSlopes(const double* x, const double* y, double* m, int n) {
 // -> baseline print factor at EV 0 -> paper curves -> LUT-C -> B/W correction,
 // at the reference develop exposure filmEv=+1) and inverted. That yields the
 // pre-filmEv scene values which place the mid-tone at the lab-print target
-// (median -> 0.18 linear; the earlier 0.22 target lifted shadows too hard and
-// amplified chroma noise on small sensors). Highlight anchors follow THIS STOCK'S OWN paper
+// (median -> 0.22 linear). Highlight anchors follow THIS STOCK'S OWN paper
 // white, but stay BRIGHT (filmic whites, not a dull grey ceiling) and are
 // reached with a soft shoulder rather than by compressing the upper mid-tones:
 //   p98  -> 1.25 stops below white, output clamped to 0.68..0.82 linear
@@ -696,9 +686,9 @@ void pchipSlopes(const double* x, const double* y, double* m, int n) {
 // The frame's own log2-luminance percentiles then place its median at S50
 // (identity for an already-balanced frame) while p10..p90 KEEP slope 1.0, so
 // mid-tone contrast and depth are preserved (the earlier global compression
-// looked artificial/flat). Only the deep toe is opened mildly (p5 x0.95,
-// p2 x1.00) and the shoulder above p90 is mapped onto the per-stock bright
-// anchors below. Lift is capped at +1.5 EV and reduced up to 60% on low-key
+// looked artificial/flat). Only the deep toe is opened mildly (p5 x0.85,
+// p2 x0.95) and the shoulder above p90 is mapped onto the per-stock bright
+// anchors below. Lift is capped at +2.6 EV and reduced up to 60% on low-key
 // frames (un-HDR print's brightest 0.5% below 0.22 linear).
 //
 // Because this runs before filmEv, the user's re-develop rescue EV and the
@@ -738,7 +728,7 @@ struct SceneHdrCalib {
   }
 };
 
-SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv, float sceneEv) {
+SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
   SceneHdrCalib c;
   constexpr int N = 1024;
   Image3 ramp(N, 1);
@@ -747,7 +737,7 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv
   for (int i = 0; i < N; ++i) {
     const double ls = -14.0 + 17.0 * (double)i / (double)(N - 1);
     c.x[i] = ls;
-    const float v = (float)std::exp2(ls) * std::pow(2.f, filmEv);  // actual runtime filmEv (calib must match develop)
+    const float v = (float)std::exp2(ls) * 2.0f;  // filmEv = +1 reference develop
     ramp.px[3 * i] = v;
     ramp.px[3 * i + 1] = v;
     ramp.px[3 * i + 2] = v;
@@ -768,19 +758,9 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv
     Image3 dFinal = ramp;
     interpCurvesInPlace(dFinal, pack.filmCurves);
     const float da = std::clamp(dirAmount, 0.f, 1.f);
-    float dmaxF[3] = {-1e30f, -1e30f, -1e30f};
-    if (pack.positive) {
-      const int nf = pack.nFilm();
-      for (int i = 0; i < nf; ++i)
-        for (int c = 0; c < 3; ++c) dmaxF[c] = std::max(dmaxF[c], pack.filmCurves[(size_t)i * 4 + 1 + c]);
-    }
     for (int i = 0; i < N; ++i) {
       const size_t j = (size_t)i * 3;
-      float sil[3];
-      for (int c = 0; c < 3; ++c) {
-        const float d = dFinal.px[j + c];
-        sil[c] = pack.positive ? (dmaxF[c] - d) : d;  // runtime positive DIR sign (engine.cpp DIR ctx)
-      }
+      float sil[3] = {dFinal.px[j], dFinal.px[j + 1], dFinal.px[j + 2]};  // negative path
       for (int m = 0; m < 3; ++m) {
         float corr = 0.f;
         for (int k = 0; k < 3; ++k) corr += sil[k] * (pack.f[14 + k * 3 + m] * da);
@@ -791,16 +771,8 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv
   interpCurvesInPlace(ramp, pack.filmCurves0);
   float loB[3] = {pack.f[2], pack.f[3], pack.f[4]};
   float hiB[3] = {pack.f[5], pack.f[6], pack.f[7]};
-  if (pack.positive) {
-    // Path P ramp mirrors runtime: filmCurves0 -> LUT-C' (loadF16 puts lut_cp
-    // in lutC for positives; lutB/paperCurves are absent and must not be read).
-    // Runtime Path P axes are f[2..7] (LUT-C' density range), NOT f[8..13].
-    float loCp[3] = {pack.f[2], pack.f[3], pack.f[4]};
-    float hiCp[3] = {pack.f[5], pack.f[6], pack.f[7]};
-    sampleLut(ramp, pack.lutC, (int)pack.resBC, loCp, hiCp);
-  } else {
   sampleLut(ramp, pack.lutB, (int)pack.resBC, loB, hiB);
-  const float mul = printFactorAt(pack, sceneEv);  // same wheel-EV key as runtime print stage
+  const float mul = printFactorAt(pack, 0.f);  // baseline, wheel EV excluded
   for (float& v : ramp.px) {
     const float raw = std::pow(10.f, v) * mul;
     v = std::log10(std::max(raw, 0.f) + 1e-10f);
@@ -809,7 +781,6 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv
   float loC[3] = {pack.f[8], pack.f[9], pack.f[10]};
   float hiC[3] = {pack.f[11], pack.f[12], pack.f[13]};
   sampleLut(ramp, pack.lutC, (int)pack.resBC, loC, hiC);
-  }
   Mat3 pp2xyz = proPhotoToXyz();
   const float wy0 = pp2xyz[1][0], wy1 = pp2xyz[1][1], wy2 = pp2xyz[1][2];
   for (int i = 0; i < N; ++i) {
@@ -817,20 +788,16 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv
     if (pack.f[72] > 0.5f) Y = std::clamp(pack.f[73] * (float)Y + pack.f[74], 0.f, 1.f);
     c.y[i] = Y;
   }
-  c.s50 = std::exp2(c.sceneForY(0.18));
+  c.s50 = std::exp2(c.sceneForY(0.22));
   // Per-stock shoulder anchors (stops below this pack's own paper white),
-  // clamped to a usable band. Real Kodak print scans sit at 0.93-1.0 encoded
-  // on p98 and 0.74-0.91 on p95, so the p98 anchor stays 0.75 stops below
-  // this stock's own paper white (not half a stop, which pinned p98 at paper
-  // white and flattened everything above p90 into a white plateau) and p99.5
-  // 0.35 stops below it, leaving the top ~1% as a white-hot glint tail.
+  // clamped to a usable band; see the design comment above.
   c.whiteY = c.y.back();
   const double sWhite = std::exp2(c.sceneForY(c.whiteY * 0.999));
   auto band = [&](double stops, double lo, double hi) {
     return std::clamp(c.yAt(std::log2(sWhite) - stops), lo, hi);
   };
-  const double y98 = band(0.75, std::min(0.76, c.whiteY * 0.85), std::min(0.86, c.whiteY * 0.97));
-  const double y995 = std::min(std::max(band(0.35, std::min(0.83, c.whiteY * 0.92), std::min(0.90, c.whiteY * 0.99)), y98 + 0.01), c.whiteY * 0.999);
+  const double y98 = band(1.25, 0.68, 0.82);
+  const double y995 = std::max(band(0.75, 0.76, 0.87), y98 + 0.02);
   c.s98 = std::exp2(c.sceneForY(y98));
   c.s995 = std::exp2(c.sceneForY(y995));
   c.stail = std::exp2(c.sceneForY(c.whiteY));  // glints keep a white-hot core
@@ -838,9 +805,9 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv
   return c;
 }
 
-float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float filmEv, float sceneEv, bool slideMode = false) {
+float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
   if (img.w < 8 || img.h < 8) return 1.0f;
-  const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount, filmEv, sceneEv);
+  const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount);
   if (!calib.ok) return 1.0f;
   const size_t npix = (size_t)img.w * img.h;
   const int step = (int)std::max(1.0, std::ceil(std::sqrt((double)npix / 262144.0)));
@@ -875,46 +842,15 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
     return t * t * (3.0 - 2.0 * t);
   };
   const double liftNeed = std::log2(calib.s50 / v50);
-  // Shadow chroma denoise (user feedback: lifted asphalt showed colour noise /
-  // hot pixels). Runs on EVERY auto negative develop, before the tone curve,
-  // so shadow noise is not amplified. It blurs ONLY the chroma channels in
-  // deep shadow (w -> 1 below 0.20*median, -> 0 above 0.75*median); luminance
-  // is reconstructed exactly, so depth, texture and the pack's grain are
-  // untouched. Tone placement is unchanged by this (statistics are taken on
-  // the original scene).
-  {
-    const int maxDim = std::max(img.w, img.h);
-    const float sig = std::max(0.6f, 1.4f * (float)maxDim / 2000.f);
-    Image3 blurred(img.w, img.h);
-    float sig3[3] = {sig, sig, sig};
-    gaussianFilter(img, blurred, sig3);
-    const float lo = (float)(v50 * 0.20), hi = (float)(v50 * 0.75);
-    parallelBlocks(img.h, [&](int y0, int y1) {
-      for (int y = y0; y < y1; ++y) {
-        for (int x = 0; x < img.w; ++x) {
-          const size_t i = ((size_t)y * img.w + x) * 3;
-          const float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
-          const float bY = 0.288f * blurred.px[i] + 0.712f * blurred.px[i + 1] + 0.0001f * blurred.px[i + 2];
-          const float t = std::clamp((Y - lo) / std::max(hi - lo, 1e-9f), 0.f, 1.f);
-          const float w = 1.f - t * t * (3.f - 2.f * t);
-          for (int c = 0; c < 3; ++c) {
-            const float origC = img.px[i + c] - Y;
-            const float blurC = blurred.px[i + c] - bY;
-            img.px[i + c] = Y + origC * (1.f - w) + blurC * w;
-          }
-        }
-      }
-    });
-  }
-  // Low-key is judged in SCENE terms relative to this pack's own anchor:
-  // needing more than ~4 EV of lift to reach S50 means a genuinely dark
-  // frame (night), whatever the pack. (The old un-HDR-print test misjudged
-  // slow/dark-printing stocks — C200, X-Tra, Vision3 — as night in daylight
-  // and cut their lift by up to 60%.)
-  const double lowkey = std::clamp((std::log2(calib.s50 / 16.0) - std::log2(std::max(v50, 1e-9))) / 2.0, 0.0, 1.0);
+  // Low-key is judged on the UN-HDR print's brightest 0.5% (lights) on this
+  // pack, not on absolute scene level or the mid-tones: a slow cine stock with
+  // tiny bright lights is an HDR frame, not a night frame. If even the lights
+  // print below 0.22 linear, reduce the automatic lift (up to 60%).
+  const double baseY995 = calib.yAt(kx[9]);
+  const double lowkey = std::clamp((std::log2(0.22) - std::log2(std::max(baseY995, 1e-6))) / 1.2, 0.0, 1.0);
   double g = 0.0;
   if (liftNeed > 0.0) {
-    g = std::min(liftNeed, 2.6) * (1.0 - 0.6 * lowkey) * sstep(0.0, 0.15, liftNeed);
+    g = std::min(liftNeed, 2.6) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
   } else if (liftNeed < -0.30) {
     g = std::max(liftNeed, -1.0) * 0.45 * sstep(0.30, 0.70, -liftNeed);
   }
@@ -926,17 +862,13 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   // p98 overshoots, even for zero/negative mid-tone trim (Portra 400/160,
   // Ultramax otherwise kept a clipped 0.95-encoded plateau).
   if (std::fabs(g) < 0.02 && hiSlope > 0.995) return 1.0f;
-  // Depth-first curve: keep mid-tones at slope 1.0 (depth preserved) and only
-  // open the deep toe when lifting; steepening the toe on every frame (the
-  // beta.19 regression) brightened shadows and lower mid-tones.
-  if (slideMode) {
-    // Slides: uniform placement shift only (median -> S50). Highlights keep
-    // slope 1.0 into the LUT-C' top and clip honestly — no shoulder anchors.
-    for (int k = 0; k < 10; ++k) ky[k] = kx[k] + g;
-  } else if (g > 0.0) {
+  // Depth-preserving curve: mid-tones (p10..p90) keep slope 1.0 so the frame
+  // does NOT go flat/artificial; only the deep toe is opened mildly and the
+  // shoulder above p90 is mapped onto the stock's own bright roll-off anchors.
+  if (g > 0.0) {
     ky[3] = kx[3] + g;
-    ky[2] = ky[3] + 0.95 * (kx[2] - kx[3]);
-    ky[1] = ky[3] + 1.00 * (kx[1] - kx[3]);
+    ky[2] = ky[3] + 0.85 * (kx[2] - kx[3]);
+    ky[1] = ky[3] + 0.95 * (kx[1] - kx[3]);
     ky[0] = ky[3] + 1.05 * (kx[0] - kx[3]);
   } else {
     for (int k = 0; k <= 3; ++k) ky[k] = kx[k] + g;
@@ -946,17 +878,10 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   ky[6] = kx[6] + g;
   ky[7] = kx[7] + g;
   const double S98 = std::log2(calib.s98), S995 = std::log2(calib.s995), Stail = std::log2(calib.stail);
-  if (!slideMode) {
-    // Overshoot-only anchors (beta.27 P0-1): move p98/p99.5 UP to the shoulder
-    // anchors only when the shifted scene quantile overshoots them. The old
-    // unconditional pin (ky=S98/S995) stretched the p90->p98 run whenever the
-    // scene was already below the anchor, manufacturing the 0.93-encoded
-    // plateau; per-anchor min keeps the scene's own spacing below the anchors.
-    ky[8] = std::min(kx[8] + g, S98);
-    ky[9] = std::min(kx[9] + g, S995);
-    ky[6] = std::min(ky[6], S98 - 0.45);
-    ky[7] = std::min(ky[7], S98 - 0.30);
-  }
+  ky[8] = S98;
+  ky[9] = S995;
+  ky[6] = std::min(ky[6], S98 - 0.15);
+  ky[7] = std::min(ky[7], S98 - 0.06);
   for (int k = 1; k < 10; ++k) {
     if (kx[k] <= kx[k - 1] + 0.02) kx[k] = kx[k - 1] + 0.02;
   }
@@ -964,7 +889,7 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
     if (ky[k] > ky[k + 1] - 0.01) ky[k] = ky[k + 1] - 0.01;
   }
   kx[10] = kx[9] + 3.0;
-  ky[10] = slideMode ? ky[9] + 3.0 : std::max(Stail, ky[9] + 0.05);
+  ky[10] = std::max(Stail, ky[9] + 0.05);
   pchipSlopes(kx, ky, km, 11);
   const float whiteScale = std::clamp((float)(calib.yAt(ky[10]) / 0.889), 0.45f, 1.0f);
   if (std::getenv("FC_DEBUG")) {
@@ -989,97 +914,6 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   return whiteScale;
 }
 
-// Bounded local exposure (scene-linear, luminance only): a heavily smoothed
-// coarse log-luminance grid pulls each neighbourhood part-way toward the
-// frame median (max ±0.15 EV effective since beta.28 — halved from ±0.3 EV
-// after A/B attribution of the beta.27 edge halo on 0117/0118: sim bright-side
-// overshoot +0.123 enc at full strength vs +0.098 halved / +0.074 off, while
-// OFF breaks tone placement; the ±0.5 EV clamp is unchanged), so a bright
-// sky and a dark interior
-// can both sit near film mid-gray without a global compromise. Chroma is
-// untouched (one scale per pixel); the coarse smoothed grid keeps halos
-// below visible levels on hard edges.
-void applyLocalExposure(Image3& img) {
-  if (img.w < 256 || img.h < 256) return;
-  const int sw = std::max(8, img.w / 16), sh = std::max(8, img.h / 16);
-  // Area-average per cell over valid pixels (beta.27 P0-3). The old
-  // single-pixel sampling let one black/texture pixel poison a whole cell
-  // (log2(1e-6) = -19.9 written into the grid even though such samples were
-  // excluded from the median list); cells are now the mean log-luminance of
-  // their valid pixels (Y > 1e-5), with the frame median as fallback for
-  // cells containing no valid pixel. Median is over valid cells (equal-area
-  // partition, so it tracks the pixel median; sim delta vs full-pixel median
-  // was 0.0035 EV). Smoothing/clamp/strength below are unchanged.
-  std::vector<float> grid((size_t)sw * sh, 0.f);
-  std::vector<char> cellValid((size_t)sw * sh, 0);
-  std::vector<float> samples;
-  samples.reserve((size_t)sw * sh);
-  for (int sy = 0; sy < sh; ++sy) {
-    const int y0 = (int)((double)sy * img.h / sh);
-    const int y1 = std::min(img.h, std::max(y0 + 1, (int)((double)(sy + 1) * img.h / sh)));
-    for (int sx = 0; sx < sw; ++sx) {
-      const int x0 = (int)((double)sx * img.w / sw);
-      const int x1 = std::min(img.w, std::max(x0 + 1, (int)((double)(sx + 1) * img.w / sw)));
-      double sum = 0.0;
-      int cnt = 0;
-      for (int y = y0; y < y1; ++y) {
-        const size_t row = (size_t)y * img.w;
-        for (int x = x0; x < x1; ++x) {
-          const size_t i = (row + x) * 3;
-          const float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
-          if (Y > 1e-5f) { sum += std::log2(std::max(Y, 1e-6f)); ++cnt; }
-        }
-      }
-      if (cnt > 0) {
-        const float v = (float)(sum / cnt);
-        grid[(size_t)sy * sw + sx] = v;
-        cellValid[(size_t)sy * sw + sx] = 1;
-        samples.push_back(v);
-      }
-    }
-  }
-  if (samples.size() < 64) return;
-  std::sort(samples.begin(), samples.end());
-  const double medianLog = samples[samples.size() / 2];
-  for (size_t i = 0; i < grid.size(); ++i)
-    if (!cellValid[i]) grid[i] = (float)medianLog;
-  for (int pass = 0; pass < 2; ++pass) {
-    std::vector<float> next = grid;
-    for (int y = 0; y < sh; ++y)
-      for (int x = 0; x < sw; ++x) {
-        float s = 0.f; int n = 0;
-        for (int dy = -1; dy <= 1; ++dy)
-          for (int dx = -1; dx <= 1; ++dx) {
-            const int nx = std::clamp(x + dx, 0, sw - 1), ny = std::clamp(y + dy, 0, sh - 1);
-            s += grid[(size_t)ny * sw + nx]; ++n;
-          }
-        next[(size_t)y * sw + x] = s / (float)n;
-      }
-    grid.swap(next);
-  }
-  auto gridAt = [&](double fx, double fy) {
-    const double gx = std::clamp(fx, 0.0, sw - 1.0), gy = std::clamp(fy, 0.0, sh - 1.0);
-    const int x0 = std::min((int)gx, sw - 2), y0 = std::min((int)gy, sh - 2);
-    const double tx = gx - x0, ty = gy - y0;
-    const float v00 = grid[(size_t)y0 * sw + x0], v10 = grid[(size_t)y0 * sw + x0 + 1];
-    const float v01 = grid[(size_t)(y0 + 1) * sw + x0], v11 = grid[(size_t)(y0 + 1) * sw + x0 + 1];
-    return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
-  };
-  parallelBlocks(img.h, [&](int y0, int y1) {
-    for (int y = y0; y < y1; ++y) {
-      const double fy = (y + 0.5) * (double)sh / img.h - 0.5;
-      for (int x = 0; x < img.w; ++x) {
-        const double fx = (x + 0.5) * (double)sw / img.w - 0.5;
-        const double corr = std::clamp(medianLog - (double)gridAt(fx, fy), -0.5, 0.5) * 0.3;
-        if (std::fabs(corr) < 0.01) continue;
-        const float sc = (float)std::exp2(corr);
-        const size_t i = ((size_t)y * img.w + x) * 3;
-        img.px[i] *= sc; img.px[i + 1] *= sc; img.px[i + 2] *= sc;
-      }
-    }
-  });
-}
-
 float printFactorAt(const Pack& p, float ev) {
   if (p.printFactors.size() != 17) return 1.f;
   float t = std::clamp((ev + 4.f) * 2.f, 0.f, 16.f);  // index in 0.5EV steps
@@ -1097,10 +931,10 @@ float ignDither(int x, int y) {
   return v - std::floor(v);
 }
 
-uint8_t encodeByte(float lin, int x, int y, int ch = 0) {
+uint8_t encodeByte(float lin, int x, int y) {
   float c = std::max(lin, 0.f);
   float enc = (c <= 0.0031308f) ? 12.92f * c : 1.055f * std::pow(c, 1.f / 2.4f) - 0.055f;
-  float q = enc * 255.f + ignDither(x + ch * 173, y + ch * 977);
+  float q = enc * 255.f + ignDither(x, y);
   int qi = (int)std::floor(q);
   return (uint8_t)std::clamp(qi, 0, 255);
 }
@@ -1169,10 +1003,8 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     });
   }
 
-  // DefaultCrop applied in dng.cpp (beta.27 P0-4, coordinator reversal of the
-  // 2026-12-13 full-sensor decision): developed frame = ActiveArea ∩ DefaultCrop,
-  // already orientation-corrected by dng.cpp. Files without crop tags keep the
-  // full ActiveArea readout.
+  // FULL SENSOR — no crop (owner decision 2026-12-13, overrides spec §7.11 3:2 crop):
+  // developed frame = the entire sensor readout (already orientation-corrected by dng.cpp).
   const float pixelSizeUm = 36000.0f / (float)std::max(img.w, img.h);  // 36mm = sensor long edge reference
 
   // Exposure normalisation (§7.9) + film_ev scalar (homogeneous, see ADR-001 notes).
@@ -1190,15 +1022,8 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] *= aeScale;
   });
   float starWhiteScale = 1.0f;
-  if (!neutral && prm.autoPrintExposure) {
-    if (!pack.positive) {
-      starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount, prm.filmEv, prm.sceneEv);
-    } else {
-      // Slides: median placement shift only (uniform lift to S50, honest
-      // highlight clipping kept) — no shoulder compression.
-      starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount, prm.filmEv, prm.sceneEv, true);
-    }
-    applyLocalExposure(img);
+  if (!neutral && !pack.positive && prm.autoPrintExposure) {
+    starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount);
     stageMean("scene HDR balance", img);
   }
   const float filmScale = std::pow(2.f, prm.filmEv);
@@ -1604,25 +1429,10 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         const size_t i = ((size_t)y * img.w + x) * 3;
         std::array<float, 3> in{img.px[i], img.px[i + 1], img.px[i + 2]};
         auto o = matVec(toGamut, in);
-        // Hue-preserving soft gamut fit: blend toward luminance just enough
-        // to bring every channel into [0,1] instead of clipping channels
-        // independently (which rotates hue on saturated highlights).
-        {
-          const float mx = std::max({o[0], o[1], o[2]});
-          const float mn = std::min({o[0], o[1], o[2]});
-          if (mx > 1.f || mn < 0.f) {
-            const float yy = 0.2126f * o[0] + 0.7152f * o[1] + 0.0722f * o[2];
-            float t = 1.f;
-            if (mx > 1.f) t = std::min(t, (1.f - yy) / std::max(mx - yy, 1e-6f));
-            if (mn < 0.f) t = std::min(t, yy / std::max(yy - mn, 1e-6f));
-            t = std::clamp(t, 0.f, 1.f);
-            if (t < 1.f) for (float& v : o) v = yy + (v - yy) * t;
-          }
-        }
         const size_t o3 = ((size_t)y * ow + x) * 3;
-        bytes[o3] = encodeByte(o[0], x, y, 0);
-        bytes[o3 + 1] = encodeByte(o[1], x, y, 1);
-        bytes[o3 + 2] = encodeByte(o[2], x, y, 2);
+        bytes[o3] = encodeByte(o[0], x, y);
+        bytes[o3 + 1] = encodeByte(o[1], x, y);
+        bytes[o3 + 2] = encodeByte(o[2], x, y);
       }
   });
   out.write((const char*)bytes.data(), (std::streamsize)bytes.size());

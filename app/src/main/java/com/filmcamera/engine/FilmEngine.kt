@@ -18,7 +18,7 @@ import java.io.File
 enum class OutputGamut { SRGB, DISPLAY_P3 }
 
 /** Default veiling glare: neutral linear ProPhoto veil on Path N prints (0.4%). */
-const val DEFAULT_VIEW_GLARE = 0.001f  // halved in beta.28 (shadow-floor A/B on 0117/0118)
+const val DEFAULT_VIEW_GLARE = 0.004f
 
 /** Star filter / glints type values (camera-filter look, automatic on normal shots). */
 const val STAR_FILTER_OFF = 0
@@ -26,7 +26,7 @@ const val STAR_FILTER_4_POINT = 1
 const val STAR_FILTER_6_POINT = 2
 const val STAR_FILTER_8_POINT = 3
 /** Default automatic star filter / glints type (8-point star, matches the reference glints). */
-const val DEFAULT_STAR_FILTER_TYPE = STAR_FILTER_OFF
+const val DEFAULT_STAR_FILTER_TYPE = STAR_FILTER_8_POINT
 
 /** Per-film runtime scalars — deliberately OUTSIDE baked tables (spec §8.2). */
 data class EngineParams(
@@ -42,7 +42,7 @@ data class EngineParams(
     /** Runtime multiplier on baked halation amounts (1 = pack values). */
     val halationScale: Float = 1f,
     /** Runtime grain amount: 0 = off, 1 = pack values, >1 = stronger/coarser grain. */
-    val grainScale: Float = 0.5f,
+    val grainScale: Float = 1f,
     /** Highlight bloom amount (0 = off, default; re-develop option). */
     val bloomScale: Float = 0f,
     /** Lateral chromatic aberration strength (0 = off, default; re-develop option). */

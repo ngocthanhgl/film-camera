@@ -5,10 +5,10 @@
 namespace fc {
 
 /** Default veiling glare (linear ProPhoto veil, Path N prints; 0.4%). */
-inline constexpr float kDefaultViewGlare = 0.001f;  // halved in beta.28 (shadow-floor A/B on 0117/0118)
+inline constexpr float kDefaultViewGlare = 0.004f;
 
 /** Star filter / glints type: 0=off, 1=4-point cross, 2=6-point star, 3=8-point star (default). */
-inline constexpr int kDefaultStarFilterType = 0;
+inline constexpr int kDefaultStarFilterType = 3;
 
 struct EngineParams {
   float filmEv = 0.f;
@@ -21,7 +21,7 @@ struct EngineParams {
   float sceneEv = 0.f;  // capture wheel EV (reference camera.exposure_compensation_ev);
                         // keys auto print-exposure compensation. Baseline/rescue EV excluded.
   float halationScale = 1.f;  // runtime multiplier on baked halation amounts (1 = pack values)
-  float grainScale = 0.5f;    // runtime grain amount (0 = off, 1 = pack values, >1 = stronger/coarser); beta.28 interim default 0.5 (density-remap/ISO pending, §F known-fail)
+  float grainScale = 1.f;     // runtime grain amount (0 = off, 1 = pack values, >1 = stronger/coarser)
   float bloomScale = 0.f;     // highlight bloom added back after halation (0 = off, default)
   float caScale = 0.f;        // lateral chromatic aberration strength (0 = off, default)
   // Upstream-parity re-develop controls (defaults = stock behaviour):
