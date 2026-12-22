@@ -30,6 +30,12 @@ enum class Film(
      *  stocks keep the reference 1.0). Applied at capture enqueue and as the
      *  re-develop sheet initial value when no saved state exists. */
     val halationScaleDefault: Float = 1f,
+    /** Per-stock default grain amount, from published real-film granularity
+     *  (Kodak Print Grain Index / RMS: Ektar <25 finest, Portra 160 RMS 8.7,
+     *  Portra 400 RMS 11.3, Gold 200 PGI 44 crunchier than Portra 400,
+     *  Kodachrome/Provia/Ektachrome RMS 8-10 extremely fine, X-Tra 400 visibly
+     *  grainy for 400). 0.5 = previous universal interim default. */
+    val grainScaleDefault: Float = 0.5f,
 ) {
     PORTRA_400(
         profileId = "kodak_portra_400",
@@ -37,6 +43,7 @@ enum class Film(
         label = "Portra 400",
         iso = 400,
         accentArgb = 0xFFE8A87CL,
+        grainScaleDefault = 0.4f,
         path = FilmPath.NEGATIVE_PRINT,
     ),
     GOLD_200(
@@ -47,6 +54,7 @@ enum class Film(
         accentArgb = 0xFFF2B134L,
         path = FilmPath.NEGATIVE_PRINT,
         halationScaleDefault = 0.5f,
+        grainScaleDefault = 0.65f,
     ),
     FUJI_C200(
         profileId = "fujifilm_c200",
@@ -68,6 +76,7 @@ enum class Film(
         label = "Classic Chrome",
         iso = 100,
         accentArgb = 0xFF8AA3ADL,
+        grainScaleDefault = 0.3f,
         path = FilmPath.POSITIVE_SCAN,
     ),
     // --- Added from the pinned spektrafilm tree (profile info.type/target_print verified
@@ -78,6 +87,7 @@ enum class Film(
         label = "Ektar 100",
         iso = 100,
         accentArgb = 0xFF5B8DEFL,
+        grainScaleDefault = 0.25f,
         path = FilmPath.NEGATIVE_PRINT,
     ),
     PORTRA_800(
@@ -86,6 +96,7 @@ enum class Film(
         label = "Portra 800",
         iso = 800,
         accentArgb = 0xFFB07CC6L,
+        grainScaleDefault = 0.55f,
         path = FilmPath.NEGATIVE_PRINT,
     ),
     PRO_400H(
@@ -94,6 +105,7 @@ enum class Film(
         label = "Pro 400H",
         iso = 400,
         accentArgb = 0xFF7FB5A8L,
+        grainScaleDefault = 0.4f,
         path = FilmPath.NEGATIVE_PRINT,
     ),
     VELVIA_100(
@@ -102,6 +114,7 @@ enum class Film(
         label = "Velvia 100",
         iso = 100,
         accentArgb = 0xFF66BB6AL,
+        grainScaleDefault = 0.35f,
         path = FilmPath.POSITIVE_SCAN,
     ),
     KODACHROME_64(
@@ -111,7 +124,8 @@ enum class Film(
         iso = 64,
         accentArgb = 0xFFE2574CL,
         path = FilmPath.POSITIVE_SCAN,
-        halationScaleDefault = 0.5f,
+        halationScaleDefault = 0.2f,
+        grainScaleDefault = 0.2f,
     ),
     // --- Added round: the remaining filming stocks in the same pinned spektrafilm tree.
     // Paper = each profile's info.target_print (verified in data/profiles/*.json at the pin):
@@ -124,6 +138,7 @@ enum class Film(
         label = "Portra 160",
         iso = 160,
         accentArgb = 0xFFD8BFA3L,
+        grainScaleDefault = 0.3f,
         path = FilmPath.NEGATIVE_PRINT,
     ),
     XTRA_400(
@@ -134,6 +149,7 @@ enum class Film(
         accentArgb = 0xFF4A90D9L,
         path = FilmPath.NEGATIVE_PRINT,
         halationScaleDefault = 0.5f,
+        grainScaleDefault = 0.75f,
     ),
     ULTRAMAX_400(
         profileId = "kodak_ultramax_400",
@@ -143,6 +159,7 @@ enum class Film(
         accentArgb = 0xFFFF8A3DL,
         path = FilmPath.NEGATIVE_PRINT,
         halationScaleDefault = 0.5f,
+        grainScaleDefault = 0.7f,
     ),
     EKTACHROME_100(
         profileId = "kodak_ektachrome_100",
@@ -150,6 +167,7 @@ enum class Film(
         label = "Ektachrome 100",
         iso = 100,
         accentArgb = 0xFF7DD3FCL,
+        grainScaleDefault = 0.3f,
         path = FilmPath.POSITIVE_SCAN,
     ),
     VISION3_50D(
@@ -158,6 +176,7 @@ enum class Film(
         label = "Vision3 50D",
         iso = 50,
         accentArgb = 0xFF9FB6C3L,
+        grainScaleDefault = 0.25f,
         path = FilmPath.NEGATIVE_PRINT,
         altPaperProfileId = "kodak_portra_endura",
     ),
@@ -167,6 +186,7 @@ enum class Film(
         label = "Vision3 250D",
         iso = 250,
         accentArgb = 0xFF7FA6B8L,
+        grainScaleDefault = 0.45f,
         path = FilmPath.NEGATIVE_PRINT,
         altPaperProfileId = "kodak_portra_endura",
     ),
@@ -176,6 +196,7 @@ enum class Film(
         label = "Vision3 200T",
         iso = 200,
         accentArgb = 0xFFD9A05AL,
+        grainScaleDefault = 0.4f,
         path = FilmPath.NEGATIVE_PRINT,
         altPaperProfileId = "kodak_portra_endura",
     ),
@@ -185,6 +206,7 @@ enum class Film(
         label = "Vision3 500T",
         iso = 500,
         accentArgb = 0xFFE08A3CL,
+        grainScaleDefault = 0.65f,
         path = FilmPath.NEGATIVE_PRINT,
         altPaperProfileId = "kodak_portra_endura",
     ),
@@ -194,6 +216,7 @@ enum class Film(
         label = "Verita 200D",
         iso = 200,
         accentArgb = 0xFFE4572EL,
+        grainScaleDefault = 0.4f,
         path = FilmPath.NEGATIVE_PRINT,
         altPaperProfileId = "kodak_portra_endura",
     );
