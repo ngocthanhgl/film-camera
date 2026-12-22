@@ -836,10 +836,14 @@ class Camera2Controller(
                 // Noise profile (per-result, normalized model). Validate hard:
                 // HALs return garbage here; invalid -> empty (feature inert).
                 val npRaw = runCatching { result.get(CaptureResult.SENSOR_NOISE_PROFILE) }.getOrNull()
-                val npList = npRaw?.filter {
-                    it.first.isFinite() && it.second.isFinite() && it.first >= 0.0 && it.second >= 0.0 &&
-                        kotlin.math.sqrt(it.first + it.second) <= 0.25
-                }?.toList() ?: emptyList()
+                // HAL returns android.util.Pair[] - map to kotlin.Pair first (type mismatch otherwise).
+                val npList = runCatching {
+                    npRaw?.map { (it.first as Double) to (it.second as Double) }
+                        ?.filter {
+                            it.first.isFinite() && it.second.isFinite() && it.first >= 0.0 && it.second >= 0.0 &&
+                                kotlin.math.sqrt(it.first + it.second) <= 0.25
+                        }
+                }.getOrNull()?.toList() ?: emptyList()
                 if (npList.size in intArrayOf(1, 3, 4)) noiseProfile = npList
                 noiseSensitivity = runCatching { result.get(CaptureResult.SENSOR_SENSITIVITY) }.getOrNull() ?: 0
             }
