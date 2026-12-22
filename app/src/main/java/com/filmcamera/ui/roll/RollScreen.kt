@@ -132,20 +132,25 @@ private fun queryPhotosInner(context: android.content.Context): List<PhotoItem> 
         MediaStore.Images.Media.DATE_ADDED,
         MediaStore.Images.Media.WIDTH,
         MediaStore.Images.Media.HEIGHT,
+        MediaStore.Images.Media.DISPLAY_NAME,
     )
     val uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     val out = mutableListOf<PhotoItem>()
     context.contentResolver.query(
         uri, projection,
-        "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?",
-        arrayOf("%DCIM/FilmCamera%"),
+        "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Images.Media.MIME_TYPE} = ? AND ${MediaStore.Images.Media.DISPLAY_NAME} NOT LIKE ?",
+        arrayOf("%DCIM/FilmCamera%", "image/jpeg", "%.dng"),
         "${MediaStore.Images.Media.DATE_ADDED} DESC",
     )?.use { cur ->
         val idCol = cur.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
         val dateCol = cur.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
         val wCol = cur.getColumnIndex(MediaStore.Images.Media.WIDTH)
         val hCol = cur.getColumnIndex(MediaStore.Images.Media.HEIGHT)
+        val nameCol = cur.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
         while (cur.moveToNext()) {
+            // Belt-and-braces: exported DNGs share DCIM/FilmCamera since beta.38
+            // (Images collection); the Roll shows JPEGs only.
+            if (nameCol >= 0 && cur.getString(nameCol)?.endsWith(".dng", ignoreCase = true) == true) continue
             val id = cur.getLong(idCol)
             val itemUri = Uri.withAppendedPath(uri, id.toString())
             var film: String? = null
