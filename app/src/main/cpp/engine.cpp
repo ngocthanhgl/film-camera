@@ -527,19 +527,29 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   };
   static constexpr double kQ[10] = {0.5, 2.0, 5.0, 10.0, 25.0, 50.0, 75.0, 90.0, 98.0, 99.5};
   double kx[11], ky[11], km[11];
-  double v50 = 0.0;
+  double v50 = 0.0, v75 = 0.0;
   for (int k = 0; k < 10; ++k) {
     const double v = std::max(quantile(kQ[k]), 1e-7);
     kx[k] = std::log2(v);
     if (k == 5) v50 = v;
+    if (k == 6) v75 = v;
   }
   auto sstep = [](double a, double b, double v) {
     const double t = std::clamp((v - a) / (b - a), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
   };
+  // Lift keys on the SMALLER of median/p75 need (grey-card calibration
+  // 2026-12-22): a lab print exposure keys on midtone density, and pure
+  // median-keying over-lifts dark-background frames (marble-median frame
+  // lifted the 18% card 0.37 -> 0.67 print Y). Pure p75-keying over-trims
+  // sky-dominant frames, so positive lift uses min(need50, need75) while
+  // negative trim stays median-based. The curve shifts every percentile
+  // by g, so median placement follows from the same lift.
   const double v50cf = v50 * std::exp2(-compFree);
+  const double v75cf = v75 * std::exp2(-compFree);
   if (compFree != 0.0) for (int k = 0; k < 10; ++k) kx[k] -= compFree;
-  const double liftNeed = std::log2(calib.s50 / v50cf);
+  const double need50 = std::log2(calib.s50 / std::max(v50cf, 1e-12));
+  const double need75 = std::log2(calib.s50 / std::max(v75cf, 1e-12));
   // Low-key is scene-relative to this pack's anchor: a frame only counts as
   // night when it needs more than 4 EV of lift to reach S50 (beta.26 fix,
   // cherry-picked onto the beta.17 base after simulation on FC_Gold200_0118:
@@ -550,10 +560,13 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   // comes out dark, needs lots of light / EV crank-up' defect.)
   const double lowkey = std::clamp((std::log2(calib.s50 / 16.0) - std::log2(std::max(v50cf, 1e-9))) / 2.0, 0.0, 1.0);
   double g = 0.0;
-  if (liftNeed > 0.0) {
-    g = std::min(liftNeed, 1.0) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);  // neutral baseline: cap lift at +1 EV (was +2.6: dim scenes lifted into daylight + amplified sensor noise)
-  } else if (liftNeed < -0.30) {
-    g = std::max(liftNeed, -1.0) * 0.45 * sstep(0.30, 0.70, -liftNeed);
+  if (need50 > 0.0 && need75 > 0.0) {
+    const double need = std::min(need50, need75);
+    g = std::min(need, 1.0) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, need);  // neutral baseline: cap lift at +1 EV
+  } else if (need50 > 0.0) {
+    g = std::min(need50, 1.0) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, need50);
+  } else if (need50 < -0.30) {
+    g = std::max(need50, -1.0) * 0.45 * sstep(0.30, 0.70, -need50);
   }
   // Headroom lift cap (H=0.45): a lift must leave the p98 anchor at least H
   // stops of headroom above the shifted p98 quantile; dim frames (wide
