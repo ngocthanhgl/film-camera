@@ -8,7 +8,7 @@ namespace fc {
 inline constexpr float kDefaultViewGlare = 0.004f;
 
 /** Star filter / glints type: 0=off, 1=4-point cross, 2=6-point star, 3=8-point star (default). */
-inline constexpr int kDefaultStarFilterType = 3;
+inline constexpr int kDefaultStarFilterType = 0;
 
 struct EngineParams {
   float filmEv = 0.f;

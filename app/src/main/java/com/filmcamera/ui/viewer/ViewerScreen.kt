@@ -952,7 +952,7 @@ private fun RedevelopSheet(
     var diffusionSize by remember { mutableStateOf(saved?.diffusionSize ?: 1f) }
     var diffusionWarmth by remember { mutableStateOf(saved?.diffusionWarmth ?: 0f) }
     var starFilterType by remember {
-        mutableIntStateOf((saved?.starFilterType ?: DEFAULT_STAR_FILTER_TYPE).coerceIn(0, 3))
+        mutableIntStateOf(STAR_FILTER_OFF)
     }
     var paperIndex by remember {
         mutableIntStateOf(
@@ -992,7 +992,6 @@ private fun RedevelopSheet(
     }
     val rotationLabels = listOf("Auto", "0°", "90°", "180°", "270°")
     val diffusionFamilies = listOf("Blk Pro-Mist", "Pro-Mist", "Glimmerglass", "CineBloom")
-    val starFilters = listOf("Off", "4-point", "6-point", "8-point")
     val filmChanges = mutableListOf<String>()
     if (halationScale != 1f) filmChanges += "Halation ${"%.1f".format(halationScale)}×"
     if (grainScale != 1f) filmChanges += "Grain ${"%.1f".format(grainScale)}×"
@@ -1023,12 +1022,6 @@ private fun RedevelopSheet(
     if (unsharpScale != 1f) opticsChanges += "Unsharp ${"%.1f".format(unsharpScale)}×"
     if (!bwCorrection) opticsChanges += "B/W correction off"
     val diffusionChanged = diffusionStrength != 0f || diffusionFamily != 0 || diffusionSize != 1f || diffusionWarmth != 0f
-    val starFilterChanged = starFilterType != DEFAULT_STAR_FILTER_TYPE
-    val starSummary = when {
-        starFilterType == STAR_FILTER_OFF -> "Off"
-        !starFilterChanged -> "${starFilters[DEFAULT_STAR_FILTER_TYPE]} · Default"
-        else -> starFilters[starFilterType.coerceIn(0, 3)]
-    }
     fun summarize(changes: List<String>): String =
         if (changes.isEmpty()) "Stock defaults" else changes.joinToString(" · ")
 
@@ -1353,27 +1346,6 @@ private fun RedevelopSheet(
                         }
                         Spacer(Modifier.height(10.dp))
 
-                        // ---- Star filter / Glints (automatic on normal shots) ----
-                        RedevelopCard(
-                            title = "Star filter / Glints",
-                            summary = starSummary,
-                            expanded = openSection == "star",
-                            hasChanges = starFilterChanged,
-                            accent = accent, reduceMotion = reduceMotion,
-                            onToggle = { openSection = if (openSection == "star") null else "star" },
-                        ) {
-                            RedevelopGroupLabel("Glint rays")
-                            IosSegmented(
-                                options = starFilters,
-                                selected = starFilterType.coerceIn(0, 3),
-                                accent = accent,
-                                reduceMotion = reduceMotion,
-                                description = "Star filter / Glints type",
-                            ) {
-                                CrashReporter.diag(ctx, "sheet: star filter segment $it")
-                                starFilterType = it.coerceIn(0, 3)
-                            }
-                        }
                         Spacer(Modifier.height(8.dp))
                     }
                     // Pinned primary action: always reachable without scrolling to the end.
