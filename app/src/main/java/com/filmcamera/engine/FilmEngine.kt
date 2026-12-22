@@ -18,7 +18,7 @@ import java.io.File
 enum class OutputGamut { SRGB, DISPLAY_P3 }
 
 /** Default veiling glare: neutral linear ProPhoto veil on Path N prints (0.4%). */
-const val DEFAULT_VIEW_GLARE = 0.004f
+const val DEFAULT_VIEW_GLARE = 0.002f
 
 /** Star filter / glints type values (camera-filter look, automatic on normal shots). */
 const val STAR_FILTER_OFF = 0
@@ -42,7 +42,7 @@ data class EngineParams(
     /** Runtime multiplier on baked halation amounts (1 = pack values). */
     val halationScale: Float = 1f,
     /** Runtime grain amount: 0 = off, 1 = pack values, >1 = stronger/coarser grain. */
-    val grainScale: Float = 1f,
+    val grainScale: Float = 0.5f,
     /** Highlight bloom amount (0 = off, default; re-develop option). */
     val bloomScale: Float = 0f,
     /** Lateral chromatic aberration strength (0 = off, default; re-develop option). */

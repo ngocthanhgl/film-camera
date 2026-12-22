@@ -425,6 +425,45 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
       plane[(size_t)y * cw + x] = (float)std::max(v, 0.0);
     }
 
+  // --- Sensor-space zero-padding trim (vivo-class inactive borders) ---
+  // Inactive padding beyond ActiveArea carries digital-zero samples (raw == 0,
+  // pre black-level clamp). Trim all-zero border rows/cols from each edge
+  // (cap 1/4 of the dimension per side), rounding each edge trim down to even
+  // so plane-local CFA parity (colorAt below) is preserved. No-op when no
+  // zero borders exist.
+  {
+    auto rowZero = [&](int y) {
+      const int gy = aTop + y;
+      for (int x = 0; x < cw; ++x)
+        if (samples[(size_t)gy * W + (aLeft + x)] != 0) return false;
+      return true;
+    };
+    auto colZero = [&](int x) {
+      const int gx = aLeft + x;
+      for (int y = 0; y < ch; ++y)
+        if (samples[(size_t)(aTop + y) * W + gx] != 0) return false;
+      return true;
+    };
+    const int capY = ch / 4, capX = cw / 4;
+    int tT = 0, tB = 0, tL = 0, tR = 0;
+    while (tT < capY && ch - tT > 8 && rowZero(tT)) ++tT;
+    while (tB < capY && ch - tT - tB > 8 && rowZero(ch - 1 - tB)) ++tB;
+    while (tL < capX && cw - tL > 8 && colZero(tL)) ++tL;
+    while (tR < capX && cw - tL - tR > 8 && colZero(cw - 1 - tR)) ++tR;
+    tT &= ~1; tB &= ~1; tL &= ~1; tR &= ~1;
+    if (tT + tB > 0 || tL + tR > 0) {
+      const int nw = cw - tL - tR, nh = ch - tT - tB;
+      if (nw > 8 && nh > 8) {
+        std::vector<float> trimmed((size_t)nw * nh);
+        for (int y = 0; y < nh; ++y)
+          for (int x = 0; x < nw; ++x)
+            trimmed[(size_t)y * nw + x] = plane[(size_t)(y + tT) * cw + (x + tL)];
+        plane = std::move(trimmed);
+        cw = nw; ch = nh;
+      }
+    }
+  }
+
   // --- White balance from AsShotNeutral ---
   // DNG spec: count==3 => one value per CFA plane (CFAPaneColor order);
   // count==pattern size => one per CFA position. Values are already in linear

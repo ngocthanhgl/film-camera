@@ -131,7 +131,7 @@ void applyHalation(Image3& img, float pixelSizeUm, const Pack& p, float halation
   const float* F = p.f;
   if (F[27] < 0.5f) return;  // hal_active
   boostHighlights(img, F[28], F[29], F[30], boostScale);
-  float sAmount = F[31] * scatterScale, sScale = F[32] * halationSize;
+  float sAmount = std::min(F[31] * scatterScale, 0.7f), sScale = F[32] * halationSize;
   float wS[3] = {F[39], F[40], F[41]};
   float sigmaCore[3], lambdaTail[3];
   for (int c = 0; c < 3; ++c) {
@@ -154,7 +154,11 @@ void applyHalation(Image3& img, float pixelSizeUm, const Pack& p, float halation
   }
   float hAmount = F[42], hScale = F[43];
   float aTot[3] = {F[44] * hAmount * halationScale, F[45] * hAmount * halationScale, F[46] * hAmount * halationScale};
+  aTot[0] = std::min(aTot[0], 0.03f); aTot[1] = std::min(aTot[1], 0.01f); aTot[2] = std::min(aTot[2], 0.005f);
   float sigmaH[3] = {F[47] * hScale * halationSize / pixelSizeUm, F[48] * hScale * halationSize / pixelSizeUm, F[49] * hScale * halationSize / pixelSizeUm};
+  // Sigma cap: 6px at a 4096px long edge (beta.24), frame-normalized.
+  const float sigmaCapPx = 6.0f * (float)std::max(img.w, img.h) / 4096.0f;
+  for (int c = 0; c < 3; ++c) sigmaH[c] = std::min(sigmaH[c], sigmaCapPx);
   int nB = (int)std::round(F[50]);
   float rho = F[51];
   bool anyH = (aTot[0] > 0 || aTot[1] > 0 || aTot[2] > 0);
@@ -299,7 +303,7 @@ struct SceneHdrCalib {
   }
 };
 
-SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv) {
+SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float calibEv) {
   SceneHdrCalib c;
   constexpr int N = 1024;
   Image3 ramp(N, 1);
@@ -308,7 +312,7 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv
   for (int i = 0; i < N; ++i) {
     const double ls = -14.0 + 17.0 * (double)i / (double)(N - 1);
     c.x[i] = ls;
-    const float v = (float)std::exp2(ls) * std::pow(2.f, filmEv);  // actual runtime filmEv (calib must match develop)
+    const float v = (float)std::exp2(ls) * std::pow(2.f, calibEv);  // calibEv frozen at baseline 0 (ADJ-1): runtime filmEv acts only via post-placement filmScale, so rescue EV moves p50
     ramp.px[3 * i] = v;
     ramp.px[3 * i + 1] = v;
     ramp.px[3 * i + 2] = v;
@@ -376,9 +380,12 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv
   return c;
 }
 
-float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float filmEv) {
+float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
   if (img.w < 8 || img.h < 8) return 1.0f;
-  const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount, filmEv);
+  // ADJ-1: calib EV frozen at the DEFAULT_DEVELOP_EV baseline (0.0f), separate
+  // from runtime filmEv (applied post-placement via filmScale in developFilm),
+  // so re-develop rescue EV (+1/+2) actually moves p50 instead of being cancelled.
+  const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount, 0.0f);
   if (!calib.ok) return 1.0f;
   const size_t npix = (size_t)img.w * img.h;
   const int step = (int)std::max(1.0, std::ceil(std::sqrt((double)npix / 262144.0)));
@@ -428,6 +435,13 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   } else if (liftNeed < -0.30) {
     g = std::max(liftNeed, -1.0) * 0.45 * sstep(0.30, 0.70, -liftNeed);
   }
+  // Headroom lift cap (H=0.45): a lift must leave the p98 anchor at least H
+  // stops of headroom above the shifted p98 quantile; dim frames (wide
+  // p50->p98 spread, or tiny headCap beyond reach) are unaffected.
+  if (g > 0.0 && (kx[8] - kx[5]) < 3.2) {
+    const double headCap = std::max(0.0, std::log2(calib.s98) - kx[8] + 0.45);
+    if (g > headCap) g = headCap;
+  }
   const double y50t = kx[5] + g;
   const double cap98 = std::max(std::log2(calib.s98), y50t + 0.10);
   const double hiSlope = std::clamp((cap98 - y50t) / std::max(kx[8] - kx[5], 0.6), 0.22, 1.0);
@@ -452,10 +466,12 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   ky[6] = kx[6] + g;
   ky[7] = kx[7] + g;
   const double S98 = std::log2(calib.s98), S995 = std::log2(calib.s995), Stail = std::log2(calib.stail);
-  ky[8] = S98;
-  ky[9] = S995;
-  ky[6] = std::min(ky[6], S98 - 0.15);
-  ky[7] = std::min(ky[7], S98 - 0.06);
+  // Overshoot-only anchors: move p98/p99.5 UP to the shoulder anchors only
+  // when the shifted scene quantile overshoots them; never pin below anchor.
+  ky[8] = std::min(kx[8] + g, S98);
+  ky[9] = std::min(kx[9] + g, S995);
+  ky[6] = std::min(ky[6], S98 - 0.45);
+  ky[7] = std::min(ky[7], S98 - 0.30);
   for (int k = 1; k < 10; ++k) {
     if (kx[k] <= kx[k - 1] + 0.02) kx[k] = kx[k - 1] + 0.02;
   }
@@ -597,7 +613,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   });
   float starWhiteScale = 1.0f;
   if (!neutral && !pack.positive && prm.autoPrintExposure) {
-    starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount, prm.filmEv);
+    starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount);
     stageMean("scene HDR balance", img);
   }
   const float filmScale = std::pow(2.f, prm.filmEv);

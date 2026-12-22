@@ -147,7 +147,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
                 request.params.rotationDegrees,
                 fin(request.sceneEvCompensationEv, 0f).coerceIn(-8f, 8f),
                 fin(request.params.halationScale, 1f).coerceIn(0f, 4f),
-                fin(request.params.grainScale, 1f).coerceIn(0f, 4f),
+                fin(request.params.grainScale, 0.5f).coerceIn(0f, 4f),
                 fin(request.params.bloomScale, 0f).coerceIn(0f, 4f),
                 fin(request.params.caScale, 0f).coerceIn(0f, 4f),
                 request.params.autoPrintExposure,
