@@ -509,7 +509,7 @@ class MainActivity : ComponentActivity() {
                                 exportDng = Prefs.exportDng,
                                 filmEv = com.filmcamera.domain.Exposure.DEFAULT_DEVELOP_EV,  // baseline only; wheel EV already applied by camera (no double-count)
                                 rotationCw = com.filmcamera.domain.Exposure.displayRotationCw(state.sensorRotationDegrees, rotation),
-                                sceneEv = state.evComp + raw.meteringBiasEv,  // wheel EV + beta.35 metering bias (sceneEv channel only; never appliedAeBiasEv)
+                                sceneEv = state.evComp,  // wheel EV only; metering bias is capture-side only (beta.41: excluded from sceneEv — printFactor double-compensated placement-renormalized prints ~1.2EV dark at +2EV bias)
                                 starFilterType = com.filmcamera.engine.DEFAULT_STAR_FILTER_TYPE,  // automatic star filter on normal shots
                             )
                         } catch (e: CancellationException) {
@@ -565,10 +565,13 @@ class MainActivity : ComponentActivity() {
                         ?.takeIf { it.isFinite() }?.coerceIn(-4f, 4f) ?: Exposure.AE_BIAS_EV
                     val capturedWheelSceneEv = sidecarJson?.optDouble("evCompensationEv", 0.0)?.toFloat()
                         ?.takeIf { it.isFinite() }?.coerceIn(-4f, 4f) ?: 0f
-                    // Beta.35 metering v2: persisted bias rides sceneEv only (missing key => 0, legacy sidecars unchanged).
-                    val capturedMeteringEv = sidecarJson?.optDouble("meteringBiasEv", 0.0)?.toFloat()
-                        ?.takeIf { it.isFinite() }?.coerceIn(-4f, 4f) ?: 0f
-                    val capturedSceneEv = (capturedWheelSceneEv + capturedMeteringEv).coerceIn(-4f, 4f)
+                    // Metering bias (sidecar meteringBiasEv) is deliberately NOT added
+                    // here (beta.41, D1b triggered by owner beta.39/40 test: every film
+                    // looked same-EV and dark): placement already renormalizes capture
+                    // exposure, and sceneEv->printFactor compensated a second time
+                    // (~1.18EV dark at +2EV metering bias, near-identical pf ratios
+                    // across packs). Metering now protects highlights at capture only.
+                    val capturedSceneEv = capturedWheelSceneEv
                     val rotationCw = if (rotationOverride >= 0) rotationOverride else {
                         if (sidecarJson == null || !sidecarJson.has("sensorRotation")) -1 else
                             com.filmcamera.domain.Exposure.displayRotationCw(
