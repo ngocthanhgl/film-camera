@@ -947,8 +947,13 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   ky[7] = kx[7] + g;
   const double S98 = std::log2(calib.s98), S995 = std::log2(calib.s995), Stail = std::log2(calib.stail);
   if (!slideMode) {
-    ky[8] = S98;
-    ky[9] = S995;
+    // Overshoot-only anchors (beta.27 P0-1): move p98/p99.5 UP to the shoulder
+    // anchors only when the shifted scene quantile overshoots them. The old
+    // unconditional pin (ky=S98/S995) stretched the p90->p98 run whenever the
+    // scene was already below the anchor, manufacturing the 0.93-encoded
+    // plateau; per-anchor min keeps the scene's own spacing below the anchors.
+    ky[8] = std::min(kx[8] + g, S98);
+    ky[9] = std::min(kx[9] + g, S995);
     ky[6] = std::min(ky[6], S98 - 0.45);
     ky[7] = std::min(ky[7], S98 - 0.30);
   }
