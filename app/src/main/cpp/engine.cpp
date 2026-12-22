@@ -10,6 +10,7 @@
 #include "grain.h"
 #include "pack.h"
 #include "spatial.h"
+#include "turbojpeg.h"  // libjpeg-turbo (vendored): guaranteed 4:4:4 JPEG encode
 
 #include <algorithm>
 #include <chrono>
@@ -1371,11 +1372,9 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   Mat3 toGamut = (prm.gamut == 1) ? proPhotoToP3() : proPhotoToSrgb();
   const int ow = img.w;
   const int oh = img.h;
-  std::ofstream out(outPath, std::ios::binary);
-  if (!out) return -5;
-  out.write("FCIMG1", 6);
-  uint32_t wh[2] = {(uint32_t)ow, (uint32_t)oh};
-  out.write((const char*)wh, sizeof(wh));
+  // Output written after the encode loop below: neutral compare keeps the
+  // FCIMG1/RGB8 contract (Viewer decodes it directly); film develops are
+  // final JPEG 4:4:4 (libjpeg-turbo, q95) written straight to outPath.
   std::vector<uint8_t> bytes((size_t)ow * oh * 3);
   parallelBlocks(oh, [&](int y0, int y1) {
     // Per-channel decorrelated dither (beta.51 C4a): R keeps ign(x,y)
@@ -1416,10 +1415,33 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         bytes[o3 + 2] = encCh(o[2], ignB);
       }
   });
-  out.write((const char*)bytes.data(), (std::streamsize)bytes.size());
-  if (!out) return -5;
-  out.flush();
-  if (!out) return -5;
+  if (!neutral) {
+    tjhandle tjh = tjInitCompress();
+    if (!tjh) return -5;
+    unsigned char* jpgBuf = nullptr;
+    unsigned long jpgSize = 0;
+    const int tjRc = tjCompress2(tjh, bytes.data(), ow, ow * 3, oh, TJPF_RGB,
+                                 &jpgBuf, &jpgSize, TJSAMP_444, 95, 0);
+    tjDestroy(tjh);
+    if (tjRc != 0 || !jpgBuf) { if (jpgBuf) tjFree(jpgBuf); return -5; }
+    std::ofstream out(outPath, std::ios::binary);
+    if (!out) { tjFree(jpgBuf); return -5; }
+    out.write((const char*)jpgBuf, (std::streamsize)jpgSize);
+    tjFree(jpgBuf);
+    if (!out) return -5;
+    out.flush();
+    if (!out) return -5;
+  } else {
+    std::ofstream out(outPath, std::ios::binary);
+    if (!out) return -5;
+    out.write("FCIMG1", 6);
+    uint32_t wh[2] = {(uint32_t)ow, (uint32_t)oh};
+    out.write((const char*)wh, sizeof(wh));
+    out.write((const char*)bytes.data(), (std::streamsize)bytes.size());
+    if (!out) return -5;
+    out.flush();
+    if (!out) return -5;
+  }
   msEncode = msSince(tEnc0);
   {
     const double msTotal = msSince(tDev0);

@@ -191,11 +191,10 @@ object MediaSaver {
         evCompensationEv: Float = 0f,
         jpegQuality: Int = 95,
         replaceUri: Uri? = null,
+        // True when rgbFile is already a final JPEG (native libjpeg-turbo
+        // 4:4:4 encode, beta.51 C4b): stage-copy it instead of FCIMG1+Skia.
+        preEncoded: Boolean = false,
     ): Uri {
-        val img = readRgbFile(rgbFile)
-        val bmp = toBitmap(img)
-        val outW = bmp.width
-        val outH = bmp.height
         // Encode + tag in a real temp file, THEN copy into MediaStore. The previous
         // implementation tagged the JPEG through a ContentResolver "rw" file descriptor
         // and swallowed the exception, so on devices whose provider returns a read-only
@@ -203,13 +202,28 @@ object MediaSaver {
         // (film label lives in ImageDescription), the viewer's metadata card and any
         // external tooling. File-based ExifInterface.saveAttributes() is reliable.
         val staged = File(context.cacheDir, "exif_${System.nanoTime()}.jpg")
+        val outW: Int
+        val outH: Int
         try {
-            try {
-                staged.outputStream().use { out ->
-                    check(bmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)) { "JPEG encode failed" }
+            if (preEncoded) {
+                staged.outputStream().use { out -> rgbFile.inputStream().use { it.copyTo(out) } }
+                val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(staged.absolutePath, opts)
+                check(opts.outWidth > 0 && opts.outHeight > 0) { "encoded JPEG bounds unreadable" }
+                outW = opts.outWidth
+                outH = opts.outHeight
+            } else {
+                val img = readRgbFile(rgbFile)
+                val bmp = toBitmap(img)
+                outW = bmp.width
+                outH = bmp.height
+                try {
+                    staged.outputStream().use { out ->
+                        check(bmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)) { "JPEG encode failed" }
+                    }
+                } finally {
+                    bmp.recycle()
                 }
-            } finally {
-                bmp.recycle()
             }
             val stamp = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(epochMs))
             val exif = ExifInterface(staged.absolutePath)

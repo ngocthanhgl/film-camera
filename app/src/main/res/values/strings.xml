@@ -63,7 +63,7 @@
     <string name="preview_section">Preview</string>
     <string name="about_section">About</string>
     <string name="version_format">Version %1$s</string>
-    <string name="licenses_text">Film modeling powered by spektrafilm (GPLv3 code; profiles/data CC BY-SA 4.0 with attribution — see docs/adr/0001 in the source repository). This app is GPLv3. AndroidX / Jetpack Compose / CameraX (Apache-2.0). Kotlin (Apache-2.0). Icons: Lucide (ISC License, https://lucide.dev). Kodak, Portra, Gold and Fujifilm are trademarks of their owners; film names are used as plain descriptive labels only.</string>
+    <string name="licenses_text">Film modeling powered by spektrafilm (GPLv3 code; profiles/data CC BY-SA 4.0 with attribution — see docs/adr/0001 in the source repository). This app is GPLv3. AndroidX / Jetpack Compose / CameraX (Apache-2.0). Kotlin (Apache-2.0). libjpeg-turbo (BSD-style/Zlib/IJG, vendored in third_party). Icons: Lucide (ISC License, https://lucide.dev). Kodak, Portra, Gold and Fujifilm are trademarks of their owners; film names are used as plain descriptive labels only.</string>
 
     <!-- Film info sheets (S2, owner copy §11.4) -->
     <string name="film_portra_desc">Natural skin, soft contrast, gentle colour, very little glow.</string>

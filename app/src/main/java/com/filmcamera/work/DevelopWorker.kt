@@ -294,6 +294,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                             .takeIf { it.isFinite() && it > 0f && it < 100f } ?: 1f,
                         evCompensationEv = sceneEv,
                         replaceUri = if (isRedevelop && targetUri != null) Uri.parse(targetUri) else null,
+                        preEncoded = true,  // native engine writes final JPEG 4:4:4 (film path); neutral compare never reaches here
                     )
                 }
                 Prefs.init(applicationContext)
