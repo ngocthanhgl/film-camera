@@ -991,7 +991,11 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
 
 // Bounded local exposure (scene-linear, luminance only): a heavily smoothed
 // coarse log-luminance grid pulls each neighbourhood part-way toward the
-// frame median (max ±0.3 EV effective), so a bright sky and a dark interior
+// frame median (max ±0.15 EV effective since beta.28 — halved from ±0.3 EV
+// after A/B attribution of the beta.27 edge halo on 0117/0118: sim bright-side
+// overshoot +0.123 enc at full strength vs +0.098 halved / +0.074 off, while
+// OFF breaks tone placement; the ±0.5 EV clamp is unchanged), so a bright
+// sky and a dark interior
 // can both sit near film mid-gray without a global compromise. Chroma is
 // untouched (one scale per pixel); the coarse smoothed grid keeps halos
 // below visible levels on hard edges.
@@ -1066,7 +1070,7 @@ void applyLocalExposure(Image3& img) {
       const double fy = (y + 0.5) * (double)sh / img.h - 0.5;
       for (int x = 0; x < img.w; ++x) {
         const double fx = (x + 0.5) * (double)sw / img.w - 0.5;
-        const double corr = std::clamp(medianLog - (double)gridAt(fx, fy), -0.5, 0.5) * 0.6;
+        const double corr = std::clamp(medianLog - (double)gridAt(fx, fy), -0.5, 0.5) * 0.3;
         if (std::fabs(corr) < 0.01) continue;
         const float sc = (float)std::exp2(corr);
         const size_t i = ((size_t)y * img.w + x) * 3;

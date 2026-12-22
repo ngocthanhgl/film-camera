@@ -819,6 +819,50 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
     }
   }
 
+  // --- Fully-black padding trim (beta.28; geometry-proven definite fix) ---
+  // vivo-class sensors deliver inactive padding BEYOND DefaultCrop (0117/0118:
+  // ~64 sensor rows + ~88 sensor cols survive the 8px DefaultCrop inset and
+  // render as film-floor black bands after rotation). In sensor space (here,
+  // pre-orientation) those border rows/cols carry no signal: every channel
+  // <= 1e-5 linear (black-level clamp upstream made them exactly 0 apart from
+  // a 1px denoise fringe). Trim all-black borders inward from each edge,
+  // capped at 1/4 of the dimension per side as a safety net. Live all-black
+  // border lines (extreme night) trim harmlessly — they carried no image.
+  {
+    auto rowBlack = [&](int y) {
+      const float* row = &rgb.px[(size_t)y * rgb.w * 3];
+      float mx = 0.f;
+      for (int i = 0; i < rgb.w * 3; ++i) mx = std::max(mx, std::fabs(row[i]));
+      return mx <= 1e-5f;
+    };
+    auto colBlack = [&](int x) {
+      float mx = 0.f;
+      for (int y = 0; y < rgb.h; ++y) {
+        const float* p = &rgb.px[((size_t)y * rgb.w + x) * 3];
+        mx = std::max(mx, std::fabs(p[0]));
+        mx = std::max(mx, std::fabs(p[1]));
+        mx = std::max(mx, std::fabs(p[2]));
+        if (mx > 1e-5f) return false;
+      }
+      return true;
+    };
+    const int capY = rgb.h / 4, capX = rgb.w / 4;
+    int ty0 = 0, ty1 = rgb.h, tx0 = 0, tx1 = rgb.w;
+    while (ty0 < capY && ty0 < ty1 - 8 && rowBlack(ty0)) ++ty0;
+    while (ty1 > rgb.h - capY && ty1 > ty0 + 8 && rowBlack(ty1 - 1)) --ty1;
+    while (tx0 < capX && tx0 < tx1 - 8 && colBlack(tx0)) ++tx0;
+    while (tx1 > rgb.w - capX && tx1 > tx0 + 8 && colBlack(tx1 - 1)) --tx1;
+    if ((tx1 - tx0 < rgb.w || ty1 - ty0 < rgb.h) && tx1 > tx0 && ty1 > ty0) {
+      Image3 trimmed(tx1 - tx0, ty1 - ty0);
+      for (int y = ty0; y < ty1; ++y) {
+        const float* srcRow = &rgb.px[(size_t)y * rgb.w * 3 + (size_t)tx0 * 3];
+        std::memcpy(&trimmed.px[(size_t)(y - ty0) * trimmed.w * 3], srcRow,
+                    (size_t)(tx1 - tx0) * 3 * sizeof(float));
+      }
+      rgb = std::move(trimmed);
+    }
+  }
+
   // --- Orientation (TIFF tag 274): sensor-native pixels -> display orientation ---
   // CameraX DNGs store sensor orientation with EXIF orientation tag; output JPEG
   // is written upright (EXIF=1), so rotate/flip pixels here. (On-device v0.2.0
