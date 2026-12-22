@@ -305,6 +305,7 @@ uint8_t encodeByte(float lin, int x, int y) {
 
 }  // namespace
 
+
 int developFilm(const std::string& dngPath, const std::string& outPath,
                 const std::string& packDir, const EngineParams& prm,
                 const std::function<void(float)>& progressCb) {

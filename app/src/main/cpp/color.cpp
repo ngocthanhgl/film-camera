@@ -61,10 +61,14 @@ Mat3 rgbToXyz(const Xy primaries[3], Xy white) {
 }
 
 Mat3 bradfordAdapt(Xy srcWhite, Xy dstWhite) {
-  // Bradford cone matrix (published constants, Lindbloom / colour-science).
-  static const float B[3][3] = {{0.8951000f, 0.2664000f, -0.1614000f},
-                                {-0.7502000f, 1.7135000f, 0.0367000f},
-                                {0.0389000f, -0.0685000f, 1.0296000f}};
+  // CAT02 cone matrix (published constants, colour-science CAT02 - the
+  // adaptation spektrafilm's scanning stage uses via colour.XYZ_to_RGB
+  // default chromatic_adaptation_transform="CAT02"). Was Bradford: measured
+  // vs reference golden, Bradford shifts saturated/dark blues by up to +33%
+  // relative (beta.51 audit). Function name kept for call-site stability.
+  static const float B[3][3] = {{0.7328000f, 0.4296000f, -0.1624000f},
+                                {-0.7036000f, 1.6975000f, 0.0061000f},
+                                {0.0030000f, 0.0136000f, 0.9834000f}};
   Mat3 Bm{}; for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) Bm[i][j] = B[i][j];
   auto coneSrc = matVec(Bm, xyToXyz(srcWhite));
   auto coneDst = matVec(Bm, xyToXyz(dstWhite));
