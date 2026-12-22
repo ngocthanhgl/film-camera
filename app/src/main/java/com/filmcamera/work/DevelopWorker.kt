@@ -258,17 +258,26 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 val displayName = "$base.jpg"
                 val sidecar = runCatching { org.json.JSONObject(File(dngPath.replace(".dng", ".json")).readText()) }.getOrNull()
 
-                // RAW exports BEFORE publishing the JPEG: a failed export fails the job
+                // Beta.38: metering outcome breadcrumb (sidecars are internal-only
+                // now; the diag share is how metering engagement is reported).
+                sidecar?.let {
+                    CrashReporter.diag(
+                        applicationContext,
+                        "worker: metering frame=$frameNo bias=${it.optDouble("meteringBiasEv", 0.0)} manual=${it.optInt("meteringManual", 0)} fail=${it.optString("meteringFail", "")} p999=${it.optDouble("meteringP999", 0.0)} plan=${it.optDouble("meteringBiasPlan", 0.0)}",
+                    )
+                }
+
+                // RAW export BEFORE publishing the JPEG: a failed export fails the job
                 // with nothing published and the private DNG still intact, so Retry is
-                // safe (MediaSaver dedups by name on rerun). Missing optional sources
-                // (best-effort sidecar/debug) skip; existing sources MUST copy.
+                // safe (MediaSaver dedups by name on rerun). Beta.38: ONLY the DNG is
+                // exported (to DCIM/FilmCamera, MediaSaver is DCIM-only now); the
+                // .json/.lsm/.debug.json sidecars stay in app storage internal-only
+                // (re-develop reads .json, the decoder reads .lsm, debugJson is
+                // deleted post-success as before) and are never copied out.
                 val exportNotes = mutableListOf<String>()
                 if (exportDng) {
                     val jobs = listOf(
                         dng to "$base.dng",
-                        File(dngPath.replace(".dng", ".json")) to "$base.json",
-                        File(dngPath.replace(".dng", ".lsm")) to "$base.lsm",
-                        debugJson to "$base.debug.json",
                     )
                     for ((srcFile, name) in jobs) {
                         if (!srcFile.exists()) continue

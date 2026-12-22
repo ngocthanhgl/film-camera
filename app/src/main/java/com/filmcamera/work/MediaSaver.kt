@@ -80,22 +80,60 @@ object MediaSaver {
     }
 
     /**
-     * Copy a kept DNG/sidecar into DCIM/FilmCamera (SAME folder as JPEGs, owner request)
-     * for calibration/debugging. Tries, in order: MediaStore Files, MediaStore Downloads,
-     * direct File path. Returns description of the winning strategy or throws with all
-     * failures chained (never fails silently — worker records it in Prefs/Settings).
+     * Copy a kept DNG into DCIM/FilmCamera (SAME folder as JPEGs, owner request).
+     * Beta.38: DCIM ONLY -- the old Downloads strategy is deleted (on the
+     * reference vivo the Files insert evidently failed and Downloads silently
+     * won, landing RAW in Download/). Order: A1) MediaStore.Images
+     * (image/x-adobe-dng primary, application/octet-stream retry within A1
+     * on failure), A2) MediaStore.Files octet-stream, C) direct File path.
+     * Throws with all failures chained if every strategy fails (job fails
+     * loudly, retry-safe via deleteExisting dedup; RAW never lands elsewhere).
      */
     fun saveRawCopy(context: Context, src: File, displayName: String): String {
-        val mime = when {
-            displayName.endsWith(".dng", true) -> "application/octet-stream"  // Vivo MediaStore rejects x-adobe-dng mime
+        val relPath = Environment.DIRECTORY_DCIM + "/FilmCamera"
+        val errors = mutableListOf<String>()
+        // A1) MediaStore Images -> DCIM/FilmCamera
+        val isDng = displayName.endsWith(".dng", true)
+        val mimePrimary = when {
+            isDng -> "image/x-adobe-dng"
             displayName.endsWith(".json", true) -> "application/json"
             else -> "application/octet-stream"
         }
-        val errors = mutableListOf<String>()
-        // A) MediaStore Files -> DCIM/FilmCamera
+        val mimeTries = listOf(mimePrimary, "application/octet-stream").distinct()
+        for ((idx, mimeTry) in mimeTries.withIndex()) {
+            var pendingUri: Uri? = null
+            try {
+                deleteExisting(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, displayName, relPath)
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeTry)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+                    if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: error("Images insert returned null")
+                pendingUri = uri
+                context.contentResolver.openOutputStream(uri, "w")?.use { out ->
+                    src.inputStream().use { it.copyTo(out) }
+                } ?: error("Images openOutputStream null")
+                if (Build.VERSION.SDK_INT >= 29) {
+                    values.clear(); values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    val rows = context.contentResolver.update(uri, values, null, null)
+                    check(rows > 0) { "Images pending-clear updated 0 rows" }
+                }
+                return "images:$uri"
+            } catch (e: Exception) {
+                errors += "images[$idx]:${e.javaClass.simpleName}:${e.message}"
+                pendingUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+            }
+        }
+        // A2) MediaStore Files -> DCIM/FilmCamera
         var pendingUri: Uri? = null
         try {
-            val relPath = Environment.DIRECTORY_DCIM + "/FilmCamera"
+            val mime = when {
+                displayName.endsWith(".json", true) -> "application/json"
+                else -> "application/octet-stream"
+            }
             deleteExisting(context, MediaStore.Files.getContentUri("external"), displayName, relPath)
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
@@ -117,32 +155,6 @@ object MediaSaver {
             return "files:$uri"
         } catch (e: Exception) {
             errors += "files:${e.javaClass.simpleName}:${e.message}"
-            pendingUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
-        }
-        // B) MediaStore Downloads -> Download/FilmCamera (API 29+ only)
-        if (Build.VERSION.SDK_INT >= 29) try {
-            val relPath = Environment.DIRECTORY_DOWNLOADS + "/FilmCamera"
-            deleteExisting(context, MediaStore.Downloads.EXTERNAL_CONTENT_URI, displayName, relPath)
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-                put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
-                if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: error("Downloads insert returned null")
-            pendingUri = uri
-            context.contentResolver.openOutputStream(uri, "w")?.use { out ->
-                src.inputStream().use { it.copyTo(out) }
-            } ?: error("Downloads openOutputStream null")
-            if (Build.VERSION.SDK_INT >= 29) {
-                values.clear(); values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                val rows = context.contentResolver.update(uri, values, null, null)
-                check(rows > 0) { "Downloads pending-clear updated 0 rows" }
-            }
-            return "downloads:$uri"
-        } catch (e: Exception) {
-            errors += "downloads:${e.javaClass.simpleName}:${e.message}"
             pendingUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
         }
         // C) Direct file path (may be blocked by scoped storage on modern Android; last resort)
