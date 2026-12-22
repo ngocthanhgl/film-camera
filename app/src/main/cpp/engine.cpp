@@ -665,6 +665,94 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   return whiteScale;
 }
 
+void applyLocalExposure(Image3& img) {
+  if (img.w < 256 || img.h < 256) return;
+  const int sw = std::max(8, img.w / 16), sh = std::max(8, img.h / 16);
+  // Area-average per cell over valid pixels (beta.27 P0-3). The old
+  // single-pixel sampling let one black/texture pixel poison a whole cell
+  // (log2(1e-6) = -19.9 written into the grid even though such samples were
+  // excluded from the median list); cells are now the mean log-luminance of
+  // their valid pixels (Y > 1e-5), with the frame median as fallback for
+  // cells containing no valid pixel. Median is over valid cells (equal-area
+  // partition, so it tracks the pixel median; sim delta vs full-pixel median
+  // was 0.0035 EV). Smoothing/clamp/strength below are unchanged.
+  std::vector<float> grid((size_t)sw * sh, 0.f);
+  std::vector<char> cellValid((size_t)sw * sh, 0);
+  std::vector<float> samples;
+  samples.reserve((size_t)sw * sh);
+  for (int sy = 0; sy < sh; ++sy) {
+    const int y0 = (int)((double)sy * img.h / sh);
+    const int y1 = std::min(img.h, std::max(y0 + 1, (int)((double)(sy + 1) * img.h / sh)));
+    for (int sx = 0; sx < sw; ++sx) {
+      const int x0 = (int)((double)sx * img.w / sw);
+      const int x1 = std::min(img.w, std::max(x0 + 1, (int)((double)(sx + 1) * img.w / sw)));
+      double sum = 0.0;
+      int cnt = 0;
+      for (int y = y0; y < y1; ++y) {
+        const size_t row = (size_t)y * img.w;
+        for (int x = x0; x < x1; ++x) {
+          const size_t i = (row + x) * 3;
+          const float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+          if (Y > 1e-5f) { sum += std::log2(std::max(Y, 1e-6f)); ++cnt; }
+        }
+      }
+      if (cnt > 0) {
+        const float v = (float)(sum / cnt);
+        grid[(size_t)sy * sw + sx] = v;
+        cellValid[(size_t)sy * sw + sx] = 1;
+        samples.push_back(v);
+      }
+    }
+  }
+  if (samples.size() < 64) return;
+  std::sort(samples.begin(), samples.end());
+  const double medianLog = samples[samples.size() / 2];
+  for (size_t i = 0; i < grid.size(); ++i)
+    if (!cellValid[i]) grid[i] = (float)medianLog;
+  for (int pass = 0; pass < 2; ++pass) {
+    std::vector<float> next = grid;
+    for (int y = 0; y < sh; ++y)
+      for (int x = 0; x < sw; ++x) {
+        float s = 0.f; int n = 0;
+        for (int dy = -1; dy <= 1; ++dy)
+          for (int dx = -1; dx <= 1; ++dx) {
+            const int nx = std::clamp(x + dx, 0, sw - 1), ny = std::clamp(y + dy, 0, sh - 1);
+            s += grid[(size_t)ny * sw + nx]; ++n;
+          }
+        next[(size_t)y * sw + x] = s / (float)n;
+      }
+    grid.swap(next);
+  }
+  // Mean re-centre (beta.51): remove any global drift the clamp asymmetry
+  // introduces, so local exposure only redistributes (placement owns the
+  // global level). Bounded so saturated cells stay saturated.
+  double meanCorr = 0.0;
+  for (float gv : grid) meanCorr += 0.3 * std::clamp(medianLog - (double)gv, -0.5, 0.5);
+  meanCorr /= (double)grid.size();
+  const double medianLogEff = medianLog - std::clamp(meanCorr / 0.3, -0.15, 0.15);
+  auto gridAt = [&](double fx, double fy) {
+    const double gx = std::clamp(fx, 0.0, sw - 1.0), gy = std::clamp(fy, 0.0, sh - 1.0);
+    const int x0 = std::min((int)gx, sw - 2), y0 = std::min((int)gy, sh - 2);
+    const double tx = gx - x0, ty = gy - y0;
+    const float v00 = grid[(size_t)y0 * sw + x0], v10 = grid[(size_t)y0 * sw + x0 + 1];
+    const float v01 = grid[(size_t)(y0 + 1) * sw + x0], v11 = grid[(size_t)(y0 + 1) * sw + x0 + 1];
+    return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
+  };
+  parallelBlocks(img.h, [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y) {
+      const double fy = (y + 0.5) * (double)sh / img.h - 0.5;
+      for (int x = 0; x < img.w; ++x) {
+        const double fx = (x + 0.5) * (double)sw / img.w - 0.5;
+        const double corr = std::clamp(medianLogEff - (double)gridAt(fx, fy), -0.5, 0.5) * 0.3;
+        if (std::fabs(corr) < 0.01) continue;
+        const float sc = (float)std::exp2(corr);
+        const size_t i = ((size_t)y * img.w + x) * 3;
+        img.px[i] *= sc; img.px[i + 1] *= sc; img.px[i + 2] *= sc;
+      }
+    }
+  });
+}
+
 float printFactorAt(const Pack& p, float ev) {
   if (p.printFactors.size() != 17) return 1.f;
   float t = std::clamp((ev + 4.f) * 2.f, 0.f, 16.f);  // index in 0.5EV steps
@@ -808,6 +896,16 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       const size_t rowElems = (size_t)img.w * 3;
       for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] *= filmScale;
     });
+  }
+
+  // Bounded local exposure (post-placement dodging/burning vs placed frame
+  // median, luminance only, max +-0.15 EV effective; beta.28 halved strength
+  // + beta.51 mean re-centre). Runs after filmScale is consumed on every
+  // path and before lens blur/diffusion. Auto-print gate only: manual mode
+  // owns exposure via filmScale.
+  if (!neutral && prm.autoPrintExposure) {
+    applyLocalExposure(img);
+    stageMean("local exposure", img);
   }
 
   // Camera lens blur (scene-linear, before filming): gaussian sigma from µm.
