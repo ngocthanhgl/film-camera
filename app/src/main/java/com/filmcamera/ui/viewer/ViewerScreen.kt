@@ -1332,36 +1332,6 @@ private fun RedevelopSheet(
                         }
                         Spacer(Modifier.height(10.dp))
 
-                        // ---- Diffusion ----
-                        RedevelopCard(
-                            title = "Diffusion",
-                            summary = if (!diffusionChanged) "Off" else "${diffusionFamilies[diffusionFamily.coerceIn(0, 3)]} ${(diffusionStrength * 100).toInt()}%",
-                            expanded = openSection == "diffusion",
-                            hasChanges = diffusionChanged,
-                            accent = accent, reduceMotion = reduceMotion,
-                            onToggle = { openSection = if (openSection == "diffusion") null else "diffusion" },
-                        ) {
-                            RedevelopLabelRow("Filter strength", "${(diffusionStrength * 100).toInt()}%")
-                            RedevelopRangeSlider(diffusionStrength, 0f, 1f, 50, { diffusionStrength = it }, accent, Prefs.haptics, "Diffusion filter ${(diffusionStrength * 100).toInt()} percent")
-                            RedevelopGroupLabel("Filter type")
-                            IosSegmented(
-                                options = diffusionFamilies,
-                                selected = diffusionFamily,
-                                accent = accent,
-                                reduceMotion = reduceMotion,
-                                description = "Diffusion filter type",
-                            ) {
-                                CrashReporter.diag(ctx, "sheet: diffusion segment $it")
-                                diffusionFamily = it.coerceIn(0, 3)
-                            }
-                            RedevelopGroupLabel("Shape & tone")
-                            RedevelopLabelRow("Diffusion size", "%.2f×".format(diffusionSize))
-                            RedevelopRangeSlider(diffusionSize, 0.25f, 3f, 55, { diffusionSize = it }, accent, Prefs.haptics, "Diffusion size ${"%.2f".format(diffusionSize)}")
-                            RedevelopLabelRow("Diffusion warmth", "%+.1f".format(diffusionWarmth))
-                            RedevelopRangeSlider(diffusionWarmth, -1.5f, 1.5f, 60, { diffusionWarmth = it }, accent, Prefs.haptics, "Diffusion warmth ${"%.1f".format(diffusionWarmth)}")
-                        }
-                        Spacer(Modifier.height(10.dp))
-
                         Spacer(Modifier.height(8.dp))
                     }
                     // Pinned primary action: always reachable without scrolling to the end.
