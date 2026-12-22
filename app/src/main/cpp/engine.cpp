@@ -467,7 +467,7 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float calibE
     if (pack.f[72] > 0.5f) Y = std::clamp(pack.f[73] * (float)Y + pack.f[74], 0.f, 1.f);
     c.y[i] = Y;
   }
-  c.s50 = std::exp2(c.sceneForY(0.22));
+  c.s50 = std::exp2(c.sceneForY(0.18));  // neutral baseline (beta.49): was 0.22 (beta.17 reset) - every median forced to a bright print target
   // Per-stock shoulder anchors (stops below this pack's own paper white),
   // clamped to a usable band; see the design comment above.
   c.whiteY = c.y.back();
@@ -551,7 +551,7 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   const double lowkey = std::clamp((std::log2(calib.s50 / 16.0) - std::log2(std::max(v50cf, 1e-9))) / 2.0, 0.0, 1.0);
   double g = 0.0;
   if (liftNeed > 0.0) {
-    g = std::min(liftNeed, 2.6) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
+    g = std::min(liftNeed, 1.0) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);  // neutral baseline: cap lift at +1 EV (was +2.6: dim scenes lifted into daylight + amplified sensor noise)
   } else if (liftNeed < -0.30) {
     g = std::max(liftNeed, -1.0) * 0.45 * sstep(0.30, 0.70, -liftNeed);
   }
@@ -587,10 +587,12 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
     // slope 1.0 into the LUT-C' top and clip honestly (no shoulder anchors).
     for (int k = 0; k < 10; ++k) ky[k] = kx[k] + g;
   } else if (g > 0.0) {
+    // Neutral toe (beta.49): slope 1.0 (no opening) - shadows keep their
+    // metered density instead of being lifted toward daylight.
     ky[3] = kx[3] + g;
-    ky[2] = ky[3] + 0.85 * (kx[2] - kx[3]);
-    ky[1] = ky[3] + 0.95 * (kx[1] - kx[3]);
-    ky[0] = ky[3] + 1.05 * (kx[0] - kx[3]);
+    ky[2] = ky[3] + 1.00 * (kx[2] - kx[3]);
+    ky[1] = ky[3] + 1.00 * (kx[1] - kx[3]);
+    ky[0] = ky[3] + 1.00 * (kx[0] - kx[3]);
   } else {
     for (int k = 0; k <= 3; ++k) ky[k] = kx[k] + g;
   }
