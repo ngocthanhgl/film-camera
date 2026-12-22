@@ -30,9 +30,11 @@ import java.io.BufferedOutputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.log2
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -42,6 +44,26 @@ import kotlin.math.sqrt
  * Lens switching = close session/device, open the target physical camera, recreate
  * the session with that sensor's own stream sizes.
  */
+
+/** Capture outcome (beta.35 metering v2): [ok] false = nothing written, caller cleans up. */
+data class RawCaptureOutcome(val ok: Boolean, val meteringBiasEv: Float = 0f, val manual: Boolean = false)
+
+/** Metering frame facts (beta.35): sensor exposure of the meter frame + RAW stats. */
+data class MeterFrame(
+    val exposureTimeNs: Long,
+    val sensitivity: Int,
+    val frameDurationNs: Long,
+    val stats: FloatArray,
+)
+
+/** Manual-still plan handed from metering to the still build (beta.35). */
+data class ManualPlan(
+    val exposureTimeNs: Long,
+    val sensitivity: Int,
+    val frameDurationNs: Long,
+    /** Planned exact bias from the split (fallback persisted value if the still RESULT lacks fields). */
+    val intendedBiasEv: Float,
+)
 class Camera2Controller(
     private val context: Context,
 ) {
@@ -66,6 +88,11 @@ class Camera2Controller(
         val characteristics: CameraCharacteristics,
         /** FLASH_INFO_AVAILABLE (torch support); false on flashless sensors. */
         val flashAvailable: Boolean = true,
+        // RAW-metering v2 probe cache (beta.35; null/false ⇒ metering never attempted):
+        val aeOffAvailable: Boolean = false,
+        val exposureTimeRange: android.util.Range<Long>? = null,
+        val sensitivityRange: android.util.Range<Int>? = null,
+        val maxAnalogSensitivity: Int? = null,
     ) {
         /** Smallest candidate preview size covering [viewW]x[viewH] px, else the largest available. */
         fun bestPreview(viewW: Int, viewH: Int): Size {
@@ -117,6 +144,8 @@ class Camera2Controller(
         private set
     @Volatile var evSteps: Int = 0
         private set
+    /** RAW-metering target set by the ViewModel from film.path before capture (beta.35). */
+    @Volatile var rawMeterTarget: Float = com.filmcamera.domain.Exposure.RAW_METER_TARGET_NEG
     @Volatile var zoomRatio: Float = 1f
         private set
     var onFocusResult: ((Boolean) -> Unit)? = null
@@ -199,6 +228,13 @@ class Camera2Controller(
             val aeRangeArr = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
             val aeRange = if (aeRangeArr != null) aeRangeArr.lower..aeRangeArr.upper else -12..12
             val aeStep = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toDouble()?.toFloat() ?: 0.5f
+            // RAW-metering v2 probe (beta.35): manual-sensor capability per physical
+            // sensor; any missing piece disables metering for this lens (legacy AE).
+            val aeModes = runCatching { ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES) }.getOrNull()
+            val aeOffAvailable = aeModes?.contains(CaptureRequest.CONTROL_AE_MODE_OFF) ?: false
+            val exposureTimeRange = runCatching { ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) }.getOrNull()
+            val sensitivityRange = runCatching { ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) }.getOrNull()
+            val maxAnalogSensitivity = runCatching { ch.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY) }.getOrNull()
             val zr = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                 ch.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
             } else null
@@ -219,6 +255,10 @@ class Camera2Controller(
                 zoomMax = zr?.upper ?: 10f,
                 characteristics = ch,
                 flashAvailable = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) ?: false,
+                aeOffAvailable = aeOffAvailable,
+                exposureTimeRange = exposureTimeRange,
+                sensitivityRange = sensitivityRange,
+                maxAnalogSensitivity = maxAnalogSensitivity,
             )
         }
         return out
@@ -571,12 +611,35 @@ class Camera2Controller(
         return true
     }
 
-    /** Capture one RAW frame to [file] via DngCreator. Returns true on success. */
-    suspend fun captureRaw(file: File): Boolean {
-        val info = current ?: return false
-        val dev = device ?: return false
-        val ses = session ?: return false
-        val rdr = reader ?: return false
+    /**
+     * Capture one RAW frame to [file] via DngCreator.
+     * Beta.35 metering v2: Phase M meters one preview-exposure RAW frame
+     * (stats + RESULT exposure), Phase S submits either a manual still at the
+     * planned exposure or -- on any metering failure -- the legacy AE still,
+     * bit-for-bit today's path. The repeating preview request is never
+     * touched (no light-up, no settle). The metering listener is fully
+     * disarmed/drained and its image closed BEFORE the still listener arms
+     * (beta.21 invariant -- the two can never coexist).
+     */
+    suspend fun captureRaw(file: File): RawCaptureOutcome {
+        val info = current ?: return RawCaptureOutcome(false)
+        val dev = device ?: return RawCaptureOutcome(false)
+        val ses = session ?: return RawCaptureOutcome(false)
+        val rdr = reader ?: return RawCaptureOutcome(false)
+        // Snapshots: zoom/token changes during metering discard the plan (design 3.6).
+        val zoomSnap = zoomRatio
+        val focusSnap = focusRect
+        val torchSnap = torchOn
+        val tokenSnap = openToken
+        // ---- Phase M (metering), BEFORE any still listener exists ----
+        val metered = runCatching { meterAndPlan(info, focusSnap) }.getOrNull()
+        var plan: ManualPlan? = metered?.second
+        val meterFrame: MeterFrame? = metered?.first
+        if (plan != null && (tokenSnap != openToken || zoomSnap != zoomRatio)) {
+            Log.d("Camera2Controller", "raw meter: zoom/token changed during metering, discarding plan")
+            plan = null
+        }
+        // ---- Phase S (still) ----
         val resultDeferred = CompletableDeferred<CaptureResult?>()
         val imageDeferred = CompletableDeferred<android.media.Image?>()
         rdr.setOnImageAvailableListener({ reader ->
@@ -588,7 +651,7 @@ class Camera2Controller(
                 runCatching { img?.close() }
             }
         }, handler)
-        fun buildStill(): CaptureRequest.Builder {
+        fun buildLegacyStill(): CaptureRequest.Builder {
             val r = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
             previewSurface?.let { r.addTarget(it) }
             r.addTarget(rdr.surface)
@@ -603,8 +666,28 @@ class Camera2Controller(
             r.set(CaptureRequest.JPEG_ORIENTATION, info.sensorRotation)
             return r
         }
-        val b = buildStill()
-        val shadingRequested = applyLensShading(b, info)
+        fun buildManualStill(pp: ManualPlan, includePreviewTarget: Boolean): CaptureRequest.Builder {
+            val r = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
+            if (includePreviewTarget) previewSurface?.let { r.addTarget(it) }
+            r.addTarget(rdr.surface)
+            r.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+            r.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+            r.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
+            r.set(CaptureRequest.SENSOR_EXPOSURE_TIME, pp.exposureTimeNs)
+            r.set(CaptureRequest.SENSOR_SENSITIVITY, pp.sensitivity)
+            r.set(CaptureRequest.SENSOR_FRAME_DURATION, pp.frameDurationNs)
+            // AF + AWB regions from the snapshot only (no AE regions with AE off).
+            focusSnap?.let { rect ->
+                val arr = arrayOf(rect)
+                r.set(CaptureRequest.CONTROL_AF_REGIONS, arr)
+                r.set(CaptureRequest.CONTROL_AWB_REGIONS, arr)
+            }
+            r.set(CaptureRequest.FLASH_MODE,
+                if (torchSnap) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+            r.set(CaptureRequest.SCALER_CROP_REGION, cropRectFor(info, zoomSnap))
+            r.set(CaptureRequest.JPEG_ORIENTATION, info.sensorRotation)
+            return r
+        }
         val cb = object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(s: CameraCaptureSession, req: CaptureRequest, result: android.hardware.camera2.TotalCaptureResult) {
                 if (!resultDeferred.isCompleted) resultDeferred.complete(result)
@@ -613,16 +696,36 @@ class Camera2Controller(
                 if (!resultDeferred.isCompleted) resultDeferred.complete(null)
             }
         }
-        var captureOk = runCatching { ses.capture(b.build(), cb, handler) }.isSuccess
-        if (!captureOk && shadingRequested) {
-            // Never let an OEM-rejected shading key break capture: retry plain.
-            Log.w("Camera2Controller", "capture rejected with lens shading keys; retrying without")
-            captureOk = runCatching { ses.capture(buildStill().build(), cb, handler) }.isSuccess
+        var captureOk = false
+        var manualUsed = false
+        if (plan != null) {
+            // Rung 1: manual, reader-only (+ shading). Rung 2: manual + preview
+            // target, no shading. Rung 3 (below): legacy with its existing retry.
+            val b1 = buildManualStill(plan, includePreviewTarget = false)
+            applyLensShading(b1, info)
+            captureOk = runCatching { ses.capture(b1.build(), cb, handler) }.isSuccess
+            if (!captureOk) {
+                Log.w("Camera2Controller", "manual still rejected (reader-only); retrying with preview target, no shading")
+                val b2 = buildManualStill(plan, includePreviewTarget = true)
+                captureOk = runCatching { ses.capture(b2.build(), cb, handler) }.isSuccess
+            }
+            manualUsed = captureOk
+        }
+        if (!captureOk) {
+            val b = buildLegacyStill()
+            val shadingRequested = applyLensShading(b, info)
+            captureOk = runCatching { ses.capture(b.build(), cb, handler) }.isSuccess
+            if (!captureOk && shadingRequested) {
+                // Never let an OEM-rejected shading key break capture: retry plain.
+                Log.w("Camera2Controller", "capture rejected with lens shading keys; retrying without")
+                captureOk = runCatching { ses.capture(buildLegacyStill().build(), cb, handler) }.isSuccess
+            }
+            manualUsed = false
         }
         if (!captureOk) {
             rdr.setOnImageAvailableListener(null, null)
             drainReader(rdr)
-            return false
+            return RawCaptureOutcome(false)
         }
         // Await result and image in parallel under one deadline (previously sequential:
         // a known-failed capture still waited a second full 8 s timeout).
@@ -635,8 +738,22 @@ class Camera2Controller(
         drainReader(rdr)
         if (result == null || image == null) {
             runCatching { image?.close() }
-            return false
+            return RawCaptureOutcome(false)
         }
+        // Exact metering bias from RESULTs (design 2/3.1): still vs meter frame.
+        // Falls back to the planned exact bias only if the RESULT fields are absent.
+        val exactBiasEv: Float = if (manualUsed && plan != null && meterFrame != null) {
+            val tS = runCatching { result.get(CaptureResult.SENSOR_EXPOSURE_TIME) }.getOrNull()
+            val isoS = runCatching { result.get(CaptureResult.SENSOR_SENSITIVITY) }.getOrNull()
+            if (tS != null && isoS != null && tS > 0 && isoS > 0 &&
+                meterFrame.exposureTimeNs > 0 && meterFrame.sensitivity > 0) {
+                log2((tS.toDouble() * isoS.toDouble()) /
+                    (meterFrame.exposureTimeNs.toDouble() * meterFrame.sensitivity.toDouble())).toFloat()
+            } else {
+                Log.w("Camera2Controller", "raw meter: still RESULT exposure fields absent, persisting planned bias")
+                plan.intendedBiasEv
+            }
+        } else 0f
         return try {
             withContext(Dispatchers.IO) {
                 val chars = manager.getCameraCharacteristics(info.cameraId)
@@ -650,13 +767,187 @@ class Camera2Controller(
                 val lsm = File(file.parentFile, file.nameWithoutExtension + ".lsm")
                 if (!writeLensShadingMap(lsm, result)) runCatching { lsm.delete() }
             }
-            true
+            RawCaptureOutcome(true, exactBiasEv.coerceIn(-4f, 4f), manualUsed)
         } catch (e: Exception) {
             Log.w("Camera2Controller", "DNG write failed", e)
-            false
+            RawCaptureOutcome(false)
         } finally {
             runCatching { image.close() }
         }
+    }
+
+    /**
+     * Phase M (beta.35): meter one preview-exposure RAW frame and plan the
+     * manual still. Returns null on ANY failure (probe, submit, timeout,
+     * degenerate stats, deadband, infeasible split) -> legacy still. The
+     * reader listener installed here is disarmed, drained and its image
+     * closed in `finally` before returning -- the still listener cannot
+     * coexist with this one (beta.21 invariant).
+     */
+    private suspend fun meterAndPlan(info: LensInfo, focusSnap: MeteringRectangle?): Pair<MeterFrame, ManualPlan>? {
+        if (!info.aeOffAvailable) return null
+        val expRangeR = info.exposureTimeRange ?: return null
+        val sensRangeR = info.sensitivityRange ?: return null
+        val dev = device ?: return null
+        val ses = session ?: return null
+        val rdr = reader ?: return null
+        val chars = runCatching { manager.getCameraCharacteristics(info.cameraId) }.getOrNull() ?: return null
+        val white = runCatching { chars.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL) }.getOrNull() ?: return null
+        val blackPat = runCatching { chars.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN) }.getOrNull() ?: return null
+        val blackPerSite = FloatArray(4)
+        for (oy in 0..1) for (ox in 0..1) {
+            val off = runCatching { blackPat.getOffsetForIndex(ox, oy) }.getOrNull() ?: return null
+            blackPerSite[oy * 2 + ox] = off.toFloat()
+        }
+        if (white.toFloat() - blackPerSite.max() < 64f) return null
+        val resultDeferred = CompletableDeferred<CaptureResult?>()
+        val imageDeferred = CompletableDeferred<android.media.Image?>()
+        var meterImg: android.media.Image? = null
+        try {
+            rdr.setOnImageAvailableListener({ reader ->
+                val im = runCatching { reader.acquireLatestImage() }.getOrNull()
+                if (im != null && !imageDeferred.isCompleted) {
+                    imageDeferred.complete(im)
+                } else {
+                    runCatching { im?.close() }
+                }
+            }, handler)
+            val mb = previewBuilder(dev)
+            mb.addTarget(rdr.surface)
+            val mcb = object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(s: CameraCaptureSession, req: CaptureRequest, result: android.hardware.camera2.TotalCaptureResult) {
+                    if (!resultDeferred.isCompleted) resultDeferred.complete(result)
+                }
+                override fun onCaptureFailed(s: CameraCaptureSession, req: CaptureRequest, failure: CaptureFailure) {
+                    if (!resultDeferred.isCompleted) resultDeferred.complete(null)
+                }
+            }
+            val submitted = runCatching { ses.capture(mb.build(), mcb, handler) }
+            if (submitted.isFailure) {
+                Log.w("Camera2Controller", "raw meter submit rejected", submitted.exceptionOrNull())
+                return null
+            }
+            val (mres, mimg) = coroutineScope {
+                val r = async { withTimeoutOrNull(1200) { resultDeferred.await() } }
+                val im = async { withTimeoutOrNull(1200) { imageDeferred.await() } }
+                r.await() to im.await()
+            }
+            if (mres == null || mimg == null) return null
+            meterImg = mimg
+            val tM = runCatching { mres.get(CaptureResult.SENSOR_EXPOSURE_TIME) }.getOrNull() ?: return null
+            val isoM = runCatching { mres.get(CaptureResult.SENSOR_SENSITIVITY) }.getOrNull() ?: return null
+            val durM = runCatching { mres.get(CaptureResult.SENSOR_FRAME_DURATION) }.getOrNull() ?: 0L
+            if (tM <= 0 || isoM <= 0) return null
+            val stats = withContext(Dispatchers.Default) {
+                rawMeterStats(mimg, focusSnap, blackPerSite, white, info.captureSize)
+            } ?: return null
+            val p999 = stats[0]
+            val p98 = stats[3]
+            if (!p999.isFinite() || p999 <= 1e-4f) return null
+            val bias = com.filmcamera.domain.Exposure.meteringBiasEv(p999, p98, rawMeterTarget)
+            if (abs(bias) < com.filmcamera.domain.Exposure.RAW_METER_DEADBAND_EV) return null
+            val expPlan = com.filmcamera.domain.Exposure.splitExposure(
+                tM, isoM, durM, bias,
+                expRangeR.lower..expRangeR.upper,
+                sensRangeR.lower..sensRangeR.upper,
+                info.maxAnalogSensitivity,
+            ) ?: return null
+            // Ranges ate (almost) the whole correction --> legacy is at least as good.
+            if (abs(expPlan.exactBiasEv) < 0.05f) return null
+            Log.d(
+                "Camera2Controller",
+                "raw meter p999=%.4f p98=%.4f clip=%.4f t_m=%d iso_m=%d target=%.2f bias=%.2f plan t=%d iso=%d dur=%d exact=%.2f".format(
+                    p999, p98, stats[4], tM, isoM, rawMeterTarget, bias,
+                    expPlan.exposureTimeNs, expPlan.sensitivity, expPlan.frameDurationNs, expPlan.exactBiasEv,
+                ),
+            )
+            return MeterFrame(tM, isoM, durM, stats) to ManualPlan(
+                expPlan.exposureTimeNs, expPlan.sensitivity, expPlan.frameDurationNs, expPlan.exactBiasEv,
+            )
+        } finally {
+            rdr.setOnImageAvailableListener(null, null)
+            drainReader(rdr)
+            runCatching { meterImg?.close() }
+        }
+    }
+
+    /**
+     * Per-CFA-site RAW statistics (beta.35, design 3.2): normalised
+     * (v-black[site])/(white-black[site]) per site, digital-zero samples
+     * skipped, tap-rect region only when dims match the sensor output.
+     * Returns [maxSiteP999, maxSiteP995, maxSiteP99, maxSiteP98, maxSiteClipFrac]
+     * or null on degenerate input (any site < 64 samples).
+     */
+    private fun rawMeterStats(
+        img: android.media.Image,
+        rectSnap: MeteringRectangle?,
+        blackPerSite: FloatArray,
+        white: Int,
+        captureSize: Size,
+    ): FloatArray? {
+        val plane = img.planes.firstOrNull() ?: return null
+        if (plane.pixelStride != 2) return null
+        val bb = plane.buffer.duplicate()
+        bb.order(ByteOrder.nativeOrder())
+        val rowStride = plane.rowStride
+        var x0 = 0
+        var y0 = 0
+        var x1 = img.width
+        var y1 = img.height
+        val rect = rectSnap?.rect
+        if (rect != null && img.width == captureSize.width && img.height == captureSize.height &&
+            rect.left >= 0 && rect.top >= 0 && rect.right <= img.width && rect.bottom <= img.height &&
+            rect.right > rect.left && rect.bottom > rect.top) {
+            x0 = rect.left; y0 = rect.top; x1 = rect.right; y1 = rect.bottom
+        }
+        val area = (x1 - x0).toLong() * (y1 - y0).toLong()
+        val step = if (area <= 1_500_000L) 8 else 16
+        val lists = Array(4) { ArrayList<Float>(4096) }
+        val clipCnt = LongArray(4)
+        val counts = LongArray(4)
+        var yy = y0
+        while (yy < y1) {
+            var xx = x0
+            while (xx < x1) {
+                val off = yy * rowStride + xx * 2
+                if (off + 2 <= bb.limit()) {
+                    val raw = bb.getShort(off).toInt() and 0xFFFF
+                    if (raw != 0) {
+                        val site = ((yy and 1) shl 1) or (xx and 1)
+                        val bl = blackPerSite[site]
+                        val denom = white.toFloat() - bl
+                        if (denom > 0f) {
+                            val nv = (raw.toFloat() - bl) / denom
+                            lists[site].add(nv)
+                            counts[site]++
+                            if (nv >= 0.995f) clipCnt[site]++
+                        }
+                    }
+                }
+                xx += step
+            }
+            yy += step
+        }
+        if (counts.any { it < 64 }) return null
+        fun quantile(sorted: List<Float>, p: Float): Float {
+            if (sorted.isEmpty()) return 0f
+            val idx = (p * (sorted.size - 1)).roundToInt().coerceIn(0, sorted.size - 1)
+            return sorted[idx]
+        }
+        var maxP999 = 0f
+        var maxP995 = 0f
+        var maxP99 = 0f
+        var maxP98 = 0f
+        var maxClip = 0f
+        for (site in 0..3) {
+            val sorted = lists[site].sorted()
+            maxP999 = maxOf(maxP999, quantile(sorted, 0.999f))
+            maxP995 = maxOf(maxP995, quantile(sorted, 0.995f))
+            maxP99 = maxOf(maxP99, quantile(sorted, 0.99f))
+            maxP98 = maxOf(maxP98, quantile(sorted, 0.98f))
+            if (counts[site] > 0) maxClip = maxOf(maxClip, clipCnt[site].toFloat() / counts[site].toFloat())
+        }
+        return floatArrayOf(maxP999, maxP995, maxP99, maxP98, maxClip)
     }
 
     /**

@@ -874,6 +874,33 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   }
 
   if (!neutral) {
+  // F1 chroma compression (beta.35, shared pipeline, neg+slide, never neutral):
+  // compress per-pixel log-chroma toward the geometric-mean luminance by
+  // alpha in [0.55, 1], alpha rising with Ygeo (full chroma only at/above
+  // Ygeo 2.0; shadows/highlights-of-value get 0.55). Neutral pixels are
+  // unchanged by construction (logs equal => deviations 0). Sim-validated:
+  // 0120 redwall R-G +.390 -> +.233 at the a55 end, full-frame p50 Δ +.003.
+  // Always-on this round (no EngineParams/UI; sheet slider deferred).
+  {
+    const float kF1Lo = std::log2(0.18f), kF1Hi = std::log2(2.0f);
+    const float kF1Span = kF1Hi - kF1Lo;
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < img.w; ++x) {
+          size_t i = ((size_t)y * img.w + x) * 3;
+          float logs[3];
+          for (int c = 0; c < 3; ++c) logs[c] = std::log10(std::max(img.px[i + c], 1e-10f));
+          float logYgeo = (logs[0] + logs[1] + logs[2]) / 3.f;
+          float Ygeo = std::pow(10.f, logYgeo);
+          float tt = std::clamp((std::log2(std::max(Ygeo, 1e-10f)) - kF1Lo) / kF1Span, 0.f, 1.f);
+          float t = tt * tt * (3.f - 2.f * tt);
+          float alpha = 0.55f + 0.45f * t;
+          for (int c = 0; c < 3; ++c)
+            img.px[i + c] = std::pow(10.f, logYgeo + alpha * (logs[c] - logYgeo));
+        }
+    });
+  }
+
   // LUT-A: log10 axes -> linear layer raw
   float logLo[3] = {pack.f[0], pack.f[0], pack.f[0]};
   float logHi[3] = {pack.f[1], pack.f[1], pack.f[1]};

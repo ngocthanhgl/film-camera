@@ -39,13 +39,13 @@ data class CaptureSidecar(
 )
 
 /** DNG file plus the frame number actually used (may advance past a colliding number). */
-data class RawCapture(val file: File, val frame: Int)
+data class RawCapture(val file: File, val frame: Int, val meteringBiasEv: Float = 0f)
 
 object DngCapture {
 
     suspend fun takeRaw(
         context: Context,
-        capture: suspend (File) -> Boolean,
+        capture: suspend (File) -> RawCaptureOutcome,
         film: Film,
         appliedAeBiasEv: Float,
         evCompensationEv: Float,
@@ -81,13 +81,13 @@ object DngCapture {
         val sidecar = File(dir, nameFor(".json"))
         val lsm = File(dir, nameFor(".lsm"))
         runCatching { lsm.delete() }
-        val ok = try {
+        val outcome = try {
             capture(dng)
         } catch (e: Exception) {
             dng.delete(); sidecar.delete(); lsm.delete()
             throw e
         }
-        if (!ok) {
+        if (!outcome.ok) {
             // Never leave a partial/orphaned DNG occupying the frame number.
             dng.delete(); sidecar.delete(); lsm.delete()
             throw java.io.IOException("RAW capture failed")
@@ -101,10 +101,11 @@ object DngCapture {
                  "evCompensationEv":$evCompensationEv,"zoom":$zoom,
                  "zoomRatio":$zoomRatio,"lensMm":$lensMm,"sensorRotation":$sensorRotation,
                  "lensShading":${if (lsm.exists()) 1 else 0},
+                 "meteringBiasEv":${outcome.meteringBiasEv},"meteringManual":${if (outcome.manual) 1 else 0},
                  "timestampEpochMs":${System.currentTimeMillis()},"rotation":$rotation}
                 """.trimIndent()
             )
         }
-        return RawCapture(dng, frame)
+        return RawCapture(dng, frame, outcome.meteringBiasEv)
     }
 }

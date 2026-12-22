@@ -447,9 +447,14 @@ class CameraViewModel : ViewModel() {
     }
 
     /** Capture one RAW frame to [file] from the currently open lens session. */
-    suspend fun captureRaw(file: File): Boolean {
-        val ok = controller?.captureRaw(file) ?: false
-        return ok
+    suspend fun captureRaw(file: File): RawCaptureOutcome {
+        // Beta.35 metering v2 (design 3.5): highlight target by pack class.
+        controller?.rawMeterTarget = if (_uiState.value.film.path == com.filmcamera.domain.FilmPath.POSITIVE_SCAN) {
+            com.filmcamera.domain.Exposure.RAW_METER_TARGET_SLIDE
+        } else {
+            com.filmcamera.domain.Exposure.RAW_METER_TARGET_NEG
+        }
+        return controller?.captureRaw(file) ?: RawCaptureOutcome(false)
     }
 
     fun currentZoomRatio(): Float = (lensZoomBase * _uiState.value.zoom).coerceAtLeast(0.1f)

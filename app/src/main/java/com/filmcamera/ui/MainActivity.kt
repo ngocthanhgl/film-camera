@@ -509,7 +509,7 @@ class MainActivity : ComponentActivity() {
                                 exportDng = Prefs.exportDng,
                                 filmEv = com.filmcamera.domain.Exposure.DEFAULT_DEVELOP_EV,  // baseline only; wheel EV already applied by camera (no double-count)
                                 rotationCw = com.filmcamera.domain.Exposure.displayRotationCw(state.sensorRotationDegrees, rotation),
-                                sceneEv = state.evComp,  // wheel EV keys auto print-exposure compensation in the engine
+                                sceneEv = state.evComp + raw.meteringBiasEv,  // wheel EV + beta.35 metering bias (sceneEv channel only; never appliedAeBiasEv)
                                 starFilterType = com.filmcamera.engine.DEFAULT_STAR_FILTER_TYPE,  // automatic star filter on normal shots
                             )
                         } catch (e: CancellationException) {
@@ -563,8 +563,12 @@ class MainActivity : ComponentActivity() {
                     }.getOrNull()
                     val bias = sidecarJson?.optDouble("appliedAeBiasEv", Exposure.AE_BIAS_EV.toDouble())?.toFloat()
                         ?.takeIf { it.isFinite() }?.coerceIn(-4f, 4f) ?: Exposure.AE_BIAS_EV
-                    val capturedSceneEv = sidecarJson?.optDouble("evCompensationEv", 0.0)?.toFloat()
+                    val capturedWheelSceneEv = sidecarJson?.optDouble("evCompensationEv", 0.0)?.toFloat()
                         ?.takeIf { it.isFinite() }?.coerceIn(-4f, 4f) ?: 0f
+                    // Beta.35 metering v2: persisted bias rides sceneEv only (missing key => 0, legacy sidecars unchanged).
+                    val capturedMeteringEv = sidecarJson?.optDouble("meteringBiasEv", 0.0)?.toFloat()
+                        ?.takeIf { it.isFinite() }?.coerceIn(-4f, 4f) ?: 0f
+                    val capturedSceneEv = (capturedWheelSceneEv + capturedMeteringEv).coerceIn(-4f, 4f)
                     val rotationCw = if (rotationOverride >= 0) rotationOverride else {
                         if (sidecarJson == null || !sidecarJson.has("sensorRotation")) -1 else
                             com.filmcamera.domain.Exposure.displayRotationCw(
