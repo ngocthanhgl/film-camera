@@ -110,6 +110,7 @@ object DngCapture {
                  "lensShading":${if (lsm.exists()) 1 else 0},
                  "meteringBiasEv":${outcome.meteringBiasEv},"meteringManual":${if (outcome.manual) 1 else 0},
                  "meteringFail":"${outcome.meteringFail.replace("\"", "'")}","meteringP999":${outcome.meteringP999},"meteringBiasPlan":${outcome.meteringBiasPlan},
+                 "noiseProfile":[${outcome.noiseProfile.joinToString(",") { "[${it.first},${it.second}]" }}],"noiseSensitivity":${outcome.noiseSensitivity},
                  "timestampEpochMs":${System.currentTimeMillis()},"rotation":$rotation}
                 """.trimIndent()
             )

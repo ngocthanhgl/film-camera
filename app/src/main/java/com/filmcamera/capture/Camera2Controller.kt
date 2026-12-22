@@ -57,6 +57,11 @@ data class RawCaptureOutcome(
     val meteringFail: String = "",
     val meteringP999: Float = 0f,
     val meteringBiasPlan: Float = 0f,
+    // SENSOR_NOISE_PROFILE from the still CaptureResult: (S,O) pairs in CFA
+    // raster order, N(x)=sqrt(S*x+O) on normalized signal; empty if the HAL
+    // returned none/invalid (native falls back to DNG tag 51041, then legacy).
+    val noiseProfile: List<Pair<Double, Double>> = emptyList(),
+    val noiseSensitivity: Int = 0,
 )
 
 /** Metering frame facts (beta.35): sensor exposure of the meter frame + RAW stats. */
@@ -814,6 +819,8 @@ class Camera2Controller(
                 plan.intendedBiasEv
             }
         } else 0f
+        var noiseProfile: List<Pair<Double, Double>> = emptyList()
+        var noiseSensitivity = 0
         return try {
             withContext(Dispatchers.IO) {
                 val chars = manager.getCameraCharacteristics(info.cameraId)
@@ -826,10 +833,20 @@ class Camera2Controller(
                 // (complete map when false, residual map when true).
                 val lsm = File(file.parentFile, file.nameWithoutExtension + ".lsm")
                 if (!writeLensShadingMap(lsm, result)) runCatching { lsm.delete() }
+                // Noise profile (per-result, normalized model). Validate hard:
+                // HALs return garbage here; invalid -> empty (feature inert).
+                val npRaw = runCatching { result.get(CaptureResult.SENSOR_NOISE_PROFILE) }.getOrNull()
+                val npList = npRaw?.filter {
+                    it.first.isFinite() && it.second.isFinite() && it.first >= 0.0 && it.second >= 0.0 &&
+                        kotlin.math.sqrt(it.first + it.second) <= 0.25
+                }?.toList() ?: emptyList()
+                if (npList.size in intArrayOf(1, 3, 4)) noiseProfile = npList
+                noiseSensitivity = runCatching { result.get(CaptureResult.SENSOR_SENSITIVITY) }.getOrNull() ?: 0
             }
             RawCaptureOutcome(
                 true, exactBiasEv.coerceIn(-4f, 4f), manualUsed,
                 meteringFail, meteringP999, meteringBiasPlan,
+                noiseProfile, noiseSensitivity,
             )
         } catch (e: Exception) {
             Log.w("Camera2Controller", "DNG write failed", e)

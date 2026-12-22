@@ -301,6 +301,135 @@ float sampleLensShading(const LensShading& m, int chan, float u, float v) {
 
 }  // namespace
 
+
+// --- Sensor noise profile denoise (beta.51 C3) ---
+// Model: sigma(x) = sqrt(S*x + O) on the normalized mosaic plane (Android
+// CaptureResult.SENSOR_NOISE_PROFILE pairs). Primary source: sidecar JSON
+// "noiseProfile" (4 pairs, CFA raster order, captured per-frame). Fallback:
+// DNG tag 51041 (3 pairs by colour plane, written by DngCreator when the HAL
+// supplies a profile; vivo verified present with O=0). Calibration constant
+// measured on vivo DNGs 0147/0149/0088 (predicted vs flat-patch sigma ratios
+// 0.53-1.12 across ISO 72-1562): kNoiseCalib=0.85, gate sigma(0.18)>=0.0085
+// keeps low-ISO frames byte-identical to the legacy path.
+struct NoiseProfile {
+  float S[4] = {0.f, 0.f, 0.f, 0.f};  // by raster index (n==4) or colour (n<=3)
+  float O[4] = {0.f, 0.f, 0.f, 0.f};
+  int n = 0;      // 0 invalid, 1 mono, 3 colour, 4 raster
+  int src = 0;    // 1 sidecar, 2 DNG tag
+  bool valid() const { return n > 0; }
+};
+
+NoiseProfile loadNoiseProfile(const std::string& dngPath, const Tags& tags) {
+  NoiseProfile np;
+  auto accept = [&](const std::vector<std::pair<double, double>>& pairs, int src) -> bool {
+    if (pairs.size() != 1 && pairs.size() != 3 && pairs.size() != 4) return false;
+    for (auto& pr : pairs) {
+      if (!std::isfinite(pr.first) || !std::isfinite(pr.second)) return false;
+      if (pr.first < 0.0 || pr.second < 0.0) return false;
+      if (std::sqrt(pr.first + pr.second) > 0.25) return false;
+    }
+    np.n = (int)pairs.size();
+    np.src = src;
+    for (size_t i = 0; i < pairs.size(); ++i) {
+      np.S[i] = (float)pairs[i].first;
+      np.O[i] = (float)pairs[i].second;
+    }
+    return true;
+  };
+  // Primary: sidecar JSON written at capture ("noiseProfile":[[S,O],...]).
+  if (dngPath.size() > 4 && dngPath.compare(dngPath.size() - 4, 4, ".dng") == 0) {
+    const std::string jpath = dngPath.substr(0, dngPath.size() - 4) + ".json";
+    std::ifstream in(jpath);
+    if (in) {
+      std::string txt((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      if (txt.size() > 64 * 1024) txt.resize(64 * 1024);
+      const size_t kpos = txt.find("\"noiseProfile\"");
+      if (kpos != std::string::npos) {
+        const char* cur = txt.c_str() + kpos;
+        const char* arr = std::strchr(cur, '[');
+        std::vector<std::pair<double, double>> pairs;
+        if (arr) {
+          ++arr;
+          while (*arr && *arr != ']') {
+            if (*arr == '[') {
+              ++arr;
+              char* e1 = nullptr; char* e2 = nullptr;
+              const double a = std::strtod(arr, &e1);
+              if (e1 == arr) break;
+              const char* comma = std::strchr(e1, ',');
+              if (!comma) break;
+              const double b = std::strtod(comma + 1, &e2);
+              if (e2 == comma + 1) break;
+              pairs.emplace_back(a, b);
+              arr = e2;
+            } else {
+              ++arr;
+            }
+          }
+        }
+        if (accept(pairs, 1)) return np;
+      }
+    }
+  }
+  // Fallback: DNG NoiseProfile tag 51041 (doubles; 6 = 3 colour pairs,
+  // 7 = sensitivity + 3 pairs by colour).
+  if (auto* v = tags.arr(51041)) {
+    std::vector<std::pair<double, double>> pairs;
+    size_t off = (v->size() == 7) ? 1 : 0;
+    if (v->size() == 6 || v->size() == 7) {
+      for (size_t i = off; i + 1 < v->size(); i += 2) pairs.emplace_back((*v)[i], (*v)[i + 1]);
+      if (accept(pairs, 2)) return np;
+    }
+  }
+  return np;
+}
+
+// A-trous B3 wavelet soft-threshold denoise on one CFA subplane (stride-2
+// extracted). Signal-dependent sigma from the lowpass estimate; details
+// below threshold are shrunk, approximation untouched beyond that.
+void denoiseSubplane(std::vector<float>& a, int w, int h, float S, float O,
+                     const float kLev[3], float calib) {
+  static const float kNu[3] = {0.891f, 0.201f, 0.086f};
+  static const float kB3[5] = {1.f / 16.f, 4.f / 16.f, 6.f / 16.f, 4.f / 16.f, 1.f / 16.f};
+  std::vector<float> blur((size_t)w * h), tmp((size_t)w * h);
+  auto at = [&](const std::vector<float>& v, int x, int y) -> float {
+    return v[(size_t)std::clamp(y, 0, h - 1) * w + std::clamp(x, 0, w - 1)];
+  };
+  for (int lev = 0; lev < 3; ++lev) {
+    const int step = 1 << lev;
+    // Horizontal dilated B3.
+    parallelBlocks(h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < w; ++x) {
+          float s = 0.f;
+          for (int t = -2; t <= 2; ++t) s += kB3[t + 2] * at(a, x + t * step, y);
+          tmp[(size_t)y * w + x] = s;
+        }
+    });
+    // Vertical dilated B3.
+    parallelBlocks(h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < w; ++x) {
+          float s = 0.f;
+          for (int t = -2; t <= 2; ++t) s += kB3[t + 2] * at(tmp, x, y + t * step);
+          blur[(size_t)y * w + x] = s;
+        }
+    });
+    const float kT = kLev[lev] * kNu[lev] * calib;
+    parallelBlocks(h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < w; ++x) {
+          const size_t i = (size_t)y * w + x;
+          const float sig = std::sqrt(S * std::clamp(blur[i], 0.f, 1.f) + O);
+          const float T = kT * sig;
+          const float d = a[i] - blur[i];
+          const float ad = std::fabs(d);
+          a[i] = blur[i] + (ad > T ? (d > 0.f ? ad - T : T - ad) : 0.f);
+        }
+    });
+  }
+}
+
 LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
   LinearImage result;
   // fread load (beta.34): same bytes as the old istreambuf read, no per-byte
@@ -788,6 +917,69 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
     }
   }
 
+  // --- Noise-profile mosaic denoise (beta.51 C3, before lens shading) ---
+  // Runs on the normalized plane (profile-defined domain), after CFA phase
+  // correction so subplane colours are true. Gated: no valid profile or
+  // green midtone sigma below 0.0085 (calibrated) leaves the legacy path
+  // bit-identical. Env overrides for lab A/B: FC_NOISE_DENOISE=0, FC_NOISE_K.
+  bool denoisedApplied = false;
+  {
+    const NoiseProfile np = loadNoiseProfile(path, tags);
+    const char* envOff = std::getenv("FC_NOISE_DENOISE");
+    float kGlobal = 1.0f;
+    if (const char* ek = std::getenv("FC_NOISE_K")) { const float v = (float)std::atof(ek); if (v > 0.f) kGlobal = v; }
+    const bool envOffOn = envOff && envOff[0] == '0';
+    if (np.valid() && !envOffOn && patRows == 2 && patCols == 2 && cw >= 64 && ch >= 64) {
+      auto colorOfRaster = [&](int raster) -> int {
+        const int rawV = pattern[(size_t)raster];
+        int v = (rawV >= 0 && rawV < (int)planeColor.size()) ? planeColor[rawV] : rawV;
+        return (v >= 0 && v <= 2) ? v : 1;
+      };
+      auto pairFor = [&](int raster, int color) -> std::pair<float, float> {
+        if (np.n == 4) return {np.S[raster], np.O[raster]};
+        if (np.n == 3) return {np.S[color], np.O[color]};
+        return {np.S[0], np.O[0]};
+      };
+      // Green gate sigma (pooled greens for raster profiles).
+      float Sg = 0.f, Og = 0.f;
+      if (np.n == 4) {
+        int gc = 0;
+        for (int r = 0; r < 4; ++r) if (colorOfRaster(r) == 1) { Sg += np.S[r]; Og += np.O[r]; ++gc; }
+        if (gc > 0) { Sg /= gc; Og /= gc; }
+      } else {
+        auto gp = pairFor(1, 1);
+        Sg = gp.first; Og = gp.second;
+      }
+      const float kNoiseCalib = 0.85f;
+      const float gateSig = std::sqrt(Sg * 0.18f + Og) * kNoiseCalib;
+      if (gateSig >= 0.0085f) {
+        // Pooled green (S,O) for Gr/Gb symmetry when raster profile present.
+        float Sp = Sg, Op = Og;
+        const float kG[3] = {2.0f, 1.6f, 1.3f};
+        for (int sy = 0; sy < 2; ++sy)
+          for (int sx = 0; sx < 2; ++sx) {
+            const int raster = sy * 2 + sx;
+            const int color = colorOfRaster(raster);
+            auto pr = (np.n == 4 && color == 1) ? std::make_pair(Sp, Op) : pairFor(raster, color);
+            float kk[3];
+            const float mul = (color == 1) ? 1.0f : 1.25f;
+            for (int l = 0; l < 3; ++l) kk[l] = kG[l] * mul * kGlobal;
+            const int sw = (cw - sx + 1) / 2, sh = (ch - sy + 1) / 2;
+            if (sw < 8 || sh < 8) continue;
+            std::vector<float> sub((size_t)sw * sh);
+            for (int yy = 0; yy < sh; ++yy)
+              for (int xx = 0; xx < sw; ++xx)
+                sub[(size_t)yy * sw + xx] = plane[(size_t)(sy + 2 * yy) * cw + (sx + 2 * xx)];
+            denoiseSubplane(sub, sw, sh, pr.first, pr.second, kk, kNoiseCalib);
+            for (int yy = 0; yy < sh; ++yy)
+              for (int xx = 0; xx < sw; ++xx)
+                plane[(size_t)(sy + 2 * yy) * cw + (sx + 2 * xx)] = sub[(size_t)yy * sw + xx];
+          }
+        denoisedApplied = true;
+      }
+    }
+  }
+
   // --- Lens shading correction (spec §7 step 2, after levels, before WB/demosaic) ---
   // Apply the Camera2 map regardless of SENSOR_INFO_LENS_SHADING_APPLIED: complete
   // gains when false, residual gains when true (Camera2 docs). Runs after the CFA
@@ -1204,7 +1396,8 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
   // to the old two-pass version).
   Image3 blurred(cw, ch);
   {
-    float sig[3] = {0.7f, 0.7f, 0.7f};
+    const float chromaSig = denoisedApplied ? 0.45f : 0.7f;
+    float sig[3] = {chromaSig, chromaSig, chromaSig};
     gaussianFilter(rgb, blurred, sig);
   }
 
@@ -1327,7 +1520,7 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
     rgb = std::move(out);
   }
 
-  result.w = rgb.w; result.h = rgb.h; result.rgb = std::move(rgb.px); result.iso = isoVal; result.ok = true;
+  result.w = rgb.w; result.h = rgb.h; result.rgb = std::move(rgb.px); result.iso = isoVal; result.noiseVarResidual = denoisedApplied ? 0.20f : 1.f; result.ok = true;
   return result;
 }
 

@@ -18,6 +18,7 @@ struct LinearImage {
   int w = 0, h = 0;
   std::vector<float> rgb;  // interleaved linear ProPhoto RGB, may exceed 1.0
   int iso = 0;  // EXIF PhotographicSensitivity (tag 34855); 0 = unknown (beta.37)
+  float noiseVarResidual = 1.f;  // fraction of sensor-noise variance left after profile denoise (1 = none removed); engine grain ISO factor scales by it
   bool ok = false;
   std::string error;
   std::string debugJson;  // develop diagnostics (tags/WB/FM choice) for exported sidecar

@@ -1220,7 +1220,8 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     float grainScaleEff = prm.grainScale;
     if (lin.iso > 0) {
       const double R = (double)lin.iso / 72.0;
-      const double varx = (1.14 / (959.0 * 959.0)) * R * R + (0.0381 / 959.0) * 0.18 * R;
+      double varx = (1.14 / (959.0 * 959.0)) * R * R + (0.0381 / 959.0) * 0.18 * R;
+      varx *= (double)lin.noiseVarResidual;  // profile denoise already removed ~80% of sensor variance (beta.51 C3): don't double-suppress grain
       const double sigD = 0.219 * std::sqrt(varx) / 0.18;
       const double ratio = sigD / 0.0151;
       double fIso = 1.0 / std::sqrt(1.0 + ratio * ratio);
