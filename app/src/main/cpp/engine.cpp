@@ -1082,8 +1082,26 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
 
   // Grain (density domain, in place)
   {
+    // ISO grain factor (beta.37, grain specialist design): sensor noise is
+    // already in the signal, so pack grain is scaled DOWN at high ISO instead
+    // of stacked on top. f = clamp(1/sqrt(1+(σD/0.0151)^2), 0.30, 1) with
+    // σD = 0.219·sqrt(varx)/0.18 from main-lens ISO72-calibrated G noise
+    // (a=1.14, b=0.0381; varx=(a/959²)R²+(b/959)·0.18·R, R=iso/72), applied as
+    // grainScale·f² (σ ∝ sqrt(grainScale)). ASSUMPTION (documented): shot var
+    // ∝ ISO, read var ∝ ISO² — unvalidated above ISO 72, needs ISO bracket
+    // captures. iso missing/0 => f=1 (today's behaviour everywhere).
+    float grainScaleEff = prm.grainScale;
+    if (lin.iso > 0) {
+      const double R = (double)lin.iso / 72.0;
+      const double varx = (1.14 / (959.0 * 959.0)) * R * R + (0.0381 / 959.0) * 0.18 * R;
+      const double sigD = 0.219 * std::sqrt(varx) / 0.18;
+      const double ratio = sigD / 0.0151;
+      double fIso = 1.0 / std::sqrt(1.0 + ratio * ratio);
+      fIso = std::clamp(fIso, 0.30, 1.0);
+      grainScaleEff = prm.grainScale * (float)(fIso * fIso);
+    }
     const auto tGr0 = std::chrono::steady_clock::now();
-    applyGrain(img, pixelSizeUm, pack, pack.filmCurves, pack.filmLayers, pack.positive, prm.grainScale, prm.grainSize);
+    applyGrain(img, pixelSizeUm, pack, pack.filmCurves, pack.filmLayers, pack.positive, grainScaleEff, prm.grainSize);
     msGrain = msSince(tGr0);
   }
   stageMean("grain", img);

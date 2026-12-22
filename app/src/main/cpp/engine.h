@@ -39,7 +39,7 @@ struct EngineParams {
   float scannerBlurUm = 0.f;
   /** Veiling glare added as a constant neutral veil in linear ProPhoto after
    *  B/W correction (Path N only; reference add_glare mean = percent/100,
-   *  default 0.4% lifts the black floor like a real scan; 0 = off). */
+   *  default 0.2% lifts the black floor like a real scan; 0 = off). */
   float viewGlare = kDefaultViewGlare;
   float preflashExposure = 0.f;
   float preflashM = 0.f, preflashY = 0.f;

@@ -185,6 +185,106 @@ LensShading loadLensShading(const std::string& dngPath) {
   return m;
 }
 
+// --- OpcodeList2 GainMap fallback (beta.37) ---
+// DNG GainMap opcodes (id 9) carry per-CFA-site lens-shading gains inside the
+// DNG itself (Android DngCreator writes them from the same CaptureResult
+// shading map as the .lsm sidecar). Layout verified on vivo DNGs (0120/0129):
+// count u32BE, then per opcode id/version/flags/paramBytes u32BE, then params:
+// Area{Top,Left,Bottom,Right,Plane,Planes,RowPitch,ColPitch} u32BE x8,
+// MapPointsV/H u32BE, SpacingV/H float64BE, OriginV/H float64BE, MapPlanes
+// u32BE (76 bytes), then MapPointsV*MapPointsH*MapPlanes float32BE gains.
+// Applied ONLY when no valid .lsm sidecar exists (never both: double-apply
+// would corner-correct ~x16). Any parse failure => no shading (legacy).
+double rdF64be(const std::vector<uint8_t>& b, size_t o) {
+  uint64_t u = 0;
+  for (int i = 0; i < 8; ++i) u = (u << 8) | b[o + i];
+  double d;
+  std::memcpy(&d, &u, 8);
+  return d;
+}
+
+struct OpcodeGainMap {
+  uint32_t top = 0, left = 0, bottom = 0, right = 0;
+  uint32_t plane = 0, planes = 1, rowPitch = 1, colPitch = 1;
+  uint32_t mapPointsV = 0, mapPointsH = 0, mapPlanes = 0;
+  double spacingV = 0, spacingH = 0, originV = 0, originH = 0;
+  std::vector<float> gains;  // mapPlanes * mapPointsV * mapPointsH, row-major
+};
+
+std::vector<OpcodeGainMap> loadOpcodeGainMaps(const Tags& tags) {
+  std::vector<OpcodeGainMap> out;
+  auto it = tags.bytes.find(51009);  // OpcodeList2 (type 7 -> bytes map)
+  if (it == tags.bytes.end()) return out;
+  const std::vector<uint8_t>& op = it->second;
+  if (op.size() < 4) return out;
+  uint32_t count = rd32be(op, 0);
+  if (count == 0 || count > 64) return out;
+  size_t pos = 4;
+  for (uint32_t k = 0; k < count; ++k) {
+    if (pos + 16 > op.size()) return {};
+    uint32_t id = rd32be(op, pos);
+    uint32_t pbytes = rd32be(op, pos + 12);
+    if (pos + 16 + (size_t)pbytes > op.size()) return {};
+    if (id == 9) {  // GainMap: strict parse, any inconsistency voids the source
+      if (pbytes < 76) return {};
+      OpcodeGainMap g;
+      size_t pp = pos + 16;
+      g.top = rd32be(op, pp); g.left = rd32be(op, pp + 4);
+      g.bottom = rd32be(op, pp + 8); g.right = rd32be(op, pp + 12);
+      g.plane = rd32be(op, pp + 16); g.planes = rd32be(op, pp + 20);
+      g.rowPitch = rd32be(op, pp + 24); g.colPitch = rd32be(op, pp + 28);
+      g.mapPointsV = rd32be(op, pp + 32); g.mapPointsH = rd32be(op, pp + 36);
+      g.spacingV = rdF64be(op, pp + 40); g.spacingH = rdF64be(op, pp + 48);
+      g.originV = rdF64be(op, pp + 56); g.originH = rdF64be(op, pp + 64);
+      g.mapPlanes = rd32be(op, pp + 72);
+      size_t ng = (size_t)g.mapPointsV * g.mapPointsH * g.mapPlanes;
+      if (g.mapPointsV < 2 || g.mapPointsV > 256 || g.mapPointsH < 2 || g.mapPointsH > 256 ||
+          g.mapPlanes < 1 || g.mapPlanes > 8 || g.rowPitch < 1 || g.colPitch < 1 ||
+          !(g.right > g.left) || !(g.bottom > g.top) ||
+          !(g.spacingV > 0) || !(g.spacingH > 0) ||
+          !std::isfinite(g.spacingV) || !std::isfinite(g.spacingH) ||
+          !std::isfinite(g.originV) || !std::isfinite(g.originH) ||
+          pbytes < 76 + ng * 4) {
+        return {};
+      }
+      g.gains.resize(ng);
+      for (size_t i = 0; i < ng; ++i) {
+        float v = rdF32be(op, pp + 76 + i * 4);
+        if (!std::isfinite(v) || !(v > 0.f) || v > 64.f) return {};
+        g.gains[i] = v;
+      }
+      out.push_back(std::move(g));
+    }
+    pos += 16 + (size_t)pbytes;
+  }
+  return out;
+}
+
+// Bilinear sample of one GainMap at full-image coords (gx, gy): area-relative
+// fractional position, origin/spacing in area fractions, clamped to the map.
+float sampleOpcodeGain(const OpcodeGainMap& g, int gx, int gy, int siteColor) {
+  double vRel = (double)(gy - (int)g.top) / (double)(g.bottom - g.top);
+  double uRel = (double)(gx - (int)g.left) / (double)(g.right - g.left);
+  double fv = (vRel - g.originV) / g.spacingV;
+  double fu = (uRel - g.originH) / g.spacingH;
+  fv = std::clamp(fv, 0.0, (double)g.mapPointsV - 1.0);
+  fu = std::clamp(fu, 0.0, (double)g.mapPointsH - 1.0);
+  int iy0 = (int)std::floor(fv), ix0 = (int)std::floor(fu);
+  int iy1 = std::min(iy0 + 1, (int)g.mapPointsV - 1);
+  int ix1 = std::min(ix0 + 1, (int)g.mapPointsH - 1);
+  float fy = (float)(fv - iy0), fx = (float)(fu - ix0);
+  int planeIdx = 0;
+  if (g.planes > 1) {
+    int pi = siteColor - (int)g.plane;
+    planeIdx = std::clamp(pi, 0, (int)g.mapPlanes - 1);
+  }
+  const float* base = &g.gains[(size_t)planeIdx * g.mapPointsV * g.mapPointsH];
+  auto at = [&](int y, int x) -> float { return base[(size_t)y * g.mapPointsH + x]; };
+  float top = at(iy0, ix0) * (1.f - fx) + at(iy0, ix1) * fx;
+  float bot = at(iy1, ix0) * (1.f - fx) + at(iy1, ix1) * fx;
+  return top * (1.f - fy) + bot * fy;
+}
+
 float sampleLensShading(const LensShading& m, int chan, float u, float v) {
   u = std::clamp(u, 0.f, (float)(m.cols - 1));
   v = std::clamp(v, 0.f, (float)(m.rows - 1));
@@ -693,6 +793,28 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
   // gains when false, residual gains when true (Camera2 docs). Runs after the CFA
   // phase fix so per-channel gains target the true R/G/B mosaic sites.
   LensShading lsm = loadLensShading(path);
+  // Beta.37 opcode GainMap fallback: only when no valid .lsm sidecar (never
+  // both). Odd ActiveArea offsets skip it (opcode coords are full-image;
+  // parity would be ambiguous after an odd crop shift).
+  std::vector<OpcodeGainMap> opMaps;
+  bool opApplied = false;
+  if (!lsm.valid && (aLeft & 1) == 0 && (aTop & 1) == 0) opMaps = loadOpcodeGainMaps(tags);
+  if (!opMaps.empty()) {
+    opApplied = true;
+    parallelBlocks(ch, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < cw; ++x) {
+          int gx = aLeft + x, gy = aTop + y;
+          for (const OpcodeGainMap& gm : opMaps) {
+            if (gy >= (int)gm.top && gy < (int)gm.bottom && gx >= (int)gm.left && gx < (int)gm.right &&
+                ((gy - (int)gm.top) % (int)gm.rowPitch == 0) && ((gx - (int)gm.left) % (int)gm.colPitch == 0)) {
+              plane[(size_t)y * cw + x] *= sampleOpcodeGain(gm, gx, gy, colorAt(x, y));
+              break;
+            }
+          }
+        }
+    });
+  }
   if (lsm.valid) {
     const float ux = cw > 1 ? (float)(lsm.cols - 1) / (float)(cw - 1) : 0.f;
     const float vy = ch > 1 ? (float)(lsm.rows - 1) / (float)(ch - 1) : 0.f;
@@ -901,6 +1023,13 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
     gaussianFilter(rgb, blurred, sig);
   }
 
+  // ISO from EXIF PhotographicSensitivity (tag 34855, main IFD on vivo DNGs);
+  // missing/invalid => 0 sentinel (engine treats as unknown, f_iso = 1).
+  const int isoVal = [&] {
+    double v = tags.get(34855, 0.0);
+    return (std::isfinite(v) && v > 0 && v <= 1e6) ? (int)v : 0;
+  }();
+
   // Debug sidecar (exported with RAW for calibration/diagnosis — see engine.cpp).
   {
     // Never print inf/nan literally (invalid JSON): sanitize every float field.
@@ -928,7 +1057,8 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
         "\"black\":[%.3f,%.3f,%.3f,%.3f],\"white\":[%.1f,%.1f,%.1f,%.1f],\"shifted\":%d,\"sampleMax\":%u,\"bits\":%d,"
         "\"cfaDeclared\":\"%s\",\"cfaUsed\":\"%s\",\"cfaCostDeclared\":%.4f,\"cfaCostUsed\":%.4f,\"cfaGreenRatio\":%.4f,"
         "\"lsm\":%d,\"lsmCols\":%d,\"lsmRows\":%d,\"lsmMin\":%.4f,\"lsmMax\":%.4f,\"lsmCenterR\":%.4f,\"lsmCornerR\":%.4f,"
-        "\"locusOn\":%d,\"locusW\":%.4f,\"locusCorr\":[%.4f,%.4f,%.4f]}",
+        "\"locusOn\":%d,\"locusW\":%.4f,\"locusCorr\":[%.4f,%.4f,%.4f],"
+        "\"opGain\":%d,\"opCornerR\":%.4f,\"opCenterR\":%.4f,\"iso\":%d}",
         (int)tags.get(274,1), haveFM1?1:0, haveFM2?1:0, haveCM1?1:0, haveCM2?1:0,
         (int)tags.get(50778,0), (int)tags.get(50779,0), interpW,
         neutral[0], neutral[1], neutral[2], san(gains[0]), san(gains[1]), san(gains[2]),
@@ -938,7 +1068,15 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
         cfaDeclared, cfaUsed, cfaCostDeclared, cfaCostUsed, cfaGreenRatio,
         lsm.valid ? 1 : 0, lsm.valid ? lsm.cols : 0, lsm.valid ? lsm.rows : 0,
         lsmMin, lsmMax, lsmCenterR, lsmCornerR,
-        locusOn ? 1 : 0, san((double)locusW), san(locusCorr[0]), san(locusCorr[1]), san(locusCorr[2]));
+        locusOn ? 1 : 0, san((double)locusW), san(locusCorr[0]), san(locusCorr[1]), san(locusCorr[2]),
+        opApplied ? 1 : 0,
+        san(opApplied && !opMaps.empty() && !opMaps[0].gains.empty() ? (double)opMaps[0].gains[0] : 1.0),
+        san(opApplied && !opMaps.empty()
+                ? (double)sampleOpcodeGain(opMaps[0],
+                                           (int)opMaps[0].left + (int)(opMaps[0].right - opMaps[0].left) / 2,
+                                           (int)opMaps[0].top + (int)(opMaps[0].bottom - opMaps[0].top) / 2, 1)
+                : 1.0),
+        isoVal);
     result.debugJson = buf;
   }
 
@@ -1004,7 +1142,7 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
     rgb = std::move(out);
   }
 
-  result.w = rgb.w; result.h = rgb.h; result.rgb = std::move(rgb.px); result.ok = true;
+  result.w = rgb.w; result.h = rgb.h; result.rgb = std::move(rgb.px); result.iso = isoVal; result.ok = true;
   return result;
 }
 
