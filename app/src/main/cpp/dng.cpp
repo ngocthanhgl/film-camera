@@ -787,8 +787,37 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
       }
   }, &cctx);
 
-  // DefaultCrop intentionally NOT applied: owner decision — full sensor readout,
-  // do not crop anything (2026-12-13). ActiveArea (readout bounds) above still applies.
+  // --- DefaultCrop (tags 50719 Origin / 50720 Size), sensor space, pre-rotation ---
+  // Coordinator reversal of the 2026-12-13 full-sensor decision (beta.27 P0-4;
+  // sign-off given). Origin = (left, top), Size = (width, height) in FULL-IMAGE
+  // sensor coordinates; intersected with ActiveArea and converted to plane
+  // coords. Applied here — after the pattern-anchored stages above (levels,
+  // shading, demosaic, WB, FM) and before the orientation rotation below — so
+  // border geometry is sensor-space correct and the inactive margin (rendered
+  // at the film-black floor) no longer pollutes downstream placement and
+  // local-exposure statistics. Absent/invalid tags: full ActiveArea, as before.
+  if (auto* co = tags.arr(50719); co && co->size() >= 2) {
+    if (auto* cs = tags.arr(50720); cs && cs->size() >= 2) {
+      auto finiteI = [](double v, int fb) {
+        return std::isfinite(v) && v >= -1000000 && v <= 1000000 ? (int)v : fb;
+      };
+      const int ox = finiteI((*co)[0], aLeft), oy = finiteI((*co)[1], aTop);
+      const int cwid = finiteI((*cs)[0], 0), chei = finiteI((*cs)[1], 0);
+      const int x0 = std::clamp(std::max(ox, aLeft) - aLeft, 0, cw);
+      const int y0 = std::clamp(std::max(oy, aTop) - aTop, 0, ch);
+      const int x1 = std::clamp(std::min(ox + cwid, aRight) - aLeft, x0, cw);
+      const int y1 = std::clamp(std::min(oy + chei, aBottom) - aTop, y0, ch);
+      if (x1 > x0 && y1 > y0 && (x1 - x0 < cw || y1 - y0 < ch)) {
+        Image3 cropped(x1 - x0, y1 - y0);
+        for (int y = y0; y < y1; ++y) {
+          const float* srcRow = &rgb.px[(size_t)y * cw * 3 + (size_t)x0 * 3];
+          std::memcpy(&cropped.px[(size_t)(y - y0) * cropped.w * 3], srcRow,
+                      (size_t)(x1 - x0) * 3 * sizeof(float));
+        }
+        rgb = std::move(cropped);
+      }
+    }
+  }
 
   // --- Orientation (TIFF tag 274): sensor-native pixels -> display orientation ---
   // CameraX DNGs store sensor orientation with EXIF orientation tag; output JPEG

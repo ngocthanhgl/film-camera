@@ -998,22 +998,47 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
 void applyLocalExposure(Image3& img) {
   if (img.w < 256 || img.h < 256) return;
   const int sw = std::max(8, img.w / 16), sh = std::max(8, img.h / 16);
-  std::vector<float> grid((size_t)sw * sh, 0.f), samples;
-  samples.reserve(65536);
+  // Area-average per cell over valid pixels (beta.27 P0-3). The old
+  // single-pixel sampling let one black/texture pixel poison a whole cell
+  // (log2(1e-6) = -19.9 written into the grid even though such samples were
+  // excluded from the median list); cells are now the mean log-luminance of
+  // their valid pixels (Y > 1e-5), with the frame median as fallback for
+  // cells containing no valid pixel. Median is over valid cells (equal-area
+  // partition, so it tracks the pixel median; sim delta vs full-pixel median
+  // was 0.0035 EV). Smoothing/clamp/strength below are unchanged.
+  std::vector<float> grid((size_t)sw * sh, 0.f);
+  std::vector<char> cellValid((size_t)sw * sh, 0);
+  std::vector<float> samples;
+  samples.reserve((size_t)sw * sh);
   for (int sy = 0; sy < sh; ++sy) {
-    const int y = std::min(img.h - 1, (int)((sy + 0.5) * (double)img.h / sh));
+    const int y0 = (int)((double)sy * img.h / sh);
+    const int y1 = std::min(img.h, std::max(y0 + 1, (int)((double)(sy + 1) * img.h / sh)));
     for (int sx = 0; sx < sw; ++sx) {
-      const int x = std::min(img.w - 1, (int)((sx + 0.5) * (double)img.w / sw));
-      const size_t i = ((size_t)y * img.w + x) * 3;
-      const float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
-      const float ly = std::log2(std::max(Y, 1e-6f));
-      grid[(size_t)sy * sw + sx] = ly;
-      if (Y > 1e-5f) samples.push_back(ly);
+      const int x0 = (int)((double)sx * img.w / sw);
+      const int x1 = std::min(img.w, std::max(x0 + 1, (int)((double)(sx + 1) * img.w / sw)));
+      double sum = 0.0;
+      int cnt = 0;
+      for (int y = y0; y < y1; ++y) {
+        const size_t row = (size_t)y * img.w;
+        for (int x = x0; x < x1; ++x) {
+          const size_t i = (row + x) * 3;
+          const float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+          if (Y > 1e-5f) { sum += std::log2(std::max(Y, 1e-6f)); ++cnt; }
+        }
+      }
+      if (cnt > 0) {
+        const float v = (float)(sum / cnt);
+        grid[(size_t)sy * sw + sx] = v;
+        cellValid[(size_t)sy * sw + sx] = 1;
+        samples.push_back(v);
+      }
     }
   }
   if (samples.size() < 64) return;
   std::sort(samples.begin(), samples.end());
   const double medianLog = samples[samples.size() / 2];
+  for (size_t i = 0; i < grid.size(); ++i)
+    if (!cellValid[i]) grid[i] = (float)medianLog;
   for (int pass = 0; pass < 2; ++pass) {
     std::vector<float> next = grid;
     for (int y = 0; y < sh; ++y)
@@ -1140,8 +1165,10 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     });
   }
 
-  // FULL SENSOR — no crop (owner decision 2026-12-13, overrides spec §7.11 3:2 crop):
-  // developed frame = the entire sensor readout (already orientation-corrected by dng.cpp).
+  // DefaultCrop applied in dng.cpp (beta.27 P0-4, coordinator reversal of the
+  // 2026-12-13 full-sensor decision): developed frame = ActiveArea ∩ DefaultCrop,
+  // already orientation-corrected by dng.cpp. Files without crop tags keep the
+  // full ActiveArea readout.
   const float pixelSizeUm = 36000.0f / (float)std::max(img.w, img.h);  // 36mm = sensor long edge reference
 
   // Exposure normalisation (§7.9) + film_ev scalar (homogeneous, see ADR-001 notes).
