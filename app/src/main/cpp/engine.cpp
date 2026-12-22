@@ -728,7 +728,7 @@ struct SceneHdrCalib {
   }
 };
 
-SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
+SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float filmEv) {
   SceneHdrCalib c;
   constexpr int N = 1024;
   Image3 ramp(N, 1);
@@ -737,7 +737,7 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
   for (int i = 0; i < N; ++i) {
     const double ls = -14.0 + 17.0 * (double)i / (double)(N - 1);
     c.x[i] = ls;
-    const float v = (float)std::exp2(ls) * 2.0f;  // filmEv = +1 reference develop
+    const float v = (float)std::exp2(ls) * std::pow(2.f, filmEv);  // actual runtime filmEv (calib must match develop)
     ramp.px[3 * i] = v;
     ramp.px[3 * i + 1] = v;
     ramp.px[3 * i + 2] = v;
@@ -805,9 +805,9 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount) {
   return c;
 }
 
-float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
+float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float filmEv) {
   if (img.w < 8 || img.h < 8) return 1.0f;
-  const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount);
+  const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount, filmEv);
   if (!calib.ok) return 1.0f;
   const size_t npix = (size_t)img.w * img.h;
   const int step = (int)std::max(1.0, std::ceil(std::sqrt((double)npix / 262144.0)));
@@ -842,12 +842,15 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount) {
     return t * t * (3.0 - 2.0 * t);
   };
   const double liftNeed = std::log2(calib.s50 / v50);
-  // Low-key is judged on the UN-HDR print's brightest 0.5% (lights) on this
-  // pack, not on absolute scene level or the mid-tones: a slow cine stock with
-  // tiny bright lights is an HDR frame, not a night frame. If even the lights
-  // print below 0.22 linear, reduce the automatic lift (up to 60%).
-  const double baseY995 = calib.yAt(kx[9]);
-  const double lowkey = std::clamp((std::log2(0.22) - std::log2(std::max(baseY995, 1e-6))) / 1.2, 0.0, 1.0);
+  // Low-key is scene-relative to this pack's anchor: a frame only counts as
+  // night when it needs more than 4 EV of lift to reach S50 (beta.26 fix,
+  // cherry-picked onto the beta.17 base after simulation on FC_Gold200_0118:
+  // the old un-HDR-print test (brightest 0.5% printing below 0.22 linear)
+  // judged dim indoor Gold 200 frames as night and cut their lift by up to
+  // 60% — at -4 EV equivalent it gave g=+1.04 instead of the needed +2.6,
+  // rendering p50 at 0.105 encoded instead of ~0.35. That was the 'Gold 200
+  // comes out dark, needs lots of light / EV crank-up' defect.)
+  const double lowkey = std::clamp((std::log2(calib.s50 / 16.0) - std::log2(std::max(v50, 1e-9))) / 2.0, 0.0, 1.0);
   double g = 0.0;
   if (liftNeed > 0.0) {
     g = std::min(liftNeed, 2.6) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
@@ -1023,7 +1026,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   });
   float starWhiteScale = 1.0f;
   if (!neutral && !pack.positive && prm.autoPrintExposure) {
-    starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount);
+    starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount, prm.filmEv);
     stageMean("scene HDR balance", img);
   }
   const float filmScale = std::pow(2.f, prm.filmEv);
