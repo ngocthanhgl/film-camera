@@ -36,7 +36,7 @@ struct EngineParams {
   float printGamma = 1.f;
   float printGammaR = 1.f, printGammaG = 1.f, printGammaB = 1.f;
   float lensBlurUm = 0.f;
-  float scannerBlurUm = 12.f;  // 12um whole-chain scan softness (sigma ~1.37px @4096): melts <=2px sensor noise into dye-cloud scale; unsharp stays 1.0
+  float scannerBlurUm = 0.f;  // 0 = off (owner: RAW micro-detail must survive; slider available for manual scan softness)
   /** Veiling glare added as a constant neutral veil in linear ProPhoto after
    *  B/W correction (Path N only; reference add_glare mean = percent/100,
    *  default 0.1% lifts the black floor like a real scan; 0 = off). */

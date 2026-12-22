@@ -872,7 +872,7 @@ data class RedevelopTweaks(
     val printGammaG: Float = 1f,
     val printGammaB: Float = 1f,
     val lensBlurUm: Float = 0f,
-    val scannerBlurUm: Float = 12f,
+    val scannerBlurUm: Float = 0f,
     val viewGlare: Float = DEFAULT_VIEW_GLARE,
     val preflashExposure: Float = 0f,
     val preflashM: Float = 0f,
@@ -940,7 +940,7 @@ private fun RedevelopSheet(
     var printGammaG by remember { mutableStateOf(saved?.printGammaG ?: 1f) }
     var printGammaB by remember { mutableStateOf(saved?.printGammaB ?: 1f) }
     var lensBlurUm by remember { mutableStateOf(saved?.lensBlurUm ?: 0f) }
-    var scannerBlurUm by remember { mutableStateOf(saved?.scannerBlurUm ?: 12f) }
+    var scannerBlurUm by remember { mutableStateOf(saved?.scannerBlurUm ?: 0f) }
     var viewGlare by remember { mutableStateOf(saved?.viewGlare ?: DEFAULT_VIEW_GLARE) }
     var preflashExposure by remember { mutableStateOf(saved?.preflashExposure ?: 0f) }
     var preflashM by remember { mutableStateOf(saved?.preflashM ?: 0f) }
@@ -1034,7 +1034,7 @@ private fun RedevelopSheet(
     if (abs(viewGlare - DEFAULT_VIEW_GLARE) > 1e-4f) printChanges += "Veil ${String.format(Locale.US, "%.1f", viewGlare * 100)}%"
     val opticsChanges = mutableListOf<String>()
     if (lensBlurUm != 0f) opticsChanges += "Lens blur ${lensBlurUm.toInt()} µm"
-    if (scannerBlurUm != 12f) opticsChanges += "Scanner blur ${scannerBlurUm.toInt()} µm"
+    if (scannerBlurUm != 0f) opticsChanges += "Scanner blur ${scannerBlurUm.toInt()} µm"
     if (unsharpScale != 1f) opticsChanges += "Unsharp ${"%.1f".format(unsharpScale)}×"
     if (!bwCorrection) opticsChanges += "B/W correction off"
     val diffusionChanged = diffusionStrength != 0f || diffusionFamily != 0 || diffusionSize != 1f || diffusionWarmth != 0f
