@@ -62,7 +62,7 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
   params.rotationDegrees = rotationDegrees;
   params.sceneEv = fin(sceneEv, 0.f);
   params.halationScale = fin(halationScale, 1.f);
-  params.grainScale = fin(grainScale, 0.5f);
+  params.grainScale = fin(grainScale, 1.f);
   params.bloomScale = fin(bloomScale, 0.f);
   params.caScale = fin(caScale, 0.f);
   params.autoPrintExposure = autoPrintExposure != JNI_FALSE;

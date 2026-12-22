@@ -283,7 +283,7 @@ object Prefs {
         val rotationIndex: Int = 0,
         val paperProfileId: String = "",
         val halationScale: Float = 1f,
-        val grainScale: Float = 0.5f,
+        val grainScale: Float = 1f,
         val bloomScale: Float = 0f,
         val caScale: Float = 0f,
         val printExposureCompensationEv: Float = 0f,

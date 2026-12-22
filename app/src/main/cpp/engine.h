@@ -21,7 +21,7 @@ struct EngineParams {
   float sceneEv = 0.f;  // capture wheel EV (reference camera.exposure_compensation_ev);
                         // keys auto print-exposure compensation. Baseline/rescue EV excluded.
   float halationScale = 1.f;  // runtime multiplier on baked halation amounts (1 = pack values)
-  float grainScale = 0.5f;    // runtime grain amount (0 = off, 1 = pack values, >1 = stronger/coarser); interim deck default 0.5 (density-remap/ISO pending)
+  float grainScale = 1.f;     // runtime grain amount (0 = off, 1 = pack values, >1 = stronger/coarser); reference universal (beta.51 audit)
   float bloomScale = 0.f;     // highlight bloom added back after halation (0 = off, default)
   float caScale = 0.f;        // lateral chromatic aberration strength (0 = off, default)
   // Upstream-parity re-develop controls (defaults = stock behaviour):

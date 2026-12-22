@@ -66,7 +66,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val exportDng = inputData.getBoolean(KEY_EXPORT_DNG, false)
         val isRedevelop = inputData.getBoolean(KEY_REDEVELOP, false)
         val halationScale = inputData.getFloat(KEY_HALATION, 1f)
-        val grainScale = inputData.getFloat(KEY_GRAIN, 0.5f)
+        val grainScale = inputData.getFloat(KEY_GRAIN, 1f)
         val bloomScale = inputData.getFloat(KEY_BLOOM, 0f)
         val caScale = inputData.getFloat(KEY_CA, 0f)
         val printExposureCompensationEv = inputData.getFloat(KEY_PRINT_EXP_EV, 0f)

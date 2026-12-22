@@ -42,7 +42,7 @@ data class EngineParams(
     /** Runtime multiplier on baked halation amounts (1 = pack values). */
     val halationScale: Float = 1f,
     /** Runtime grain amount: 0 = off, 1 = pack values, >1 = stronger/coarser grain. */
-    val grainScale: Float = 0.5f,
+    val grainScale: Float = 1f,
     /** Highlight bloom amount (0 = off, default; re-develop option). */
     val bloomScale: Float = 0f,
     /** Lateral chromatic aberration strength (0 = off, default; re-develop option). */

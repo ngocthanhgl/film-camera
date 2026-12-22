@@ -854,7 +854,7 @@ private fun ViewerPage(
 /** All optional re-develop adjustments beyond film/EV/gamut/rotation (defaults = stock behaviour). */
 data class RedevelopTweaks(
     val halationScale: Float = 1f,
-    val grainScale: Float = 0.5f,
+    val grainScale: Float = 1f,
     val bloomScale: Float = 0f,
     val caScale: Float = 0f,
     val printExposureCompensationEv: Float = 0f,
