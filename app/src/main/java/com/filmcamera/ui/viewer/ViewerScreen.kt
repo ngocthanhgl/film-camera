@@ -920,7 +920,7 @@ private fun RedevelopSheet(
     var ev by remember { mutableStateOf(saved?.ev ?: 0f) }
     var gamutIndex by remember { mutableStateOf((saved?.gamut ?: Prefs.gamut).coerceIn(0, 1)) }
     var rotationIndex by remember { mutableStateOf(saved?.rotationIndex ?: 0) } // 0 = Auto (from capture), else 0/90/180/270
-    var halationScale by remember { mutableStateOf(saved?.halationScale ?: 1f) }
+    var halationScale by remember { mutableStateOf(saved?.halationScale ?: selected.halationScaleDefault) }
     var grainScale by remember { mutableStateOf(saved?.grainScale ?: 0.5f) }
     var bloomScale by remember { mutableStateOf(saved?.bloomScale ?: 0f) }
     var caScale by remember { mutableStateOf(saved?.caScale ?: 0f) }
@@ -993,7 +993,7 @@ private fun RedevelopSheet(
     val rotationLabels = listOf("Auto", "0°", "90°", "180°", "270°")
     val diffusionFamilies = listOf("Blk Pro-Mist", "Pro-Mist", "Glimmerglass", "CineBloom")
     val filmChanges = mutableListOf<String>()
-    if (halationScale != 1f) filmChanges += "Halation ${"%.1f".format(halationScale)}×"
+    if (halationScale != selected.halationScaleDefault) filmChanges += "Halation ${"%.1f".format(halationScale)}×"
     if (grainScale != 0.5f) filmChanges += "Grain ${"%.1f".format(grainScale)}×"
     if (bloomScale != 0f) filmChanges += "Bloom ${"%.1f".format(bloomScale)}×"
     if (caScale != 0f) filmChanges += "CA ${"%.1f".format(caScale)}×"

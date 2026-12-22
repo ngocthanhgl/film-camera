@@ -24,6 +24,12 @@ enum class Film(
     /** Alternate print paper offered in re-develop (cine stocks only): the RA-4
      *  alternative to the default Vision 2383 cinema print film. */
     val altPaperProfileId: String? = null,
+    /** Per-stock default halation amount multiplier (research: spektrafilm
+     *  still/weak preset stocks bake 5.3x the strong-preset halation of every
+     *  other stock; 0.5 derates that tier to a still-visible 2.7x, strong
+     *  stocks keep the reference 1.0). Applied at capture enqueue and as the
+     *  re-develop sheet initial value when no saved state exists. */
+    val halationScaleDefault: Float = 1f,
 ) {
     PORTRA_400(
         profileId = "kodak_portra_400",
@@ -40,6 +46,7 @@ enum class Film(
         iso = 200,
         accentArgb = 0xFFF2B134L,
         path = FilmPath.NEGATIVE_PRINT,
+        halationScaleDefault = 0.5f,
     ),
     FUJI_C200(
         profileId = "fujifilm_c200",
@@ -48,6 +55,7 @@ enum class Film(
         iso = 200,
         accentArgb = 0xFF4FAE7BL,
         path = FilmPath.NEGATIVE_PRINT,
+        halationScaleDefault = 0.5f,
     ),
     /**
      * Imagined film (spec §9), baked from the Provia 100F profile as a positive
@@ -103,6 +111,7 @@ enum class Film(
         iso = 64,
         accentArgb = 0xFFE2574CL,
         path = FilmPath.POSITIVE_SCAN,
+        halationScaleDefault = 0.5f,
     ),
     // --- Added round: the remaining filming stocks in the same pinned spektrafilm tree.
     // Paper = each profile's info.target_print (verified in data/profiles/*.json at the pin):
@@ -124,6 +133,7 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFF4A90D9L,
         path = FilmPath.NEGATIVE_PRINT,
+        halationScaleDefault = 0.5f,
     ),
     ULTRAMAX_400(
         profileId = "kodak_ultramax_400",
@@ -132,6 +142,7 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFFFF8A3DL,
         path = FilmPath.NEGATIVE_PRINT,
+        halationScaleDefault = 0.5f,
     ),
     EKTACHROME_100(
         profileId = "kodak_ektachrome_100",
