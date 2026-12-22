@@ -92,6 +92,68 @@ def main() -> int:
 
     lut_a = load("lut_a.f16", res_a)
     scalars = json.loads((pack / "scalars.json").read_text())
+    # --- Pack.bin F-slot verification (beta.51 audit defect 7: the gate never
+    # read pack.bin, so F-order/scalar bugs shipped green - e.g. beta.47's
+    # F24=0 lut-mode read). Rebuild the expected F array from scalars/wires
+    # exactly as write_pack_bin does and compare slot by slot. ---
+    def _check_pack_bin() -> list:
+        import struct as _st
+        data = (pack / "pack.bin").read_bytes()
+        errs = []
+        if len(data) < 36 + 96 * 4:
+            return [f"pack.bin too short ({len(data)}B)"]
+        if data[:8] != b"FCPAK1\x00\x00":
+            errs.append("pack.bin magic mismatch")
+        ver, ra, rbc, pos = _st.unpack_from("<IIII", data, 8)
+        got_res_a = wires["lut_a"]["res"]
+        got_res_bc = wires["lut_cp" if args.positive else "lut_b"]["res"]
+        if (ra, rbc, pos) != (got_res_a, got_res_bc, 1 if args.positive else 0):
+            errs.append(f"pack.bin header res/positive {(ra, rbc, pos)} != wires {(got_res_a, got_res_bc, args.positive)}")
+        F = _st.unpack_from("<96f", data, 36)
+        h, g, d, bw = scalars["halation"], scalars["grain"], scalars["dir_couplers"], scalars["bw_correction"]
+        cmy_min, cmy_max = wires["cmy_film"]["d_min"], wires["cmy_film"]["d_max"]
+        if args.positive:
+            p_min = p_max = [0.0, 0.0, 0.0]
+        else:
+            p_min, p_max = wires["lut_c"]["d_min"], wires["lut_c"]["d_max"]
+        exp = []
+        exp += [-4.0, 2.1]
+        exp += list(cmy_min) + list(cmy_max) + list(p_min) + list(p_max)
+        exp += [float(x) for row in d["matrix"] for x in row]
+        exp += [1.0 if d["active"] else 0.0, d["diffusion_size_um"], d["diffusion_tail_um"], d["diffusion_tail_weight"]]
+        exp += [1.0 if h["active"] else 0.0, h["boost_ev"], h["boost_range"], h["protect_ev"]]
+        exp += [h["scatter_amount"], h["scatter_spatial_scale"]]
+        exp += list(h["scatter_core_um"]) + list(h["scatter_tail_um"]) + list(h["scatter_tail_weight"])
+        exp += [h["halation_amount"], h["halation_spatial_scale"]]
+        exp += list(h["halation_strength"]) + list(h["halation_first_sigma_um"])
+        exp += [float(h["halation_n_bounces"]), h["halation_bounce_decay"], 1.0 if h["halation_renormalize"] else 0.0]
+        exp += [1.0 if g["active"] else 0.0, 1.0 if g["sublayers_active"] else 0.0, g["particle_area_um2"]]
+        exp += list(g["particle_scale"]) + list(g["particle_scale_layers"])
+        exp += list(g["density_min"]) + list(g["uniformity"])
+        exp += [g["blur"], g["blur_dye_clouds_um"], g["micro_structure"][0], g["micro_structure"][1]]
+        exp += [1.0 if bw["enabled"] else 0.0, bw["m"], bw["q"]]
+        exp += [scalars["scanner"]["unsharp_mask"][0], scalars["scanner"]["unsharp_mask"][1]]
+        exp += [scalars["density_curve_gamma"]]
+        exp += [float(bw.get("filming_exposure_factor", 1.0))]
+        if len(exp) != 79:
+            errs.append(f"expected-vector built with {len(exp)} slots (logic bug in gate)")
+        for i, e in enumerate(exp):
+            if abs(F[i] - float(e)) > 1e-6 * max(1.0, abs(float(e))):
+                errs.append(f"F[{i}] pack={F[i]:.6g} scalars={float(e):.6g}")
+        pf = F[79:96]
+        if args.positive:
+            if any(v != 0.0 for v in pf):
+                errs.append("positive pack print factors must be zero")
+        else:
+            if any((not (v > 0)) or v != v for v in pf):
+                errs.append("negative pack print factors must be finite > 0")
+        return errs
+    _pack_errs = _check_pack_bin()
+    if _pack_errs:
+        print("PACK.BIN FAIL: " + "; ".join(_pack_errs[:12]), file=sys.stderr)
+        return 3
+    print("pack.bin F-slots verified vs scalars.json")
+
     gamma = float(scalars.get("density_curve_gamma", 1.0))
     dir_matrix = np.array(scalars["dir_couplers"]["matrix"], dtype=np.float64)
     is_positive = bool(args.positive)
