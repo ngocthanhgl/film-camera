@@ -384,7 +384,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
 
   // FULL SENSOR — no crop (owner decision 2026-12-13, overrides spec §7.11 3:2 crop):
   // developed frame = the entire sensor readout (already orientation-corrected by dng.cpp).
-  const float pixelSizeUm = 36000.0f / (float)std::max(img.w, img.h);  // 36mm = sensor long edge reference
+  const float pixelSizeUm = 35000.0f / (float)std::max(img.w, img.h);  // 35mm reference frame (resize.py:18 parity; was 36000, +2.8% skew)
 
   // Exposure normalisation (§7.9) + film_ev scalar (homogeneous, see ADR-001 notes).
   // appliedAeBiasEv is SIGNED compensation (-0.7): restore is 2^(-bias) (see Exposure.kt).
@@ -762,7 +762,12 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // stayed crushed dark — a lab printer would have held print midgrey in both cases.
     // The +1.0 develop baseline and re-develop rescue EV are intentional lifts OUTSIDE
     // this compensation (they are not part of sceneEv), so they still brighten/darken.
-    float factor = prm.autoPrintExposure ? printFactorAt(pack, prm.sceneEv) : 1.f;
+    // Relative factor: LUT-B was baked WITH normalize factor_midgray(0) already
+    // applied (lut_mode leaves normalize on), so the absolute pf would square
+    // f0 (+0.09 EV constant error, audit beta.51). Relative pf(sceneEv)/pf(0)
+    // restores reference semantics with existing packs (no rebake needed).
+    const float pf0 = printFactorAt(pack, 0.f);
+    float factor = prm.autoPrintExposure ? printFactorAt(pack, prm.sceneEv) / (pf0 > 0.f ? pf0 : 1.f) : 1.f;
     float mul = factor * std::pow(2.f, prm.printExposureCompensationEv);
     // Enlarger filtration (M/Y CC shifts) + preflash, applied in LINEAR print
     // exposure exactly where the reference applies them (after the mid-grey
@@ -842,6 +847,24 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     float lo[3] = {pack.f[2], pack.f[3], pack.f[4]};
     float hi[3] = {pack.f[5], pack.f[6], pack.f[7]};
     sampleLut(img, pack.lutC, (int)pack.resBC, lo, hi);  // LUT-C' -> linear ProPhoto
+    // Path-P B/W correction (audit defect 1): baked m/q (targets 1.0/0.0) were
+    // never applied - slide whites sat at clear-film Y (~0.7) instead of the
+    // baked anchor. Same Y-scalar mechanism as Path N.
+    if (pack.f[72] > 0.5f && prm.bwCorrection) {
+      Mat3 pp2xyzP = proPhotoToXyz();
+      const float wy0 = pp2xyzP[1][0], wy1 = pp2xyzP[1][1], wy2 = pp2xyzP[1][2];
+      const float m = pack.f[73], q = pack.f[74];
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y)
+          for (int x = 0; x < img.w; ++x) {
+            const size_t i = ((size_t)y * img.w + x) * 3;
+            float Y = wy0 * img.px[i] + wy1 * img.px[i + 1] + wy2 * img.px[i + 2];
+            float Yc = std::clamp(m * Y + q, 0.f, 1.f);
+            float sc = Y <= 0.f ? 0.f : Yc / (Y + 1e-10f);
+            img.px[i] *= sc; img.px[i + 1] *= sc; img.px[i + 2] *= sc;
+          }
+      });
+    }
   }
   progress(0.80f);
 
