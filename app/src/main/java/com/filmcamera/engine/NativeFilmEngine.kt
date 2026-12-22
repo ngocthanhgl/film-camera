@@ -179,7 +179,10 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
             )
         }
         if (rc == -1) throw EngineNotBakedException("pack missing/corrupt for $packId (rc=$rc)")
-        if (rc != 0) throw IllegalStateException("native develop rc=$rc ($packId)")
+        if (rc != 0) throw IllegalStateException(
+            if (rc == -4) "Unsupported DNG variant (rc=-4): engine supports uncompressed/Deflate 8/16-bit DNG only ($packId)"
+            else "native develop rc=$rc ($packId)"
+        )
         onProgress(1f)
         return DevelopResult(
             uriString = request.outputFile.absolutePath, // temp RGB file; worker saves to MediaStore

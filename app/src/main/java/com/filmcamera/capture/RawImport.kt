@@ -43,11 +43,25 @@ object RawImport {
         }
         val sidecar = File(dir, nameFor(".json"))
         try {
+            // Persistable grant: some OEM file managers only honour the read
+            // grant for the launching activity's lifetime / first reader.
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            com.filmcamera.diagnostics.CrashReporter.diag(context, "import: start uri=$uri")
             val input = context.contentResolver.openInputStream(uri)
                 ?: throw IOException("Cannot open selected file")
             input.use { ins ->
+                // SAF streams may short-read: fill the 4-byte header fully.
                 val head = ByteArray(4)
-                val n = ins.read(head)
+                var n = 0
+                while (n < 4) {
+                    val r = ins.read(head, n, 4 - n)
+                    if (r < 0) break
+                    n += r
+                }
                 val isTIFF = n == 4 && ((head[0] == 0x49.toByte() && head[1] == 0x49.toByte() && head[2] == 0x2A.toByte() && head[3] == 0x00.toByte()) ||
                     (head[0] == 0x4D.toByte() && head[1] == 0x4D.toByte() && head[2] == 0x00.toByte() && head[3] == 0x2A.toByte()))
                 if (!isTIFF) {
@@ -62,6 +76,7 @@ object RawImport {
                 }
             }
             if (dest.length() < 1024L) throw IOException("File too small to be a RAW photo")
+            com.filmcamera.diagnostics.CrashReporter.diag(context, "import: copied ${dest.length()} bytes -> ${dest.name}")
             val rotationCw = readOrientationCw(dest)
             val filmId = runCatching { com.filmcamera.data.Prefs.lastFilmId }.getOrDefault("kodak_portra_400")
             // Sidecar mirrors the capture contract. Imported frames have no AE

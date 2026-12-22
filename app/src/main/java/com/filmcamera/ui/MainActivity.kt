@@ -547,6 +547,7 @@ class MainActivity : ComponentActivity() {
                                 starFilterType = com.filmcamera.engine.DEFAULT_STAR_FILTER_TYPE,
                                 png16 = Prefs.outputPng16,
                             )
+                            com.filmcamera.diagnostics.CrashReporter.diag(applicationContext, "import: enqueued frame=${imp.frame} file=${imp.file.name} rot=${imp.rotationCw}")
                             Toast.makeText(applicationContext, "Importing RAW photo…", Toast.LENGTH_SHORT).show()
                         } catch (e: CancellationException) {
                             throw e
