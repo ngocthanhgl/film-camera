@@ -984,6 +984,26 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     });
   }
 
+  // Shadow R-lift (negatives only, beta.33): the pack toe crossover leaves deep
+  // print shadows R-deficient (delivered R-G ≈ -0.016 enc on neutral shadow
+  // patches; real Gold/Portra shadows go warm). A masked additive R lift in
+  // linear ProPhoto, fading in below Ypp 0.035 and full below 0.010, restores
+  // neutral-to-slightly-warm shadows (sim: Gold R-G -> ~+.004, Portra ~-.003
+  // at A=0.0008) without touching midtones/highlights (mask = 0 above Ypp
+  // 0.035) or any other channel. Post-pack, after the veil, before scanner
+  // blur/unsharp so the lift sees the same print the eye does.
+  if (!pack.positive) {
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < img.w; ++x) {
+          size_t i = ((size_t)y * img.w + x) * 3;
+          const float Ypp = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+          const float m = std::clamp((0.035f - Ypp) / 0.025f, 0.f, 1.f);
+          img.px[i] += 0.0008f * m;
+        }
+    });
+  }
+
   // Scanner lens blur (post-print optics of the scanner), then unsharp.
   if (prm.scannerBlurUm > 0.f) {
     float sigPx = prm.scannerBlurUm / pixelSizeUm;

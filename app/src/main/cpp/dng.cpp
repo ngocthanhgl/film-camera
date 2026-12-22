@@ -643,29 +643,14 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
 
   double gains[3];
   for (int c = 0; c < 3; ++c) gains[c] = neutral[1] / std::max(neutral[c], 1e-9);
-  parallelBlocks(rgb.h, [&](int y0, int y1) {
-    for (int y = y0; y < y1; ++y)
-      for (int x = 0; x < rgb.w; ++x)
-        for (int c = 0; c < 3; ++c) {
-          size_t i = ((size_t)y * rgb.w + x) * 3 + c;
-          rgb.px[i] *= (float)gains[c];
-        }
-  });
-
-  // --- Light chroma denoise (documented v1 deviation from noise-profile denoise §7.7) ---
-  {
-    Image3 blurred(cw, ch);
-    float sig[3] = {0.7f, 0.7f, 0.7f};
-    gaussianFilter(rgb, blurred, sig);
-    // Y from ProPhoto->XYZ row (luma); keep luma sharp, smooth chroma.
-    const float wy[3] = {0.28807107f, 0.71184331f, 0.00008565f};  // verified vs colour-science (color.cpp test)
-    for (size_t i = 0; i + 2 < rgb.px.size(); i += 3) {
-      float Y = wy[0] * rgb.px[i] + wy[1] * rgb.px[i + 1] + wy[2] * rgb.px[i + 2];
-      float Yb = wy[0] * blurred.px[i] + wy[1] * blurred.px[i + 1] + wy[2] * blurred.px[i + 2];
-      float d = Y - Yb;
-      rgb.px[i] += d; rgb.px[i + 1] += d; rgb.px[i + 2] += d;
-    }
-  }
+  // WB application + chroma denoise are deferred until after the FM/locus
+  // computation below (beta.33 C1 locus-projected WB): the locus correction
+  // needs the CM-interpolant weight w from that block, and both deferred
+  // stages touch only `rgb`, which the FM block does not. The AWB gains above
+  // are the pre-correction values; locusCorr (identity unless the projection
+  // fires) is folded into gains[] there, then applied exactly once. CFA-phase
+  // detection above already consumed the raw AWB neutral ratios and is
+  // intentionally unchanged.
 
   // --- Color: ForwardMatrix (interp by synthetic-neutral matching) or inv(ColorMatrix) ---
   auto permuteRows = [&](const std::vector<double>& m9) -> Mat3 {
@@ -721,6 +706,11 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
 
   Mat3 FM = FM1;
   float interpW = 0.f;
+  // C1 locus-projected WB state (beta.33; calib spec §1 Stage-1): correction
+  // factors folded into gains[] after this block. Identity unless fired.
+  double locusCorr[3] = {1.0, 1.0, 1.0};
+  float locusW = -1.f;
+  bool locusOn = false;
   if (haveFM2 && haveCM1 && haveCM2) {
     auto n1 = matVec(CM1, illumXyz(tags.get(50778, 21)));
     auto n2 = matVec(CM2, illumXyz(tags.get(50779, 21)));
@@ -740,10 +730,73 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
     for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) blended[i][j] = (1 - bestW) * FM1[i][j] + bestW * FM2[i][j];
     FM = blended;
     interpW = bestW;
+    // C1 Stage-1 projection: matrix-WB gains from the CM neutral locus at the
+    // fitted w (G-normalised n1/n2 interpolated at w, gains = 1/n_mat), as a
+    // correction to the AWB gains clamped to [0.98, 1.02] per channel (G
+    // normalised, so its correction is 1 by construction). Only the
+    // off-locus (perpendicular) part of the AWB neutral is corrected: on-locus
+    // AWB positions (0120 cloudy daylight, w≈0.05) move by <=~1.6% R / 0.6% B,
+    // and a misfit locus can never cast more than the clamp away from AWB.
+    // Main-lens gate (spec §1): FocalLength tag 37386 within [6.3, 6.8] mm;
+    // any missing/non-finite/non-positive input leaves gains AWB-unchanged.
+    {
+      const double focalMm = tags.get(37386, 0.0);
+      if (focalMm >= 6.3 && focalMm <= 6.8 && n1[1] > 0.f && n2[1] > 0.f &&
+          std::isfinite(n1[0]) && std::isfinite(n1[1]) && std::isfinite(n1[2]) &&
+          std::isfinite(n2[0]) && std::isfinite(n2[1]) && std::isfinite(n2[2])) {
+        double nMat[3];
+        for (int c = 0; c < 3; ++c)
+          nMat[c] = (1.0 - (double)bestW) * ((double)n1[c] / n1[1]) + (double)bestW * ((double)n2[c] / n2[1]);
+        if (nMat[0] > 0.0 && nMat[1] > 0.0 && nMat[2] > 0.0) {
+          double corrTry[3] = {1.0, 1.0, 1.0};
+          bool okCorr = true;
+          for (int c = 0; c < 3; ++c) {
+            const double gainsMatrix = nMat[1] / nMat[c];  // G-normalised: G gain = 1
+            const double ratio = gainsMatrix / gains[c];   // gains[] still AWB here
+            if (!std::isfinite(ratio) || !(gains[c] > 0.0)) { okCorr = false; break; }
+            corrTry[c] = std::clamp(ratio, 0.98, 1.02);
+          }
+          if (okCorr) {
+            for (int c = 0; c < 3; ++c) locusCorr[c] = corrTry[c];
+            locusW = bestW;
+            locusOn = true;
+          }
+        }
+      }
+    }
   } else if (haveFM2) {
     // No ColorMatrix to anchor neutrals: plain average is wrong in general; use FM1 only.
     FM = FM1;
   }
+
+  // --- WB application (deferred from the gains computation above) ---
+  // Fold the C1 locus correction (identity unless it fired) into the AWB
+  // gains, then apply the final gains exactly once, as before.
+  for (int c = 0; c < 3; ++c) gains[c] *= locusCorr[c];
+  parallelBlocks(rgb.h, [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y)
+      for (int x = 0; x < rgb.w; ++x)
+        for (int c = 0; c < 3; ++c) {
+          size_t i = ((size_t)y * rgb.w + x) * 3 + c;
+          rgb.px[i] *= (float)gains[c];
+        }
+  });
+
+  // --- Light chroma denoise (documented v1 deviation from noise-profile denoise §7.7) ---
+  {
+    Image3 blurred(cw, ch);
+    float sig[3] = {0.7f, 0.7f, 0.7f};
+    gaussianFilter(rgb, blurred, sig);
+    // Y from ProPhoto->XYZ row (luma); keep luma sharp, smooth chroma.
+    const float wy[3] = {0.28807107f, 0.71184331f, 0.00008565f};  // verified vs colour-science (color.cpp test)
+    for (size_t i = 0; i + 2 < rgb.px.size(); i += 3) {
+      float Y = wy[0] * rgb.px[i] + wy[1] * rgb.px[i + 1] + wy[2] * rgb.px[i + 2];
+      float Yb = wy[0] * blurred.px[i] + wy[1] * blurred.px[i + 1] + wy[2] * blurred.px[i + 2];
+      float d = Y - Yb;
+      rgb.px[i] += d; rgb.px[i + 1] += d; rgb.px[i + 2] += d;
+    }
+  }
+
   // Debug sidecar (exported with RAW for calibration/diagnosis — see engine.cpp).
   {
     // Never print inf/nan literally (invalid JSON): sanitize every float field.
@@ -770,7 +823,8 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
         "\"neutral\":[%.4f,%.4f,%.4f],\"gains\":[%.4f,%.4f,%.4f],"
         "\"black\":[%.3f,%.3f,%.3f,%.3f],\"white\":[%.1f,%.1f,%.1f,%.1f],\"shifted\":%d,\"sampleMax\":%u,\"bits\":%d,"
         "\"cfaDeclared\":\"%s\",\"cfaUsed\":\"%s\",\"cfaCostDeclared\":%.4f,\"cfaCostUsed\":%.4f,\"cfaGreenRatio\":%.4f,"
-        "\"lsm\":%d,\"lsmCols\":%d,\"lsmRows\":%d,\"lsmMin\":%.4f,\"lsmMax\":%.4f,\"lsmCenterR\":%.4f,\"lsmCornerR\":%.4f}",
+        "\"lsm\":%d,\"lsmCols\":%d,\"lsmRows\":%d,\"lsmMin\":%.4f,\"lsmMax\":%.4f,\"lsmCenterR\":%.4f,\"lsmCornerR\":%.4f,"
+        "\"locusOn\":%d,\"locusW\":%.4f,\"locusCorr\":[%.4f,%.4f,%.4f]}",
         (int)tags.get(274,1), haveFM1?1:0, haveFM2?1:0, haveCM1?1:0, haveCM2?1:0,
         (int)tags.get(50778,0), (int)tags.get(50779,0), interpW,
         neutral[0], neutral[1], neutral[2], san(gains[0]), san(gains[1]), san(gains[2]),
@@ -779,7 +833,8 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
         shifted?1:0, sampleMax, bits,
         cfaDeclared, cfaUsed, cfaCostDeclared, cfaCostUsed, cfaGreenRatio,
         lsm.valid ? 1 : 0, lsm.valid ? lsm.cols : 0, lsm.valid ? lsm.rows : 0,
-        lsmMin, lsmMax, lsmCenterR, lsmCornerR);
+        lsmMin, lsmMax, lsmCenterR, lsmCornerR,
+        locusOn ? 1 : 0, san((double)locusW), san(locusCorr[0]), san(locusCorr[1]), san(locusCorr[2]));
     result.debugJson = buf;
   }
 

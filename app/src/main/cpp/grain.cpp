@@ -252,6 +252,32 @@ void applyGrain(Image3& cmy, float pixelSizeUm, const Pack& pack,
     }
   }
 
+  // Post-channel density remap (beta.33, sublayer path only): the summed
+  // sublayer grain is near-flat vs total density (fast-layer saturation hands
+  // over to medium/slow layers), so shape the TOTAL deviation with a bell in
+  // total-density fraction p_tot before micro-structure/-densityMin/final
+  // blur. Mean-preserving (deviation scaling only); m(0.5)=1 keeps midtone
+  // grain at the grainScale=0.5 deck default, extremes fade to the 0.20
+  // floor (clamp lower bound 0.04 on 4p(1-p)). Specialist sim: sigma@p95/mid
+  // 0.53 -> 0.23-0.28, i.e. grain falls off in the deepest negative densities
+  // (print highlights) instead of staying plateau-high. Inactive path above
+  // is intentionally untouched (dead for shipped packs).
+  parallelBlocks(h, [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y)
+      for (int x = 0; x < w; ++x) {
+        const size_t pp = (size_t)y * w + x;
+        for (int c = 0; c < 3; ++c) {
+          const float dmaxCh = maxTotal[c] + densityMin[c];
+          if (!(dmaxCh > 0.f)) continue;
+          const float dTot = cmy.px[pp * 3 + c] + densityMin[c];
+          const float pTot = std::clamp(dTot / dmaxCh, 0.f, 1.f);
+          const float mPost = std::sqrt(std::clamp(4.f * pTot * (1.f - pTot), 0.04f, 1.f));
+          float& v = out.px[pp * 3 + c];
+          v = dTot + (v - dTot) * mPost;
+        }
+      }
+  });
+
   // Micro-structure (reference: only if sigma > 0.05; at phone pixel sizes this is a no-op)
   float microSigma = F[71] * 0.001f / pixelSizeUm;
   if (microSigma > 0.05f) {
