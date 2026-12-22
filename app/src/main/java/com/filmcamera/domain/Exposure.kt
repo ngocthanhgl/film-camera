@@ -2,7 +2,6 @@ package com.filmcamera.domain
 
 import kotlin.math.log2
 import kotlin.math.pow
-import kotlin.math.roundToLong
 
 /**
  * Exposure model (spec §6.3, §7.9, §8.3, §8.4). Pure math.
@@ -116,8 +115,11 @@ object Exposure {
         return (snap90(sensorRotationDegrees) + snap90(deviceDegrees)) % 360
     }
 
-    // ---- RAW metering v2 (beta.35; RAW_METERING_V2_DESIGN.md §3/§6) ----
-    // Pure helpers only (JVM-testable): the capture-side ladder + manual split.
+    // ---- RAW metering (beta.35 ladder; beta.39 v3 comp-delta still) ----
+    // Pure helper (JVM-testable): the capture-side bias ladder. The manual
+    // sensor split (beta.35 splitExposure) was REMOVED in beta.39 v3 -- the
+    // metered still now uses an AE-compensation delta on the converged AE
+    // state (beta.20-proven), so no shutter/ISO split is computed any more.
     // The metering bias reaches develop ONLY via sceneEv (see design §5);
     // appliedAeBiasEv/filmEv/evSteps are never touched by metering.
 
@@ -127,10 +129,8 @@ object Exposure {
     const val RAW_METER_TARGET_SLIDE = 0.70f
     /** Hard clamp on the intended metering bias (EV). */
     const val RAW_METER_CLAMP_EV = 2f
-    /** |bias| below this is not worth a manual still (legacy AE wins). */
+    /** |bias| below this is not worth metering (legacy AE wins). */
     const val RAW_METER_DEADBAND_EV = 0.25f
-    /** Handheld shutter cap when brightening: 1/30 s in ns (D3 tele 1/60 cap is OFF in v1). */
-    const val RAW_METER_SHUTTER_CAP_NS = 33_333_333L
 
     /**
      * Bias ladder (§3.3), clamped to ±[RAW_METER_CLAMP_EV], WITHOUT the
@@ -146,58 +146,6 @@ object Exposure {
             else -> -1.5 + log2((target / RAW_METER_TARGET_NEG).toDouble())
         }
         return bias.toFloat().coerceIn(-RAW_METER_CLAMP_EV, RAW_METER_CLAMP_EV)
-    }
-
-    /** Manual still exposure plan from [splitExposure] (exactBiasEv = delivered vs metered, EV). */
-    data class ManualExposurePlan(
-        val exposureTimeNs: Long,
-        val sensitivity: Int,
-        val frameDurationNs: Long,
-        val exactBiasEv: Float,
-    )
-
-    /**
-     * Manual split policy (§3.4): desired product t_m·iso_m·2^bias; darken by
-     * shutter first, brighten by shutter up to the [RAW_METER_SHUTTER_CAP_NS]
-     * handheld cap then ISO (analog cap first, digital as last resort).
-     * frameDuration = max(t, meterDurNs) — never below a proven-viable frame
-     * duration. Returns null on invalid inputs/ranges.
-     */
-    fun splitExposure(
-        meterTns: Long,
-        meterIso: Int,
-        meterDurNs: Long,
-        biasEv: Float,
-        expRange: LongRange,
-        sensRange: IntRange,
-        maxAnalog: Int?,
-    ): ManualExposurePlan? {
-        if (meterTns <= 0 || meterIso <= 0 || !biasEv.isFinite()) return null
-        if (expRange.first > expRange.last || sensRange.first > sensRange.last) return null
-        if (expRange.first <= 0 || sensRange.first <= 0) return null
-        val biasC = biasEv.coerceIn(-RAW_METER_CLAMP_EV, RAW_METER_CLAMP_EV)
-        val desired = meterTns.toDouble() * meterIso.toDouble() * 2.0.pow(biasC.toDouble())
-        val sensCap1 = minOf(sensRange.last, maxAnalog ?: sensRange.last).coerceAtLeast(sensRange.first)
-        val sensCap2 = sensRange.last
-        val tMax = if (biasC < 0f) expRange.last else minOf(expRange.last, RAW_METER_SHUTTER_CAP_NS)
-        fun solve(capIso: Int): Pair<Long, Int> {
-            var t = (meterTns.toDouble() * 2.0.pow(biasC.toDouble())).roundToLong().coerceIn(expRange.first, tMax)
-            var iso = (desired / t.toDouble()).roundToLong().toInt().coerceIn(sensRange.first, capIso)
-            t = (desired / iso.toDouble()).roundToLong().coerceIn(expRange.first, tMax)
-            return t to iso
-        }
-        var (t, iso) = solve(sensCap1)
-        if (t.toDouble() * iso.toDouble() < desired * 0.999 && sensCap2 > sensCap1) {
-            val (t2, iso2) = solve(sensCap2)
-            t = t2; iso = iso2
-        }
-        val exact = log2((t.toDouble() * iso.toDouble()) / (meterTns.toDouble() * meterIso.toDouble()))
-        return ManualExposurePlan(
-            exposureTimeNs = t,
-            sensitivity = iso,
-            frameDurationNs = maxOf(t, meterDurNs),
-            exactBiasEv = exact.toFloat(),
-        )
     }
 
     /** Pixel size in µm for a frame of [imageWidthPx] treated as 36mm long edge. Port helper for native spatial passes. */

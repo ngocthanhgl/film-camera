@@ -76,12 +76,11 @@ data class MeterOutcome(
     val biasPlan: Float = 0f,
 )
 
-/** Manual-still plan handed from metering to the still build (beta.35). */
+/** Metered-still plan handed from metering to the still build (beta.39 v3). */
 data class ManualPlan(
-    val exposureTimeNs: Long,
-    val sensitivity: Int,
-    val frameDurationNs: Long,
-    /** Planned exact bias from the split (fallback persisted value if the still RESULT lacks fields). */
+    /** Total AE compensation steps for the metered still (evSteps + delta, clamped to aeRange). */
+    val compSteps: Int,
+    /** Planned exact bias = (compSteps - evSteps) * aeStep (fallback persisted value). */
     val intendedBiasEv: Float,
 )
 class Camera2Controller(
@@ -659,11 +658,11 @@ class Camera2Controller(
 
     /**
      * Capture one RAW frame to [file] via DngCreator.
-     * Beta.35 metering v2: Phase M meters one preview-exposure RAW frame
-     * (stats + RESULT exposure), Phase S submits either a manual still at the
-     * planned exposure or -- on any metering failure -- the legacy AE still,
-     * bit-for-bit today's path. The repeating preview request is never
-     * touched (no light-up, no settle). The metering listener is fully
+     * Beta.39 metering v3: Phase M meters one preview-exposure RAW frame
+     * (image-only await; RESULT best-effort), Phase S submits either a
+     * metered AE-comp-delta still (reader-only) or -- on any metering
+     * failure -- the legacy AE still, bit-for-bit today's path. The repeating
+     * preview request is never touched (no light-up, no settle). The metering listener is fully
      * disarmed/drained and its image closed BEFORE the still listener arms
      * (beta.21 invariant -- the two can never coexist).
      */
@@ -723,20 +722,24 @@ class Camera2Controller(
             r.set(CaptureRequest.JPEG_ORIENTATION, info.sensorRotation)
             return r
         }
-        fun buildManualStill(pp: ManualPlan, includePreviewTarget: Boolean): CaptureRequest.Builder {
+        fun buildMeteredStill(pp: ManualPlan): CaptureRequest.Builder {
+            // Beta.39 v3 primary: reader-only still (NO preview target => zero
+            // preview swing), AE ON with the metered compensation delta. The
+            // repeating preview already converged AE at evSteps; the one-shot
+            // comp delta applies to this frame on compliant HALs without
+            // touching the repeating request (beta.20 needed settle only
+            // because it changed the repeating preview comp).
             val r = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
-            if (includePreviewTarget) previewSurface?.let { r.addTarget(it) }
             r.addTarget(rdr.surface)
             r.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-            r.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+            r.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
             r.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-            r.set(CaptureRequest.SENSOR_EXPOSURE_TIME, pp.exposureTimeNs)
-            r.set(CaptureRequest.SENSOR_SENSITIVITY, pp.sensitivity)
-            r.set(CaptureRequest.SENSOR_FRAME_DURATION, pp.frameDurationNs)
-            // AF + AWB regions from the snapshot only (no AE regions with AE off).
+            r.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, pp.compSteps)
+            // AF/AE/AWB regions from the snapshot (same set legacy applies).
             focusSnap?.let { rect ->
                 val arr = arrayOf(rect)
                 r.set(CaptureRequest.CONTROL_AF_REGIONS, arr)
+                r.set(CaptureRequest.CONTROL_AE_REGIONS, arr)
                 r.set(CaptureRequest.CONTROL_AWB_REGIONS, arr)
             }
             r.set(CaptureRequest.FLASH_MODE,
@@ -756,18 +759,17 @@ class Camera2Controller(
         var captureOk = false
         var manualUsed = false
         if (plan != null) {
-            // Rung 1: manual, reader-only (+ shading). Rung 2: manual + preview
-            // target, no shading. Rung 3 (below): legacy with its existing retry.
-            val b1 = buildManualStill(plan, includePreviewTarget = false)
+            // Beta.39 v3 primary rung: metered AE-comp still, reader-only
+            // (+ shading). Submit exception => legacy rung below (with its
+            // existing shading-retry preserved inside).
+            val b1 = buildMeteredStill(plan)
             applyLensShading(b1, info)
             captureOk = runCatching { ses.capture(b1.build(), cb, handler) }.isSuccess
             if (!captureOk) {
-                Log.w("Camera2Controller", "manual still rejected (reader-only); retrying with preview target, no shading")
-                val b2 = buildManualStill(plan, includePreviewTarget = true)
-                captureOk = runCatching { ses.capture(b2.build(), cb, handler) }.isSuccess
+                Log.w("Camera2Controller", "raw meter fail: aecomp_rejected (metered still submit rejected, falling back to legacy)")
+                meteringFail = "aecomp_rejected"
             }
             manualUsed = captureOk
-            if (!captureOk) meteringFail = "manual_submit_rejected"
         }
         if (!captureOk) {
             val b = buildLegacyStill()
@@ -847,7 +849,13 @@ class Camera2Controller(
      * coexist with this one (beta.21 invariant).
      */
     private suspend fun meterAndPlan(info: LensInfo, focusSnap: MeteringRectangle?): MeterOutcome {
-        // Beta.36 telemetry: every exit records a reason code (see MeterOutcome).
+        // Beta.39 v3: NO probe gate -- metering is attempted whenever the
+        // session exists; probe values are telemetry-info only (probeDump in
+        // every fail/success log). Beta.35's gate (physical-sensor AE modes /
+        // ranges) silently nulled every shot on this device because those
+        // keys are published on the logical parent, not the physical sensor
+        // (beta.20/25 had no gate and engaged). White/black reads are still
+        // required for stats normalisation; their absence is a stats failure.
         var seenP999 = 0f
         var seenBiasPlan = 0f
         val probeDump = "aeOffPhys=${info.aeOffPhysical} aeOffParent=${info.aeOffFromParent} src=${info.aeOffSource} " +
@@ -856,9 +864,6 @@ class Camera2Controller(
             Log.w("Camera2Controller", "raw meter fail: $reason $detail | $probeDump")
             return MeterOutcome(null, null, reason, seenP999, seenBiasPlan)
         }
-        if (!info.aeOffAvailable) return fail("probe_aeoff")
-        val expRangeR = info.exposureTimeRange ?: return fail("probe_exprange")
-        val sensRangeR = info.sensitivityRange ?: return fail("probe_sensrange")
         val dev = device ?: return fail("no_session")
         val ses = session ?: return fail("no_session")
         val rdr = reader ?: return fail("no_session")
@@ -903,23 +908,22 @@ class Camera2Controller(
             if (submitted.isFailure) {
                 return fail("submit_rejected", submitted.exceptionOrNull()?.javaClass?.simpleName ?: "?")
             }
-            // Beta.36 split timeouts: RESULT 1200ms, IMAGE 2500ms (beta.20/25
-            // awaited the image only, 1000-1500ms, and engaged on this device;
-            // vivo full-res RAW image delivery can lag the result callback).
+            // Beta.39: await IMAGE only as the hard requirement (2500ms;
+            // beta.20 proved 1000ms image delivery on this HAL). RESULT is
+            // best-effort with a short 1200ms non-fatal await -- it only feeds
+            // the exact-bias recompute; missing result => planned bias, NOT
+            // a legacy discard (beta.35's dual-hard-timeout was a silent-null
+            // path: a late image OR late result both killed metering).
             val (mres, mimg) = coroutineScope {
                 val r = async { withTimeoutOrNull(1200) { resultDeferred.await() } }
                 val im = async { withTimeoutOrNull(2500) { imageDeferred.await() } }
                 r.await() to im.await()
             }
-            if (mres == null) return fail("timeout_result")
-            if (mimg == null) return fail("timeout_image")
+            if (mimg == null) return fail("image_timeout", "result=${mres != null}")
             meterImg = mimg
-            val tM = runCatching { mres.get(CaptureResult.SENSOR_EXPOSURE_TIME) }.getOrNull()
-            val isoM = runCatching { mres.get(CaptureResult.SENSOR_SENSITIVITY) }.getOrNull()
-            val durM = runCatching { mres.get(CaptureResult.SENSOR_FRAME_DURATION) }.getOrNull() ?: 0L
-            if (tM == null || isoM == null || tM <= 0 || isoM <= 0) {
-                return fail("no_result_fields", "tM=$tM isoM=$isoM")
-            }
+            val tM = runCatching { mres?.get(CaptureResult.SENSOR_EXPOSURE_TIME) }.getOrNull() ?: 0L
+            val isoM = runCatching { mres?.get(CaptureResult.SENSOR_SENSITIVITY) }.getOrNull() ?: 0
+            val durM = runCatching { mres?.get(CaptureResult.SENSOR_FRAME_DURATION) }.getOrNull() ?: 0L
             val stats = withContext(Dispatchers.Default) {
                 rawMeterStats(mimg, focusSnap, blackPerSite, white, info.captureSize)
             } ?: return fail("stats_null")
@@ -932,26 +936,26 @@ class Camera2Controller(
             if (abs(bias) < com.filmcamera.domain.Exposure.RAW_METER_DEADBAND_EV) {
                 return fail("deadband", "bias=$bias p999=$p999 p98=$p98")
             }
-            val expPlan = com.filmcamera.domain.Exposure.splitExposure(
-                tM, isoM, durM, bias,
-                expRangeR.lower..expRangeR.upper,
-                sensRangeR.lower..sensRangeR.upper,
-                info.maxAnalogSensitivity,
-            ) ?: return fail("split_null", "bias=$bias tM=$tM isoM=$isoM")
-            // Ranges ate (almost) the whole correction --> legacy is at least as good.
-            if (abs(expPlan.exactBiasEv) < 0.05f) {
-                return fail("split_exact_small", "exact=${expPlan.exactBiasEv} bias=$bias")
+            // Beta.20-proven comp-delta method: steps from the device AE step,
+            // total clamped to the AE range (range clamp may shrink the delta;
+            // zero delivered delta => aecomp_rejected, legacy).
+            val aeStep = info.aeStep.coerceAtLeast(0.01f)
+            val deltaSteps = (bias / aeStep).roundToInt()
+            val compSteps = (evSteps + deltaSteps).coerceIn(info.aeRange.first, info.aeRange.last)
+            val deliveredSteps = compSteps - evSteps
+            if (deliveredSteps == 0) {
+                return fail("aecomp_rejected", "range clamp ate delta: evSteps=$evSteps delta=$deltaSteps range=${info.aeRange}")
             }
+            val intendedBiasEv = deliveredSteps * aeStep
             Log.d(
                 "Camera2Controller",
-                "raw meter p999=%.4f p98=%.4f clip=%.4f t_m=%d iso_m=%d target=%.2f bias=%.2f plan t=%d iso=%d dur=%d exact=%.2f | $probeDump".format(
-                    p999, p98, stats[4], tM, isoM, rawMeterTarget, bias,
-                    expPlan.exposureTimeNs, expPlan.sensitivity, expPlan.frameDurationNs, expPlan.exactBiasEv,
+                "raw meter v3 p999=%.4f p98=%.4f clip=%.4f result=%s t_m=%d iso_m=%d target=%.2f bias=%.2f compSteps=%d intended=%.2f | $probeDump".format(
+                    p999, p98, stats[4], mres != null, tM, isoM, rawMeterTarget, bias, compSteps, intendedBiasEv,
                 ),
             )
             return MeterOutcome(
                 MeterFrame(tM, isoM, durM, stats),
-                ManualPlan(expPlan.exposureTimeNs, expPlan.sensitivity, expPlan.frameDurationNs, expPlan.exactBiasEv),
+                ManualPlan(compSteps, intendedBiasEv),
                 "", p999, bias,
             )
         } finally {
