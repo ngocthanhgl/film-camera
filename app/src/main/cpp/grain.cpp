@@ -53,20 +53,33 @@ int binomial(Pcg32& rng, int n, float p) {
 }
 
 // layer_particle_model for one plane (single channel), into out[0..npix).
-void layerParticleModel(const float* density, float* out, size_t npix,
+// Beta.34: per-pixel-seeded PCG (splitmix64 hash of seedBase+pixel index) so
+// planes run row-parallel. Each pixel draws independent Poisson/Binomial
+// variables from its own stream — same distributions, same mean/variance per
+// density as the old single serial stream (verified RMS-vs-density in sim);
+// only the particular noise realization changes. Dye-cloud blur is applied
+// by the caller (applyGrain), as in the reference flow.
+void layerParticleModel(const float* density, float* out, int w, int h,
                         float densityMax, float nParticlesPerPixel, float uniformity,
-                        uint64_t seed, float blurParticleUm) {
-  Pcg32 rng(seed);
+                        uint64_t seedBase) {
   float odParticle = densityMax / std::max(nParticlesPerPixel, 1e-6f);
-  for (size_t i = 0; i < npix; ++i) {
-    float d = density[i];
-    float p = std::clamp(d / densityMax, 1e-6f, 1.f - 1e-6f);
-    float saturation = 1.f - p * uniformity * (1.f - 1e-6f);
-    int seeds = poisson(rng, nParticlesPerPixel / saturation);
-    int developed = binomial(rng, seeds, p);
-    out[i] = (float)developed * odParticle * saturation;
-  }
-  (void)blurParticleUm;  // dye-cloud blur applied by caller (applyGrain) via Image3 gaussian, as in reference flow
+  parallelBlocks(h, [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y)
+      for (int x = 0; x < w; ++x) {
+        const size_t i = (size_t)y * (size_t)w + (size_t)x;
+        uint64_t z = seedBase + 0x9E3779B97F4A7C15ULL * (uint64_t)(i + 1);
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+        z ^= z >> 31;
+        Pcg32 rng(z);
+        float d = density[i];
+        float p = std::clamp(d / densityMax, 1e-6f, 1.f - 1e-6f);
+        float saturation = 1.f - p * uniformity * (1.f - 1e-6f);
+        int seeds = poisson(rng, nParticlesPerPixel / saturation);
+        int developed = binomial(rng, seeds, p);
+        out[i] = (float)developed * odParticle * saturation;
+      }
+  });
 }
 
 // 1-D linear interp with clamp (np.interp / fast_interp semantics), x strictly increasing assumed.
@@ -80,26 +93,111 @@ float interpClamp(float x, const float* xs, const float* ys, int n) {
   return ys[lo] + t * (ys[hi] - ys[lo]);
 }
 
+// Per-sublayer density mapping for one pixel value `d` (negative: direct
+// interp; positive: negated-axis interp exactly as the original inline code
+// in applyGrain). Used for uniform-table build/self-check and as fallback.
+float layerMapScalar(const float* xs, const float* ys, int nn, bool positive, float d) {
+  if (!positive) return interpClamp(d, xs, ys, nn);
+  float nd = -d;
+  if (nd <= -xs[0]) return ys[0];
+  if (nd >= -xs[nn - 1]) return ys[nn - 1];
+  int lo = 0, hi = nn - 1;
+  while (hi - lo > 1) {
+    int mid = (lo + hi) / 2;
+    if (-xs[mid] <= nd) lo = mid; else hi = mid;
+  }
+  float t = (nd - (-xs[lo])) / ((-xs[hi]) - (-xs[lo]));
+  return ys[lo] + t * (ys[hi] - ys[lo]);
+}
+
+// Single-channel Gaussian blur helpers mirroring spatial.cpp's FIR (sigma<3,
+// truncate=3, reflect edges) and YVV IIR (sigma>=3) exactly, applied directly
+// to a plane instead of replicating it into an RGB Image3 (beta.34).
+int reflectIdxP(int i, int n) {
+  if (0 <= i && i < n) return i;
+  if (-n <= i && i < 0) return -i - 1;
+  if (n <= i && i < 2 * n) return 2 * n - 1 - i;
+  int period = 2 * n;
+  i %= period;
+  if (i < 0) i += period;
+  if (i >= n) i = period - 1 - i;
+  return i;
+}
+
 void blurPlaneInPlace(std::vector<float>& plane, int w, int h, float sigma) {
-  if (sigma <= 0.f || w <= 0 || h <= 0) return;
-  Image3 img(w, h);
+  if (!(sigma >= 0.2f) || w <= 0 || h <= 0) return;  // <0.2px: kernel radius<=1, side lobes <1e-6 — identity (beta.34 skip)
+  if (sigma < 3.f) {
+    const int r = (int)(3.0f * sigma + 0.5f);
+    const int ksz = 2 * r + 1;
+    std::vector<float> ker((size_t)ksz);
+    float tot = 0.f;
+    for (int i = 0; i < ksz; ++i) {
+      float x = (float)(i - r);
+      float v = std::exp(-0.5f * (x / sigma) * (x / sigma));
+      ker[(size_t)i] = v;
+      tot += v;
+    }
+    for (float& v : ker) v /= tot;
+    std::vector<float> tmp(plane.size());
+    parallelBlocks(h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < w; ++x) {
+          float s = 0.f;
+          for (int k = -r; k <= r; ++k) s += plane[(size_t)reflectIdxP(y + k, h) * w + x] * ker[(size_t)k + r];
+          tmp[(size_t)y * w + x] = s;
+        }
+    });
+    parallelBlocks(h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < w; ++x) {
+          float s = 0.f;
+          for (int k = -r; k <= r; ++k) s += tmp[(size_t)y * w + reflectIdxP(x + k, w)] * ker[(size_t)k + r];
+          plane[(size_t)y * w + x] = s;
+        }
+    });
+    return;
+  }
+  // YVV IIR (mirrors spatial.cpp yvvCoeffs/iir passes; horizontal row-parallel,
+  // vertical serial columns — huge dye sigmas are a rare coarse-grain path).
+  float q;
+  if (sigma >= 2.5f) q = 0.98711f * sigma - 0.96330f;
+  else q = 3.97156f - 4.14554f * std::sqrt(1.0f - 0.26891f * sigma);
+  float q2 = q * q, q3 = q2 * q;
+  float b0 = 1.57825f + 2.44413f * q + 1.4281f * q2 + 0.422205f * q3;
+  float b1 = 2.44413f * q + 2.85619f * q2 + 1.26661f * q3;
+  float b2 = -(1.4281f * q2 + 1.26661f * q3);
+  float b3 = 0.422205f * q3;
+  float B = 1.0f - (b1 + b2 + b3) / b0;
+  float B1 = b1 / b0, B2 = b2 / b0, B3 = b3 / b0;
   parallelBlocks(h, [&](int y0, int y1) {
-    for (int y = y0; y < y1; ++y)
+    for (int y = y0; y < y1; ++y) {
+      float* row = &plane[(size_t)y * w];
+      float x0 = row[0], w1 = x0, w2 = x0, w3 = x0;
       for (int x = 0; x < w; ++x) {
-        const size_t p = (size_t)y * w + x;
-        for (int c = 0; c < 3; ++c) img.px[p * 3 + c] = plane[p];  // replicate: blur is per-channel identical
+        float wv = B * row[x] + B1 * w1 + B2 * w2 + B3 * w3;
+        row[x] = wv; w3 = w2; w2 = w1; w1 = wv;
       }
-  });
-  Image3 out(w, h);
-  float sig[3] = {sigma, sigma, sigma};
-  gaussianFilter(img, out, sig);
-  parallelBlocks(h, [&](int y0, int y1) {
-    for (int y = y0; y < y1; ++y)
-      for (int x = 0; x < w; ++x) {
-        const size_t p = (size_t)y * w + x;
-        plane[p] = out.px[p * 3];
+      float xn = row[w - 1], y1v = xn, y2v = xn, y3v = xn;
+      for (int x = w - 1; x >= 0; --x) {
+        float yv = B * row[x] + B1 * y1v + B2 * y2v + B3 * y3v;
+        row[x] = yv; y3v = y2v; y2v = y1v; y1v = yv;
       }
+    }
   });
+  for (int x = 0; x < w; ++x) {
+    float s1 = plane[x], s2 = s1, s3 = s1;
+    for (int y = 0; y < h; ++y) {
+      float& v = plane[(size_t)y * w + x];
+      float wv = B * v + B1 * s1 + B2 * s2 + B3 * s3;
+      v = wv; s3 = s2; s2 = s1; s1 = wv;
+    }
+    float xn = plane[(size_t)(h - 1) * w + x], t1 = xn, t2 = xn, t3 = xn;
+    for (int y = h - 1; y >= 0; --y) {
+      float& v = plane[(size_t)y * w + x];
+      float yv = B * v + B1 * t1 + B2 * t2 + B3 * t3;
+      v = yv; t3 = t2; t2 = t1; t1 = yv;
+    }
+  }
 }
 
 }  // namespace
@@ -141,8 +239,8 @@ void applyGrain(Image3& cmy, float pixelSizeUm, const Pack& pack,
             dens[p] = cmy.px[p * 3 + c] + densityMin[c];
           }
       });
-      layerParticleModel(dens.data(), grainPlane.data(), npix, dmax, nPpp, uniformity[c],
-                         (uint64_t)(c), 0.f);
+      layerParticleModel(dens.data(), grainPlane.data(), w, h, dmax, nPpp, uniformity[c],
+                         (uint64_t)(c));
       parallelBlocks(h, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y)
           for (int x = 0; x < w; ++x) {
@@ -187,6 +285,50 @@ void applyGrain(Image3& cmy, float pixelSizeUm, const Pack& pack,
     }
   }
 
+  // Uniform layer tables (beta.34), built once per cached pack and
+  // self-checked against layerMapScalar (midpoints + dense probes, tol
+  // 0.002 density); invalid tables fall back to the per-pixel interp below.
+  if (!pack.grainTabsBuilt) {
+    for (int c = 0; c < 3; ++c) {
+      const int nnT = std::min(n, (int)pack.nLayersPts);
+      float lo = 0.f, hi = 0.f;
+      if (nnT >= 2) {
+        lo = hi = curveX[c][0];
+        for (int i = 0; i < nnT; ++i) {
+          lo = std::min(lo, curveX[c][(size_t)i]);
+          hi = std::max(hi, curveX[c][(size_t)i]);
+        }
+      }
+      for (int sl = 0; sl < 3; ++sl) {
+        UniTab& tab = pack.grainTab[c][sl];
+        tab.valid = false;
+        if (nnT < 2 || !(hi > lo)) continue;
+        const float* xs = curveX[c].data();
+        const float* ys = curveYlayer[c][sl].data();
+        const int nodes = 8193;
+        tab.ch = 1;
+        tab.nodes = nodes;
+        tab.x0 = lo;
+        tab.step = (hi - lo) / (float)(nodes - 1);
+        tab.y.resize((size_t)nodes);
+        for (int i = 0; i < nodes; ++i) {
+          float x = lo + tab.step * (float)i;
+          tab.y[(size_t)i] = layerMapScalar(xs, ys, nnT, positive, x);
+        }
+        float maxErr = 0.f;
+        auto probe = [&](float x) {
+          float e = std::fabs(tab.eval(x, 0) - layerMapScalar(xs, ys, nnT, positive, x));
+          if (e > maxErr) maxErr = e;
+        };
+        for (int i = 0; i < nodes; ++i) probe(lo + ((float)i + 0.5f) * tab.step);
+        for (int i = 0; i <= 8192; ++i) probe(lo + (hi - lo) * ((float)i / 8192.f));
+        if (maxErr < 0.002f) tab.valid = true;
+        else tab.y.clear();
+      }
+    }
+    pack.grainTabsBuilt = true;
+  }
+
   float pixelArea = pixelSizeUm * pixelSizeUm;
   Image3 out(w, h);
   std::vector<float> dens(npix), grainPlane(npix);
@@ -206,38 +348,19 @@ void applyGrain(Image3& cmy, float pixelSizeUm, const Pack& pack,
       for (int xx = 0; xx < w; ++xx) {
         const size_t i = (size_t)yy * w + xx;
         float d = cmy.px[i * 3 + c];
-        float mapped;
-        if (!positive) {
-          mapped = interpClamp(d, curveX[c].data(), curveYlayer[c][sl].data(), std::min(n, (int)pack.nLayersPts));
-        } else {
-          // fast_interp(-d, -curves, layers): emulate with negated axes.
-          float nd = -d;
-          // binary search on negated (decreasing) axis -> use reversed manual:
-          // Equivalent: interp on reversed arrays with negated comparisons.
-          // Implement by searching curveX descending:
-          // Axes are negated so they ascend: aX[i] = -xs[i] with xs descending for a
-          // positive profile. Query is nd = -d. Clamp at the LOW end of the ascending
-          // axis (very dense pixel -> nd == aX[0]) to ys[0] (max layer density), and at
-          // the HIGH end (clear pixel -> nd == aX[nn-1]) to ys[nn-1] (zero layer
-          // density). These two bounds were previously swapped, which returned the
-          // MAXIMUM layer density for every pixel below dmax and blacked out every
-          // positive (slide/reversal) stock at the grain stage.
-          const float* xs = curveX[c].data(); const float* ys = curveYlayer[c][sl].data();
-          int nn = std::min(n, (int)pack.nLayersPts);
-          if (nd <= -xs[0]) mapped = ys[0];
-          else if (nd >= -xs[nn - 1]) mapped = ys[nn - 1];
-          else {
-            int lo = 0, hi = nn - 1;  // negated axis ascending (positive curves descend in index)
-            while (hi - lo > 1) { int mid = (lo + hi) / 2; if (-xs[mid] <= nd) lo = mid; else hi = mid; }
-            float t = (nd - (-xs[lo])) / ((-xs[hi]) - (-xs[lo]));
-            mapped = ys[lo] + t * (ys[hi] - ys[lo]);
-          }
-        }
+        // Uniform table when built+self-checked (beta.34); otherwise the
+        // original per-pixel interp (layerMapScalar replicates it exactly,
+        // incl. the positive negated-axis bounds fixed in v0.5.3).
+        const UniTab& tab = pack.grainTab[c][sl];
+        float mapped = tab.valid
+            ? tab.eval(d, 0)
+            : layerMapScalar(curveX[c].data(), curveYlayer[c][sl].data(),
+                             std::min(n, (int)pack.nLayersPts), positive, d);
         dens[i] = mapped + dminLayer;
       }
       });
-      layerParticleModel(dens.data(), grainPlane.data(), npix, dmaxLayer, nPpp, uniformity[c],
-                         (uint64_t)(c + sl * 10), 0.f);
+      layerParticleModel(dens.data(), grainPlane.data(), w, h, dmaxLayer, nPpp, uniformity[c],
+                         (uint64_t)(c + sl * 10));
       // blur_particle (dye clouds): sigma = blurDyeCloudsUm * sqrt(odParticle), applied in reference inside model.
       float odP = dmaxLayer / std::max(nPpp, 1e-6f);
       float sigBlur = F[69] * std::sqrt(std::max(odP, 0.f));

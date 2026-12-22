@@ -1,8 +1,11 @@
 #include "pack.h"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <map>
+#include <mutex>
 
 namespace fc {
 namespace {
@@ -11,22 +14,39 @@ float halfToFloat(uint16_t h) {
   uint32_t sign = (h >> 15) & 1u;
   uint32_t exp = (h >> 10) & 0x1fu;
   uint32_t frac = h & 0x3ffu;
-  float v;
-  if (exp == 0) {
-    v = std::ldexp((float)frac / 1024.f, -14);  // subnormal
-  } else if (exp == 31) {
-    v = frac ? NAN : INFINITY;
-  } else {
-    v = std::ldexp(1.f + (float)frac / 1024.f, (int)exp - 15);
+  if (exp == 0 || exp == 31) {
+    // Rare cases keep the original ldexp path bit-for-bit (subnormal halves,
+    // inf/NaN payloads). Normal halves use the exact bit-twiddle below:
+    // float exponent = half exp - 15 + 127, mantissa shifted left 13 — pure
+    // integer field moves, verified identical to the ldexp form for every
+    // normal half (all 65536 values checked offline).
+    float v;
+    if (exp == 0) {
+      v = std::ldexp((float)frac / 1024.f, -14);  // subnormal
+    } else {
+      v = frac ? NAN : INFINITY;
+    }
+    return sign ? -v : v;
   }
-  return sign ? -v : v;
+  uint32_t bits = (sign << 31) | ((exp + 112u) << 23) | (frac << 13);
+  float v;
+  std::memcpy(&v, &bits, sizeof(v));
+  return v;
 }
 
 bool readFile(const std::string& path, std::vector<uint8_t>& out) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) return false;
-  out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-  return true;
+  // fread load (beta.34): same bytes as the old istreambuf read, without the
+  // per-byte iterator overhead on multi-MB LUT files.
+  std::FILE* f = std::fopen(path.c_str(), "rb");
+  if (!f) return false;
+  if (std::fseek(f, 0, SEEK_END) != 0) { std::fclose(f); return false; }
+  long sz = std::ftell(f);
+  if (sz < 0) { std::fclose(f); return false; }
+  if (std::fseek(f, 0, SEEK_SET) != 0) { std::fclose(f); return false; }
+  out.resize((size_t)sz);
+  bool ok = sz == 0 || std::fread(out.data(), 1, (size_t)sz, f) == (size_t)sz;
+  std::fclose(f);
+  return ok;
 }
 
 bool loadF16(const std::string& path, uint32_t res, std::vector<float>& out) {
@@ -50,6 +70,61 @@ bool loadF32(const std::string& path, std::vector<float>& out) {
   if (!readFile(path, b) || b.empty() || b.size() % 4 != 0) return false;
   out.resize(b.size() / 4);
   std::memcpy(out.data(), b.data(), b.size());
+  return true;
+}
+
+// Original binary-search curve interp (mirrors engine.cpp interpCurvesInPlace
+// exactly, gamma = 1): used to build + self-check the uniform tables.
+float curveOrig(const std::vector<float>& cu, float xv, int c) {
+  int nn = (int)(cu.size() / 4);
+  if (xv <= cu[0]) return cu[1 + c];
+  if (xv >= cu[(size_t)(nn - 1) * 4]) return cu[(size_t)(nn - 1) * 4 + 1 + c];
+  int lo = 0, hi = nn - 1;
+  while (hi - lo > 1) {
+    int mid = (lo + hi) / 2;
+    if (cu[(size_t)mid * 4] <= xv) lo = mid; else hi = mid;
+  }
+  float x0 = cu[(size_t)lo * 4], x1 = cu[(size_t)(lo + 1) * 4];
+  float t = x1 > x0 ? (xv - x0) / (x1 - x0) : 0.f;
+  return cu[(size_t)lo * 4 + 1 + c] + t * (cu[(size_t)(lo + 1) * 4 + 1 + c] - cu[(size_t)lo * 4 + 1 + c]);
+}
+
+// Build a uniform table (8193 nodes) from a curve set; valid only if a dense
+// self-check against curveOrig stays below tol (0.002 density units). On any
+// failure the table stays invalid and callers use the original interp.
+bool buildUniTab(const std::vector<float>& cu, UniTab& t) {
+  int nn = (int)(cu.size() / 4);
+  if (nn < 2) return false;
+  float x0 = cu[0], xn = cu[(size_t)(nn - 1) * 4];
+  if (!(xn > x0) || !std::isfinite(x0) || !std::isfinite(xn)) return false;
+  const int nodes = 8193;
+  t.ch = 3;
+  t.nodes = nodes;
+  t.x0 = x0;
+  t.step = (xn - x0) / (float)(nodes - 1);
+  t.y.resize((size_t)nodes * 3);
+  for (int i = 0; i < nodes; ++i) {
+    float x = x0 + t.step * (float)i;
+    for (int c = 0; c < 3; ++c) t.y[(size_t)i * 3 + c] = curveOrig(cu, x, c);
+  }
+  float maxErr = 0.f;
+  auto probe = [&](float x) {
+    for (int c = 0; c < 3; ++c) {
+      float e = std::fabs(t.eval(x, c) - curveOrig(cu, x, c));
+      if (e > maxErr) maxErr = e;
+    }
+  };
+  const int M = 65536;
+  for (int i = 0; i <= M; ++i) probe(x0 + (xn - x0) * ((float)i / (float)M));
+  for (int i = 0; i < nn; ++i) {
+    float xk = cu[(size_t)i * 4];
+    probe(xk);
+    probe(xk - t.step * 0.3f);
+    probe(xk + t.step * 0.3f);
+  }
+  for (int i = 0; i + 1 < nodes; ++i) probe(x0 + ((float)i + 0.5f) * t.step);
+  if (!(maxErr < 0.002f)) { t.valid = false; t.y.clear(); return false; }
+  t.valid = true;
   return true;
 }
 
@@ -115,7 +190,25 @@ bool loadPack(const std::string& dir, Pack& p) {
     filterCurveRows(p.paperCurves);
     if (p.paperCurves.size() < 8) return false;
   }
+  // Uniform curve tables (beta.34): built after gamma adjust + row filtering,
+  // self-checked against the original interp; invalid tables simply leave
+  // callers on the binary-search path. Never fatal to the load.
+  buildUniTab(p.filmCurves, p.filmTab);
+  buildUniTab(p.filmCurves0, p.film0Tab);
+  if (!p.positive) buildUniTab(p.paperCurves, p.paperTab);
   return true;
+}
+
+std::shared_ptr<const Pack> loadPackCached(const std::string& dir) {
+  static std::mutex cacheMutex;
+  static std::map<std::string, std::shared_ptr<Pack>> cache;
+  std::lock_guard<std::mutex> lk(cacheMutex);
+  auto it = cache.find(dir);
+  if (it != cache.end()) return it->second;
+  auto p = std::make_shared<Pack>();
+  if (!loadPack(dir, *p)) return nullptr;
+  cache.emplace(dir, p);
+  return p;
 }
 
 }  // namespace fc

@@ -7,11 +7,15 @@
 #include <zlib.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <thread>
+#include <vector>
 
 namespace fc {
 namespace {
@@ -199,9 +203,22 @@ float sampleLensShading(const LensShading& m, int chan, float u, float v) {
 
 LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
   LinearImage result;
-  std::ifstream in(path, std::ios::binary);
-  if (!in) { result.error = "cannot open DNG"; return result; }
-  std::vector<uint8_t> buf((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  // fread load (beta.34): same bytes as the old istreambuf read, no per-byte
+  // iterator overhead on multi-MB DNGs.
+  std::vector<uint8_t> buf;
+  {
+    std::FILE* fin = std::fopen(path.c_str(), "rb");
+    if (!fin) { result.error = "cannot open DNG"; return result; }
+    bool rdOk = std::fseek(fin, 0, SEEK_END) == 0;
+    long fsz = rdOk ? std::ftell(fin) : -1;
+    rdOk = rdOk && fsz >= 0 && std::fseek(fin, 0, SEEK_SET) == 0;
+    if (rdOk) {
+      buf.resize((size_t)fsz);
+      rdOk = fsz == 0 || std::fread(buf.data(), 1, (size_t)fsz, fin) == (size_t)fsz;
+    }
+    std::fclose(fin);
+    if (!rdOk) { result.error = "cannot read DNG"; return result; }
+  }
   if (buf.size() < 8) { result.error = "DNG too small"; return result; }
   bool le;
   if (buf[0] == 'I' && buf[1] == 'I') le = true;
@@ -327,10 +344,64 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
         return result;
       }
       decoded = true;
-      for (size_t s = 0; s < required && decoded; ++s) {
-        int y0 = (int)s * rowsPerStrip;
-        int bh = std::min(rowsPerStrip, H - y0);
-        decoded = decodeBlock((size_t)(*offs)[s], (size_t)(*counts)[s], 0, y0, W, bh, W, samples, W);
+      // Beta.34 strip fast paths (bit-identical results):
+      // - Uncompressed 16-bit: validate all strips, then memcpy each strip's
+      //   rows straight into the sample plane in parallel (strips are full
+      //   width, dst rows contiguous); predictor 2 then runs over the whole
+      //   plane (row-independent, same as per-strip when stride == W).
+      // - Compressed (deflate): parallel over strips (disjoint dst rows;
+      //   decodeBlock writes result.error only for unsupported compression,
+      //   which is excluded by the branch condition).
+      bool fastDone = false;
+      if (compression == 1 && bits == 16) {
+        bool allOk = true;
+        for (size_t s = 0; s < required && allOk; ++s) {
+          int y0 = (int)s * rowsPerStrip;
+          int bh = std::min(rowsPerStrip, H - y0);
+          size_t off = (size_t)(*offs)[s], cnt = (size_t)(*counts)[s];
+          allOk = bh > 0 && off <= buf.size() && cnt <= buf.size() - off &&
+                  cnt >= (size_t)bh * (size_t)W * 2;
+        }
+        if (allOk) {
+          parallelBlocks((int)required, [&](int s0, int s1) {
+            for (int s = s0; s < s1; ++s) {
+              int y0 = s * rowsPerStrip;
+              int bh = std::min(rowsPerStrip, H - y0);
+              const uint8_t* src = buf.data() + (size_t)(*offs)[(size_t)s];
+              uint16_t* dst = &samples[(size_t)y0 * (size_t)W];
+              std::memcpy(dst, src, (size_t)bh * (size_t)W * 2);
+              if (!le) {
+                for (size_t i = 0; i < (size_t)bh * (size_t)W; ++i) {
+                  uint16_t v = dst[i];
+                  dst[i] = (uint16_t)((v << 8) | (v >> 8));
+                }
+              }
+            }
+          });
+          if (predictor == 2) applyPredictor(samples, W, H, predictor, bits);
+          fastDone = true;
+        }
+      }
+      if (!fastDone && (compression == 32946 || compression == 8)) {
+        std::atomic<bool> okAll{true};
+        parallelBlocks((int)required, [&](int s0, int s1) {
+          for (int s = s0; s < s1; ++s) {
+            if (!okAll.load(std::memory_order_relaxed)) return;
+            int y0 = s * rowsPerStrip;
+            int bh = std::min(rowsPerStrip, H - y0);
+            if (!decodeBlock((size_t)(*offs)[(size_t)s], (size_t)(*counts)[(size_t)s], 0, y0, W, bh, W, samples, W))
+              okAll.store(false, std::memory_order_relaxed);
+          }
+        });
+        decoded = okAll.load(std::memory_order_relaxed);
+        fastDone = true;
+      }
+      if (!fastDone) {
+        for (size_t s = 0; s < required && decoded; ++s) {
+          int y0 = (int)s * rowsPerStrip;
+          int bh = std::min(rowsPerStrip, H - y0);
+          decoded = decodeBlock((size_t)(*offs)[s], (size_t)(*counts)[s], 0, y0, W, bh, W, samples, W);
+        }
       }
     }
   }
@@ -416,14 +487,18 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
   }
   int cw = aRight - aLeft, ch = aBottom - aTop;
   std::vector<float> plane((size_t)cw * ch);
-  for (int y = 0; y < ch; ++y)
-    for (int x = 0; x < cw; ++x) {
-      int gx = aLeft + x, gy = aTop + y;
-      double bl = levelAt(blackVals, x, y);
-      double wl = shifted ? 65535.0 : levelAt(whiteVals, x, y);
-      double v = ((double)samples[(size_t)gy * W + gx] - bl) / std::max(wl - bl, 1.0);
-      plane[(size_t)y * cw + x] = (float)std::max(v, 0.0);
-    }
+  // Row-parallel normalize (beta.34): per-pixel double math identical to the
+  // serial loop; levelAt reads only immutable level vectors.
+  parallelBlocks(ch, [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y)
+      for (int x = 0; x < cw; ++x) {
+        int gx = aLeft + x, gy = aTop + y;
+        double bl = levelAt(blackVals, x, y);
+        double wl = shifted ? 65535.0 : levelAt(whiteVals, x, y);
+        double v = ((double)samples[(size_t)gy * W + gx] - bl) / std::max(wl - bl, 1.0);
+        plane[(size_t)y * cw + x] = (float)std::max(v, 0.0);
+      }
+  });
 
   // --- Sensor-space zero-padding trim (vivo-class inactive borders) ---
   // Inactive padding beyond ActiveArea carries digital-zero samples (raw == 0,
@@ -517,12 +592,36 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
   if (haveNeutral && patRows == 2 && patCols == 2 && pattern.size() == 4) {
     double m[4] = {0, 0, 0, 0};
     size_t mc[4] = {0, 0, 0, 0};
-    for (int y = 0; y < ch; ++y)
-      for (int x = 0; x < cw; ++x) {
-        int k = (((y & 1) << 1) | (x & 1));
-        m[k] += plane[(size_t)y * cw + x];
-        mc[k]++;
+    // Parallel per-parity means (beta.34): 8 fixed row chunks, per-chunk
+    // double partials combined in chunk order by the caller thread.
+    // Summation association differs from serial in the last ulps only;
+    // phase-choice margins on real DNGs are decisive (declared-dim-green
+    // 0.92x + cost*0.5 gates below), verified on 0120.
+    {
+      const int nChunks = 8;
+      double partM[8][4] = {};
+      size_t partC[8][4] = {};
+      const int chunkRows = (ch + nChunks - 1) / nChunks;
+      auto runChunk = [&](int ci) {
+        int yy0 = ci * chunkRows, yy1 = std::min(ch, yy0 + chunkRows);
+        for (int y = yy0; y < yy1; ++y)
+          for (int x = 0; x < cw; ++x) {
+            int k = (((y & 1) << 1) | (x & 1));
+            partM[ci][k] += plane[(size_t)y * cw + x];
+            partC[ci][k]++;
+          }
+      };
+      if (ch >= 256) {
+        std::vector<std::thread> th;
+        for (int ci = 1; ci < nChunks; ++ci) th.emplace_back(runChunk, ci);
+        runChunk(0);
+        for (auto& t : th) t.join();
+      } else {
+        for (int ci = 0; ci < nChunks; ++ci) runChunk(ci);
       }
+      for (int ci = 0; ci < nChunks; ++ci)
+        for (int k = 0; k < 4; ++k) { m[k] += partM[ci][k]; mc[k] += partC[ci][k]; }
+    }
     for (int k = 0; k < 4; ++k) m[k] = mc[k] ? m[k] / (double)mc[k] : 0.0;
     auto phase = [&](int ox, int oy, double means[3]) -> double {
       double sum[3] = {0, 0, 0};
@@ -608,49 +707,10 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
     });
   }
 
-  // --- Bilinear demosaic (on cropped plane, pattern offset by active origin) ---
-  auto P2 = [&](int x, int y) -> float {
-    x = std::clamp(x, 0, cw - 1); y = std::clamp(y, 0, ch - 1);
-    return plane[(size_t)y * cw + x];
-  };
-  Image3 rgb(cw, ch);
-  for (int y = 0; y < ch; ++y)
-    for (int x = 0; x < cw; ++x) {
-      int cHere = colorAt(x, y);
-      float here = plane[(size_t)y * cw + x];
-      for (int c = 0; c < 3; ++c) {
-        if (c == cHere) { rgb.at(x, y, c) = here; continue; }
-        // neighbors holding color c: orthogonal vs diagonal by geometry
-        float sum = 0.f; int cnt = 0;
-        const int dx4[4] = {1, -1, 0, 0}, dy4[4] = {0, 0, 1, -1};
-        const int dxD[4] = {1, 1, -1, -1}, dyD[4] = {1, -1, 1, -1};
-        // Determine neighbor positions of color c around (x,y)
-        for (int k = 0; k < 4; ++k) {
-          int nx = x + dx4[k], ny = y + dy4[k];
-          if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
-          if (colorAt(nx, ny) == c) { sum += P2(nx, ny); ++cnt; }
-        }
-        if (cnt == 0) {
-          for (int k = 0; k < 4; ++k) {
-            int nx = x + dxD[k], ny = y + dyD[k];
-            if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
-            if (colorAt(nx, ny) == c) { sum += P2(nx, ny); ++cnt; }
-          }
-        }
-        rgb.at(x, y, c) = cnt ? sum / cnt : here;
-      }
-    }
-
+  // AWB gains (pre-locus-correction values; the FM/locus block below reads
+  // them, the fold after it makes them final — beta.34 order).
   double gains[3];
   for (int c = 0; c < 3; ++c) gains[c] = neutral[1] / std::max(neutral[c], 1e-9);
-  // WB application + chroma denoise are deferred until after the FM/locus
-  // computation below (beta.33 C1 locus-projected WB): the locus correction
-  // needs the CM-interpolant weight w from that block, and both deferred
-  // stages touch only `rgb`, which the FM block does not. The AWB gains above
-  // are the pre-correction values; locusCorr (identity unless the projection
-  // fires) is folded into gains[] there, then applied exactly once. CFA-phase
-  // detection above already consumed the raw AWB neutral ratios and is
-  // intentionally unchanged.
 
   // --- Color: ForwardMatrix (interp by synthetic-neutral matching) or inv(ColorMatrix) ---
   auto permuteRows = [&](const std::vector<double>& m9) -> Mat3 {
@@ -769,32 +829,76 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
     FM = FM1;
   }
 
-  // --- WB application (deferred from the gains computation above) ---
-  // Fold the C1 locus correction (identity unless it fired) into the AWB
-  // gains, then apply the final gains exactly once, as before.
-  for (int c = 0; c < 3; ++c) gains[c] *= locusCorr[c];
-  parallelBlocks(rgb.h, [&](int y0, int y1) {
+  for (int c = 0; c < 3; ++c) gains[c] *= locusCorr[c];  // C1 locus fold (beta.34: gains final before demosaic)
+  // Beta.34 restructure: the FM/locus block above now runs BEFORE demosaic
+  // (it needs only tags+neutral), so final gains (AWB x locusCorr, folded
+  // here) are known before demosaic and WB is fused into the demosaic
+  // stores below — same float multiply per value as the old separate
+  // gains pass. CFA-phase detection earlier still consumed the raw AWB
+  // neutral ratios and is intentionally unchanged.
+
+
+  // --- Bilinear demosaic (on cropped plane, pattern offset by active origin) ---
+  // Beta.34: row-parallel (each output pixel independent; same tap order and
+  // sums as the serial loop, so bit-identical) with WB gains fused into the
+  // stores (same per-value float multiply as the old separate gains pass).
+  // For the common 2x2 CFA, colorAt is precomputed per parity site (identical
+  // values); other patterns keep the generic colorAt everywhere (incl. the
+  // 2px border, which the generic neighbor logic already handles).
+  auto P2 = [&](int x, int y) -> float {
+    x = std::clamp(x, 0, cw - 1); y = std::clamp(y, 0, ch - 1);
+    return plane[(size_t)y * cw + x];
+  };
+  const bool is22 = (patRows == 2 && patCols == 2 && pattern.size() == 4);
+  int col4[4] = {1, 1, 1, 1};
+  if (is22) {
+    for (int sy = 0; sy < 2; ++sy)
+      for (int sx = 0; sx < 2; ++sx) col4[sy * 2 + sx] = colorAt(sx, sy);
+  }
+  auto colorAtFast = [&](int x, int y) -> int {
+    return is22 ? col4[((y & 1) << 1) | (x & 1)] : colorAt(x, y);
+  };
+  const float gainsF[3] = {(float)gains[0], (float)gains[1], (float)gains[2]};
+  Image3 rgb(cw, ch);
+  parallelBlocks(ch, [&](int y0, int y1) {
     for (int y = y0; y < y1; ++y)
-      for (int x = 0; x < rgb.w; ++x)
+      for (int x = 0; x < cw; ++x) {
+        int cHere = colorAtFast(x, y);
+        float here = plane[(size_t)y * cw + x];
         for (int c = 0; c < 3; ++c) {
-          size_t i = ((size_t)y * rgb.w + x) * 3 + c;
-          rgb.px[i] *= (float)gains[c];
+          if (c == cHere) { rgb.at(x, y, c) = here * gainsF[c]; continue; }
+          // neighbors holding color c: orthogonal vs diagonal by geometry
+          float sum = 0.f; int cnt = 0;
+          const int dx4[4] = {1, -1, 0, 0}, dy4[4] = {0, 0, 1, -1};
+          const int dxD[4] = {1, 1, -1, -1}, dyD[4] = {1, -1, 1, -1};
+          // Determine neighbor positions of color c around (x,y)
+          for (int k = 0; k < 4; ++k) {
+            int nx = x + dx4[k], ny = y + dy4[k];
+            if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
+            if (colorAtFast(nx, ny) == c) { sum += P2(nx, ny); ++cnt; }
+          }
+          if (cnt == 0) {
+            for (int k = 0; k < 4; ++k) {
+              int nx = x + dxD[k], ny = y + dyD[k];
+              if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
+              if (colorAtFast(nx, ny) == c) { sum += P2(nx, ny); ++cnt; }
+            }
+          }
+          rgb.at(x, y, c) = (cnt ? sum / cnt : here) * gainsF[c];
         }
+      }
   });
 
-  // --- Light chroma denoise (documented v1 deviation from noise-profile denoise §7.7) ---
+  // --- Light chroma denoise, blur half (documented v1 deviation from
+  // noise-profile denoise §7.7) ---
+  // Beta.34: only the Gaussian blur runs here; the Y-preserving combine
+  // (rgb += Y-Yb) is fused into the colour-matrix pass below (same float adds
+  // in the same order — rgb+d computed per pixel before matVec, bit-identical
+  // to the old two-pass version).
+  Image3 blurred(cw, ch);
   {
-    Image3 blurred(cw, ch);
     float sig[3] = {0.7f, 0.7f, 0.7f};
     gaussianFilter(rgb, blurred, sig);
-    // Y from ProPhoto->XYZ row (luma); keep luma sharp, smooth chroma.
-    const float wy[3] = {0.28807107f, 0.71184331f, 0.00008565f};  // verified vs colour-science (color.cpp test)
-    for (size_t i = 0; i + 2 < rgb.px.size(); i += 3) {
-      float Y = wy[0] * rgb.px[i] + wy[1] * rgb.px[i + 1] + wy[2] * rgb.px[i + 2];
-      float Yb = wy[0] * blurred.px[i] + wy[1] * blurred.px[i + 1] + wy[2] * blurred.px[i + 2];
-      float d = Y - Yb;
-      rgb.px[i] += d; rgb.px[i + 1] += d; rgb.px[i + 2] += d;
-    }
   }
 
   // Debug sidecar (exported with RAW for calibration/diagnosis — see engine.cpp).
@@ -839,14 +943,21 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
   }
 
   Mat3 toPro = mul(xyzToProPhoto(), FM);
-  struct ColorCtx { Image3* img; Mat3 m; };
-  ColorCtx cctx{&rgb, toPro};
+  struct ColorCtx { Image3* img; const Image3* blurred; Mat3 m; float wy[3]; };
+  // Y from ProPhoto->XYZ row (luma); keep luma sharp, smooth chroma.
+  const float wyDen[3] = {0.28807107f, 0.71184331f, 0.00008565f};  // verified vs colour-science (color.cpp test)
+  ColorCtx cctx{&rgb, &blurred, toPro, {wyDen[0], wyDen[1], wyDen[2]}};
   parallelRows(rgb.h, [](int y0, int y1, void* v) {
     auto* ctx = (ColorCtx*)v;
     for (int y = y0; y < y1; ++y)
       for (int x = 0; x < ctx->img->w; ++x) {
         size_t i = ((size_t)y * ctx->img->w + x) * 3;
-        std::array<float, 3> in{ctx->img->px[i], ctx->img->px[i + 1], ctx->img->px[i + 2]};
+        // Chroma-denoise combine (fused, beta.34): pixel + (Y-Yb) added to all
+        // channels, exactly as the old separate denoise pass stored it.
+        float Y = ctx->wy[0] * ctx->img->px[i] + ctx->wy[1] * ctx->img->px[i + 1] + ctx->wy[2] * ctx->img->px[i + 2];
+        float Yb = ctx->wy[0] * ctx->blurred->px[i] + ctx->wy[1] * ctx->blurred->px[i + 1] + ctx->wy[2] * ctx->blurred->px[i + 2];
+        float d = Y - Yb;
+        std::array<float, 3> in{ctx->img->px[i] + d, ctx->img->px[i + 1] + d, ctx->img->px[i + 2] + d};
         auto o = matVec(ctx->m, in);
         ctx->img->px[i] = o[0]; ctx->img->px[i + 1] = o[1]; ctx->img->px[i + 2] = o[2];
       }

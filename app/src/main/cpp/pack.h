@@ -17,10 +17,36 @@
 //  72 bwEnabled, 73 bwM, 74 bwQ,
 //  75 unsharpSigma, 76 unsharpAmount, 77 densityGamma.
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace fc {
+
+// Uniform-node linear-interpolation table over one curve set (beta.34 perf):
+// nodes are uniform in x; eval() clamps outside [x0, xEnd] exactly like the
+// binary-search curve interp it replaces. Built at pack load by evaluating
+// the original interp at the nodes and self-checked densely (load fails over
+// to binary search unless max error < 0.002 density units), so a table is
+// only ever used when it provably matches the original interp closely.
+struct UniTab {
+  bool valid = false;
+  float x0 = 0.f;
+  float step = 0.f;
+  int nodes = 0;
+  int ch = 3;
+  std::vector<float> y;  // nodes * ch, row-major per node
+  float eval(float x, int c) const {
+    if (x <= x0) return y[c];
+    float t = (x - x0) / step;
+    int i = (int)t;
+    if (i >= nodes - 1) return y[(size_t)(nodes - 1) * ch + c];
+    float f = t - (float)i;
+    float a = y[(size_t)i * ch + c];
+    float b = y[(size_t)(i + 1) * ch + c];
+    return a + (b - a) * f;
+  }
+};
 
 struct Pack {
   uint32_t resA = 0, resBC = 0;
@@ -36,6 +62,12 @@ struct Pack {
   float filmingFactor = 1.0f;                       // pack.bin f[78] if present (Path P B/W filming correction)
   std::vector<float> printFactors;                  // pack.bin f[79..95]: auto print exposure per EV -4..4 step .5; may be empty
   std::string hash;
+  // Uniform curve tables (beta.34), built + self-checked at pack load.
+  UniTab filmTab, film0Tab, paperTab;
+  // Grain layer tables [channel][sublayer], built lazily on first applyGrain
+  // (mutable: Pack is const& there; developFilm is single-threaded per pack).
+  mutable UniTab grainTab[3][3];
+  mutable bool grainTabsBuilt = false;
   int nFilm() const { return (int)(filmCurves.size() / 4); }
   int nPaper() const { return (int)(paperCurves.size() / 4); }
 };
@@ -46,5 +78,11 @@ inline float halActive(const Pack& p) { return p.f[27]; }
 
 // Load pack dir (pack.bin + tables). Returns false on any missing/corrupt file.
 bool loadPack(const std::string& dir, Pack& out);
+
+// Cached pack load (beta.34): packs are immutable after load, so the parsed
+// Pack (incl. uniform curve tables) is shared across develops, keyed by dir.
+// Returns nullptr on failure. The returned Pack must outlive its uses; the
+// cache holds it for the process lifetime.
+std::shared_ptr<const Pack> loadPackCached(const std::string& dir);
 
 }  // namespace fc

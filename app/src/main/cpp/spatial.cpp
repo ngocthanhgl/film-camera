@@ -2,10 +2,20 @@
 #include "spatial.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
 #include <thread>
 
 namespace fc {
+
+// Internal: run fn(begin,end) over [0,n) in dynamic tiles on the persistent
+// pool (defined below). Scheduling only — per-tile math is the caller's.
+void parallelRange(int n, const std::function<void(int, int)>& fn, int tile = 24);
+
 namespace {
 
 int reflectIdx(int i, int n) {
@@ -128,6 +138,79 @@ void iirHorizontal(const Image3& in, Image3& mid, int c, float B, float B1, floa
   (void)w;
 }
 
+// Persistent tile pool (beta.34): replaces spawn-per-pass thread creation
+// (~140 spawns/develop before) with nt-1 workers + caller participation and
+// dynamic 24-row tiles. Scheduling-only change: every tile executes the
+// caller's fn on its rows/cols exactly as the spawn-per-pass version did, so
+// results are bit-identical. The singleton is intentionally leaked (never
+// destroyed) so worker threads are never joined/destroyed at process exit.
+struct TileJob {
+  const std::function<void(int)>* cell = nullptr;
+  int nTiles = 0;
+  std::atomic<int> next{0};
+  std::atomic<int> done{0};
+  std::mutex m;
+  std::condition_variable cv;
+  bool finished = false;
+};
+
+struct TilePool {
+  unsigned nt = 1;
+  std::deque<std::shared_ptr<TileJob>> queue;
+  mutable std::mutex m;
+  std::condition_variable cv;
+  TilePool() {
+    nt = std::min(8u, std::thread::hardware_concurrency() ?: 4u);
+    for (unsigned i = 1; i < nt; ++i) {
+      std::thread([this] { workerLoop(); }).detach();
+    }
+  }
+  void runTiles(const std::shared_ptr<TileJob>& job) {
+    while (true) {
+      int t = job->next.fetch_add(1, std::memory_order_relaxed);
+      if (t >= job->nTiles) break;
+      (*job->cell)(t);
+      if (job->done.fetch_add(1, std::memory_order_relaxed) + 1 == job->nTiles) {
+        {
+          std::lock_guard<std::mutex> lk(job->m);
+          job->finished = true;
+        }
+        job->cv.notify_all();
+        std::lock_guard<std::mutex> lk(m);
+        for (auto it = queue.begin(); it != queue.end(); ++it) {
+          if (*it == job) { queue.erase(it); break; }
+        }
+      }
+    }
+  }
+  void workerLoop() {
+    while (true) {
+      std::shared_ptr<TileJob> job;
+      {
+        std::unique_lock<std::mutex> lk(m);
+        cv.wait(lk, [&] { return !queue.empty(); });
+        job = queue.front();
+      }
+      runTiles(job);
+    }
+  }
+  void submitAndRun(const std::shared_ptr<TileJob>& job) {
+    {
+      std::lock_guard<std::mutex> lk(m);
+      queue.push_back(job);
+    }
+    cv.notify_all();
+    runTiles(job);  // caller participates (also makes nested calls deadlock-free)
+    std::unique_lock<std::mutex> lk(job->m);
+    job->cv.wait(lk, [&] { return job->finished; });
+  }
+};
+
+TilePool& tilePoolSingleton() {
+  static TilePool* p = new TilePool();  // leaked on purpose (see above)
+  return *p;
+}
+
 void iirVertical(Image3& img, int c, float B, float B1, float B2, float B3) {
   const int w = img.w, h = img.h;
   auto colRange = [&](int x0, int x1) {
@@ -145,15 +228,8 @@ void iirVertical(Image3& img, int c, float B, float B1, float B2, float B3) {
       }
     }
   };
-  unsigned nt = std::min(8u, std::thread::hardware_concurrency() ?: 4u);
-  if (w < 128 || nt <= 1) { colRange(0, w); return; }
-  std::vector<std::thread> pool;
-  int chunk = (w + (int)nt - 1) / (int)nt;
-  for (unsigned t = 0; t < nt; ++t) {
-    int x0 = (int)t * chunk, x1 = std::min(w, x0 + chunk);
-    if (x0 < x1) pool.emplace_back([&, x0, x1] { colRange(x0, x1); });
-  }
-  for (auto& th : pool) th.join();
+  if (w < 128) { colRange(0, w); return; }
+  parallelRange(w, [&](int x0, int x1) { colRange(x0, x1); });
 }
 
 void iirChannel(const Image3& in, Image3& out, int c, float sigma) {
@@ -165,6 +241,18 @@ void iirChannel(const Image3& in, Image3& out, int c, float sigma) {
 
 }  // namespace
 
+void parallelRange(int n, const std::function<void(int, int)>& fn, int tile) {
+  if (n <= 0) return;
+  TilePool& pool = tilePoolSingleton();
+  if (pool.nt <= 1 || n < 64) { fn(0, n); return; }
+  const int nTiles = (n + tile - 1) / tile;
+  auto job = std::make_shared<TileJob>();
+  job->nTiles = nTiles;
+  std::function<void(int)> cell = [&](int t) { fn(t * tile, std::min(n, (t + 1) * tile)); };
+  job->cell = &cell;
+  pool.submitAndRun(job);
+}
+
 void parallelBlocks(int h, const std::function<void(int, int)>& fn) {
   struct Ctx { const std::function<void(int, int)>* fn; };
   Ctx ctx{&fn};
@@ -172,15 +260,8 @@ void parallelBlocks(int h, const std::function<void(int, int)>& fn) {
 }
 
 void parallelRows(int h, void (*fn)(int, int, void*), void* ctx) {
-  unsigned nt = std::min(8u, std::thread::hardware_concurrency() ?: 4u);
-  if (h < 64 || nt <= 1) { fn(0, h, ctx); return; }
-  std::vector<std::thread> pool;
-  int chunk = (h + (int)nt - 1) / (int)nt;
-  for (unsigned t = 0; t < nt; ++t) {
-    int y0 = (int)t * chunk, y1 = std::min(h, y0 + chunk);
-    if (y0 < y1) pool.emplace_back([=] { fn(y0, y1, ctx); });
-  }
-  for (auto& th : pool) th.join();
+  if (h < 64) { fn(0, h, ctx); return; }
+  parallelRange(h, [&](int y0, int y1) { fn(y0, y1, ctx); }, 24);
 }
 
 void gaussianFilter(const Image3& in, Image3& out, const float sigma[3]) {
