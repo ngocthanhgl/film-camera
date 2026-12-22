@@ -39,7 +39,14 @@ data class CaptureSidecar(
 )
 
 /** DNG file plus the frame number actually used (may advance past a colliding number). */
-data class RawCapture(val file: File, val frame: Int, val meteringBiasEv: Float = 0f)
+data class RawCapture(
+    val file: File,
+    val frame: Int,
+    val meteringBiasEv: Float = 0f,
+    val meteringFail: String = "",
+    val meteringP999: Float = 0f,
+    val meteringBiasPlan: Float = 0f,
+)
 
 object DngCapture {
 
@@ -102,10 +109,11 @@ object DngCapture {
                  "zoomRatio":$zoomRatio,"lensMm":$lensMm,"sensorRotation":$sensorRotation,
                  "lensShading":${if (lsm.exists()) 1 else 0},
                  "meteringBiasEv":${outcome.meteringBiasEv},"meteringManual":${if (outcome.manual) 1 else 0},
+                 "meteringFail":"${outcome.meteringFail.replace("\"", "'")}","meteringP999":${outcome.meteringP999},"meteringBiasPlan":${outcome.meteringBiasPlan},
                  "timestampEpochMs":${System.currentTimeMillis()},"rotation":$rotation}
                 """.trimIndent()
             )
         }
-        return RawCapture(dng, frame, outcome.meteringBiasEv)
+        return RawCapture(dng, frame, outcome.meteringBiasEv, outcome.meteringFail, outcome.meteringP999, outcome.meteringBiasPlan)
     }
 }
