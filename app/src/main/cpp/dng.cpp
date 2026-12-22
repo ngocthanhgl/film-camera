@@ -981,35 +981,201 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
     return is22 ? col4[((y & 1) << 1) | (x & 1)] : colorAt(x, y);
   };
   const float gainsF[3] = {(float)gains[0], (float)gains[1], (float)gains[2]};
-  Image3 rgb(cw, ch);
-  parallelBlocks(ch, [&](int y0, int y1) {
-    for (int y = y0; y < y1; ++y)
-      for (int x = 0; x < cw; ++x) {
-        int cHere = colorAtFast(x, y);
-        float here = plane[(size_t)y * cw + x];
-        for (int c = 0; c < 3; ++c) {
-          if (c == cHere) { rgb.at(x, y, c) = here * gainsF[c]; continue; }
-          // neighbors holding color c: orthogonal vs diagonal by geometry
-          float sum = 0.f; int cnt = 0;
-          const int dx4[4] = {1, -1, 0, 0}, dy4[4] = {0, 0, 1, -1};
-          const int dxD[4] = {1, 1, -1, -1}, dyD[4] = {1, -1, 1, -1};
-          // Determine neighbor positions of color c around (x,y)
-          for (int k = 0; k < 4; ++k) {
-            int nx = x + dx4[k], ny = y + dy4[k];
-            if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
-            if (colorAtFast(nx, ny) == c) { sum += P2(nx, ny); ++cnt; }
+
+  // ISO hoisted for demosaic noise damping (same tag parsed again below for
+  // result.iso/debug; duplicate read is harmless).
+  const int isoEarly = [&] {
+    double v = tags.get(34855, 0.0);
+    return (std::isfinite(v) && v > 0 && v <= 1e6) ? (int)v : 0;
+  }();
+  const float isoDamp = (isoEarly <= 100) ? 1.0f
+      : std::clamp((float)std::sqrt(100.0 / (double)isoEarly), 0.30f, 1.0f);
+
+  // --- Green-guided highlight reconstruction (pre-demosaic, 2x2 CFA only) ---
+  // Sensor-clipped sites (plane >= 0.999) in partially clipped areas are
+  // re-estimated from unclipped neighbours: G sites from same-channel
+  // neighbours, R/B sites from orthogonal-G average times the median local
+  // channel/G ratio over a 7x7 window of unclipped same-sublattice sites.
+  // Only clipped sites are written, never below their original value, capped
+  // at 4x white; fully clipped neighbourhoods keep 1.0 (the post-demosaic
+  // desaturation below handles hue there). Ratios always read the ORIGINAL
+  // plane, so the row-parallel pass is race-free.
+  if (is22) {
+    std::vector<float> planeRec = plane;
+    const float clipThr = 0.999f;
+    parallelBlocks(ch, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < cw; ++x) {
+          const size_t idx = (size_t)y * cw + x;
+          const float v = plane[idx];
+          if (v < clipThr) continue;
+          const int c = colorAtFast(x, y);
+          float est = v;
+          if (c == 1) {
+            float sum = 0.f; int cnt = 0;
+            const int offs[8][2] = {{2,0},{-2,0},{0,2},{0,-2},{1,1},{1,-1},{-1,1},{-1,-1}};
+            for (auto& o : offs) {
+              const int nx = x + o[0], ny = y + o[1];
+              if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
+              const float nv = plane[(size_t)ny * cw + nx];
+              if (nv < clipThr) { sum += nv; ++cnt; }
+            }
+            if (cnt >= 2) est = sum / cnt;
+          } else {
+            float gSum = 0.f; int gCnt = 0;
+            const int goffs[4][2] = {{1,0},{-1,0},{0,1},{0,-1}};
+            for (auto& o : goffs) {
+              const int nx = x + o[0], ny = y + o[1];
+              if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
+              const float nv = plane[(size_t)ny * cw + nx];
+              if (nv < clipThr) { gSum += nv; ++gCnt; }
+            }
+            const float gAvg = gCnt >= 2 ? gSum / gCnt : 0.f;
+            if (gCnt >= 2 && gAvg > 0.03f) {
+              float ratios[25]; int rCnt = 0;
+              for (int dy = -3; dy <= 3 && rCnt < 25; ++dy)
+                for (int dx = -3; dx <= 3 && rCnt < 25; ++dx) {
+                  if ((dx & 1) || (dy & 1)) continue;  // same sublattice only
+                  if (dx == 0 && dy == 0) continue;
+                  const int nx = x + dx, ny = y + dy;
+                  if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
+                  const float cv = plane[(size_t)ny * cw + nx];
+                  if (cv >= clipThr) continue;
+                  float gs = 0.f; int gc = 0;
+                  for (auto& o : goffs) {
+                    const int gx = nx + o[0], gy = ny + o[1];
+                    if (gx < 0 || gy < 0 || gx >= cw || gy >= ch) continue;
+                    const float gv = plane[(size_t)gy * cw + gx];
+                    if (gv < clipThr) { gs += gv; ++gc; }
+                  }
+                  if (gc >= 2) {
+                    const float ga = gs / gc;
+                    if (ga > 0.03f) ratios[rCnt++] = cv / ga;
+                  }
+                }
+              if (rCnt >= 3) {
+                std::nth_element(ratios, ratios + rCnt / 2, ratios + rCnt);
+                const float r = std::clamp(ratios[rCnt / 2], 0.1f, 8.0f);
+                est = gAvg * r;
+              }
+            }
           }
-          if (cnt == 0) {
+          planeRec[idx] = std::clamp(est, v, 4.0f);
+        }
+    });
+    plane.swap(planeRec);
+  }
+
+  Image3 rgb(cw, ch);
+  if (!is22) {
+    // Generic-pattern fallback: original bilinear loop, unchanged.
+    parallelBlocks(ch, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < cw; ++x) {
+          int cHere = colorAtFast(x, y);
+          float here = plane[(size_t)y * cw + x];
+          for (int c = 0; c < 3; ++c) {
+            if (c == cHere) { rgb.at(x, y, c) = here * gainsF[c]; continue; }
+            float sum = 0.f; int cnt = 0;
+            const int dx4[4] = {1, -1, 0, 0}, dy4[4] = {0, 0, 1, -1};
+            const int dxD[4] = {1, 1, -1, -1}, dyD[4] = {1, -1, 1, -1};
             for (int k = 0; k < 4; ++k) {
-              int nx = x + dxD[k], ny = y + dyD[k];
+              int nx = x + dx4[k], ny = y + dy4[k];
               if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
               if (colorAtFast(nx, ny) == c) { sum += P2(nx, ny); ++cnt; }
             }
+            if (cnt == 0) {
+              for (int k = 0; k < 4; ++k) {
+                int nx = x + dxD[k], ny = y + dyD[k];
+                if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
+                if (colorAtFast(nx, ny) == c) { sum += P2(nx, ny); ++cnt; }
+              }
+            }
+            rgb.at(x, y, c) = (cnt ? sum / cnt : here) * gainsF[c];
           }
-          rgb.at(x, y, c) = (cnt ? sum / cnt : here) * gainsF[c];
         }
-      }
-  });
+    });
+  } else {
+    // --- Malvar-He-Cutler gradient-corrected demosaic (2x2 CFA) ---
+    // Kernels verified vs colour-science malvar2004 (paper kernels/8, flatDC
+    // per target channel). Applied on the raw (post-shading) plane; WB gain
+    // multiplies the finished estimate (never pre-scaled tap-wise - that
+    // would amplify correction terms by gainsR/gainsG ~2.77). Correction =
+    // malvar-bilinear, range-clamped to the local target-tap range and
+    // ISO-damped (Malvar amplifies noise 1.4-1.95x worst-case).
+    auto mirrorCoord = [](int v, int n) -> int {
+      if (n <= 2) return std::clamp(v, 0, n - 1);
+      if (v < 0) v = -v;
+      if (v >= n) v = 2 * (n - 1) - v;
+      return std::clamp(v, 0, n - 1);
+    };
+    auto PM = [&](int x, int y) -> float {
+      return plane[(size_t)mirrorCoord(y, ch) * cw + mirrorCoord(x, cw)];
+    };
+    parallelBlocks(ch, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < cw; ++x) {
+          const int parity = ((y & 1) << 1) | (x & 1);
+          const int cHere = col4[parity];
+          const float here = plane[(size_t)y * cw + x];
+          rgb.at(x, y, cHere) = here * gainsF[cHere];
+          const float gL = PM(x - 1, y), gR = PM(x + 1, y), gU = PM(x, y - 1), gD = PM(x, y + 1);
+          auto finish = [&](float bil, float mal, float lo, float hi, int c) {
+            const float L = hi - lo;
+            const float corr = std::clamp(mal - bil, -L, L);
+            float est = bil + isoDamp * corr;
+            est = std::max(est, 0.f);
+            rgb.at(x, y, c) = est * gainsF[c];
+          };
+          if (cHere != 1) {
+            // R/B site: G via K_G, opposite colour via K_x.
+            const float cL2 = PM(x - 2, y), cR2 = PM(x + 2, y), cU2 = PM(x, y - 2), cD2 = PM(x, y + 2);
+            const float gBil = 0.25f * (gL + gR + gU + gD);
+            const float gMal = (4.f * here + 2.f * (gL + gR + gU + gD) - (cL2 + cR2 + cU2 + cD2)) / 8.f;
+            float gLo = std::min(std::min(gL, gR), std::min(gU, gD));
+            float gHi = std::max(std::max(gL, gR), std::max(gU, gD));
+            finish(gBil, gMal, gLo, gHi, 1);
+            const float oUL = PM(x - 1, y - 1), oUR = PM(x + 1, y - 1), oDL = PM(x - 1, y + 1), oDR = PM(x + 1, y + 1);
+            const float oBil = 0.25f * (oUL + oUR + oDL + oDR);
+            const float oMal = (6.f * here + 2.f * (oUL + oUR + oDL + oDR)
+                                - 1.5f * (cL2 + cR2 + cU2 + cD2)) / 8.f;
+            float oLo = std::min(std::min(oUL, oUR), std::min(oDL, oDR));
+            float oHi = std::max(std::max(oUL, oUR), std::max(oDL, oDR));
+            finish(oBil, oMal, oLo, oHi, cHere == 0 ? 2 : 0);
+          } else {
+            // G site: R/B via K_h (horizontal neighbours) and K_v (vertical).
+            const bool horizIsR = (col4[parity ^ 1] == 0);
+            const int cH = horizIsR ? 0 : 2;
+            const int cV = horizIsR ? 2 : 0;
+            const float gUL = PM(x - 1, y - 1), gUR = PM(x + 1, y - 1), gDL = PM(x - 1, y + 1), gDR = PM(x + 1, y + 1);
+            const float gDiag = gUL + gUR + gDL + gDR;
+            { // horizontal target (taps at +-1,0 are string cH sites - PM values)
+              const float tL = gL, tR = gR;
+              const float bil = 0.5f * (tL + tR);
+              const float mal = (5.f * here + 4.f * (tL + tR)
+                                 - (PM(x - 2, y) + PM(x + 2, y)) - gDiag
+                                 + 0.5f * (PM(x, y - 2) + PM(x, y + 2))) / 8.f;
+              // NOTE: PM(x+-2,y) are G sites two steps away? No: at a G site,
+              // +-2 horizontally is the other G sublattice (Gr<->Gb positions
+              // are +-1 vertical...). Parity: (x+-2,y) has same parity as
+              // centre = G site. K_h formula uses G(+-2,0) = PM(x+-2,y). OK.
+              // And PM(x,y+-2) are G sites (vertical +-2 same parity) - wait
+              // K_h's +0.5 taps are G(0,+-2) which are the GR->GB... same
+              // parity class G. Correct as written.
+              finish(bil, mal, std::min(tL, tR), std::max(tL, tR), cH);
+            }
+            { // vertical target
+              const float tU = gU, tD = gD;
+              const float bil = 0.5f * (tU + tD);
+              const float mal = (5.f * here + 4.f * (tU + tD)
+                                 - (PM(x, y - 2) + PM(x, y + 2)) - gDiag
+                                 + 0.5f * (PM(x - 2, y) + PM(x + 2, y))) / 8.f;
+              finish(bil, mal, std::min(tU, tD), std::max(tU, tD), cV);
+            }
+          }
+        }
+    });
+  }
 
   // --- Clip-aware highlight desaturation (restored beta.25 fix, lost in the
   // beta.29 reset): channels that clipped at the sensor (or were pushed past
