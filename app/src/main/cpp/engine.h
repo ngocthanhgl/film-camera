@@ -48,6 +48,8 @@ struct EngineParams {
   int diffusionFamily = 0;  // 0 BlackProMist 1 ProMist 2 Glimmerglass 3 CineBloom
   float diffusionSize = 1.f;
   float diffusionWarmth = 0.f;
+  /** 16-bit PNG output (film path only; neutral compare stays FCIMG1). */
+  bool png16 = false;
   /** Star filter / glints: 0=off, 1=4-point cross, 2=6-point star, 3=8-point star (default). */
   int starFilterType = kDefaultStarFilterType;
 };

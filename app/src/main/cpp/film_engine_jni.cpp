@@ -43,10 +43,7 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
     jint starFilterType) {
   (void)paperProfileId;  // pack selection is by film profile dir; paper encoded in pack choice
   if (!dngPath || !outputPath || !profileId || !assetsDir) return -2;
-  if (png16) {
-    LOGE("16-bit PNG not supported yet (JPEG path only)");
-    return -3;
-  }
+  // png16 handled in engine encode tail (film path; neutral ignores).
   std::string packDir = jstr(env, assetsDir) + "/packs/" + jstr(env, profileId);
   // Progress callback via thiz.onNativeProgress(float) — best effort.
   jmethodID progressMid = nullptr;
@@ -84,6 +81,7 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
   params.printGammaB = fin(printGammaB, 1.f);
   params.lensBlurUm = fin(lensBlurUm, 0.f);
   params.scannerBlurUm = fin(scannerBlurUm, 12.f);
+  params.png16 = png16 != JNI_FALSE;
   params.viewGlare = fin(viewGlare, fc::kDefaultViewGlare);
   params.preflashExposure = fin(preflashExposure, 0.f);
   params.preflashM = fin(preflashM, 0.f);

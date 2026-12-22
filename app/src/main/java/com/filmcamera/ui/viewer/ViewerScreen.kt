@@ -204,7 +204,7 @@ private fun resolveKeptDng(context: android.content.Context, uri: Uri): String? 
             uri, arrayOf(MediaStore.Images.Media.DISPLAY_NAME), null, null, null,
         )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
     }.getOrNull() ?: return null
-    val frame = Regex("_(\\d+)\\.jpe?g$", RegexOption.IGNORE_CASE)
+    val frame = Regex("_(\\d+)\\.(jpe?g|png)$", RegexOption.IGNORE_CASE)
         .find(displayName)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return null
     val wanted = "frame_" + "%04d".format(Locale.US, frame) + ".dng"
     val hit = File(context.filesDir, "dng").listFiles()?.asSequence()
@@ -411,7 +411,7 @@ fun ViewerScreen(
             ) {
                 if (showInfo) return@ViewerToolButton
                 val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = "image/jpeg"; putExtra(Intent.EXTRA_STREAM, currentUri)
+                    type = "image/*"; putExtra(Intent.EXTRA_STREAM, currentUri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 context.startActivity(Intent.createChooser(intent, null))

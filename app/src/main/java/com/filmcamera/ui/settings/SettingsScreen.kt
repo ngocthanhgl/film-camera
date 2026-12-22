@@ -68,6 +68,7 @@ fun SettingsScreen(onBack: () -> Unit, onGridChanged: (GridType) -> Unit = {}) {
     val reduceMotion = rememberReduceMotionFromSettings()
     var keepDng by remember { mutableStateOf(Prefs.keepDng) }
     var gamut by remember { mutableStateOf(Prefs.gamut) }
+    var outputPng16 by remember { mutableStateOf(Prefs.outputPng16) }
     var haptics by remember { mutableStateOf(Prefs.haptics) }
     var exportDng by remember { mutableStateOf(Prefs.exportDng) }
     var saveState by remember { mutableStateOf(Prefs.saveState) }
@@ -111,6 +112,17 @@ fun SettingsScreen(onBack: () -> Unit, onGridChanged: (GridType) -> Unit = {}) {
                         description = "Colour space",
                     ) { index -> gamut = index; Prefs.gamut = index; tick() }
                 }
+                IosSeparator()
+                IosRow(label = "Output format", last = false) {
+                    IosSegmented(
+                        options = listOf("JPEG 4:4:4", "PNG 16-bit"),
+                        selected = if (outputPng16) 1 else 0,
+                        accent = accent,
+                        reduceMotion = reduceMotion,
+                        description = "Output format",
+                    ) { index -> outputPng16 = index == 1; Prefs.outputPng16 = index == 1; tick() }
+                }
+                IosFooter("PNG 16-bit keeps full tonal depth (large files, ~tens of MB); JPEG is the everyday format")
                 IosSeparator()
                 IosToggleRow(
                     label = "Keep RAW (DNG)", checked = keepDng, accent = accent,

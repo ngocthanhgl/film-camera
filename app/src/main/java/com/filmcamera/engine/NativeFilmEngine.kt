@@ -119,7 +119,6 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
     }.getOrDefault("unbaked")
 
     override suspend fun develop(request: DevelopRequest, onProgress: suspend (Float) -> Unit): DevelopResult {
-        if (request.png16) throw IllegalStateException("16-bit PNG not supported yet (JPEG path only)")
         if (!loaded) throw IllegalStateException("native engine library not loaded")
         fun fin(v: Float, fallback: Float) = if (v.isFinite()) v else fallback
         fun gam(v: Float) = fin(v, 1f).takeIf { it > 0f }?.coerceIn(0.2f, 3f) ?: 1f
@@ -142,7 +141,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
                 fin(request.appliedAeBiasEv, com.filmcamera.domain.Exposure.AE_BIAS_EV),
                 fin(request.kDevice, 1f).takeIf { it > 0f } ?: 1f,
                 if (request.params.gamut == OutputGamut.SRGB) 0 else 1,
-                false,
+                request.png16,
                 appContext.filesDir.absolutePath,
                 request.params.rotationDegrees,
                 fin(request.sceneEvCompensationEv, 0f).coerceIn(-8f, 8f),

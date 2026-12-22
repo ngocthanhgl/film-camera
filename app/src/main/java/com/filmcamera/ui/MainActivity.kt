@@ -511,6 +511,7 @@ class MainActivity : ComponentActivity() {
                                 rotationCw = com.filmcamera.domain.Exposure.displayRotationCw(state.sensorRotationDegrees, rotation),
                                 sceneEv = state.evComp,  // wheel EV only; metering bias is capture-side only (beta.41: excluded from sceneEv — printFactor double-compensated placement-renormalized prints ~1.2EV dark at +2EV bias)
                                 starFilterType = com.filmcamera.engine.DEFAULT_STAR_FILTER_TYPE,  // automatic star filter on normal shots
+                                png16 = Prefs.outputPng16,
                             )
                         } catch (e: CancellationException) {
                             throw e
@@ -539,6 +540,17 @@ class MainActivity : ComponentActivity() {
                     // In-place re-develop keeps the photo's original frame number (from
                     // its kept DNG or its current file name) instead of consuming a new
                     // one and creating a duplicate photo in Roll.
+                    // Re-develop keeps the target photo's format (in-place overwrite):
+                    // PNG photos stay PNG, JPEG stay JPEG.
+                    val targetPng16 = targetUri?.let { uriStr ->
+                        runCatching {
+                            applicationContext.contentResolver.query(
+                                Uri.parse(uriStr),
+                                arrayOf(android.provider.MediaStore.Images.Media.DISPLAY_NAME),
+                                null, null, null,
+                            )?.use { c -> if (c.moveToFirst()) c.getString(0)?.endsWith(".png", ignoreCase = true) == true else false }
+                        }.getOrNull() ?: false
+                    } ?: false
                     val frame = Regex("frame_(\\d+)\\.dng$").find(dngPath)?.groupValues?.get(1)?.toIntOrNull()
                         ?: targetUri?.let { uriStr ->
                             runCatching {
@@ -548,7 +560,7 @@ class MainActivity : ComponentActivity() {
                                     null, null, null,
                                 )?.use { c ->
                                     if (c.moveToFirst()) {
-                                        Regex("_(\\d+)\\.jpe?g$", RegexOption.IGNORE_CASE)
+                                        Regex("_(\\d+)\\.(jpe?g|png)$", RegexOption.IGNORE_CASE)
                                             .find(c.getString(0))?.groupValues?.get(1)?.toIntOrNull()
                                     } else null
                                 }
@@ -622,6 +634,7 @@ class MainActivity : ComponentActivity() {
                         diffusionSize = tweaks.diffusionSize,
                         diffusionWarmth = tweaks.diffusionWarmth,
                         starFilterType = tweaks.starFilterType,
+                        png16 = targetPng16,
                         paperProfileId = tweaks.paperProfileId,
                         targetUri = targetUri,
                     )
@@ -719,6 +732,7 @@ class MainActivity : ComponentActivity() {
                                             diffusionSize = failed.diffusionSize,
                                             diffusionWarmth = failed.diffusionWarmth,
                                             starFilterType = failed.starFilterType,
+                                            png16 = failed.png16,
                                             paperProfileId = failed.paperProfileId,
                                             targetUri = failed.targetUri.takeIf { it.isNotBlank() },
                                         )

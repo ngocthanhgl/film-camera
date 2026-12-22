@@ -138,8 +138,8 @@ private fun queryPhotosInner(context: android.content.Context): List<PhotoItem> 
     val out = mutableListOf<PhotoItem>()
     context.contentResolver.query(
         uri, projection,
-        "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Images.Media.MIME_TYPE} = ? AND ${MediaStore.Images.Media.DISPLAY_NAME} NOT LIKE ?",
-        arrayOf("%DCIM/FilmCamera%", "image/jpeg", "%.dng"),
+        "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Images.Media.MIME_TYPE} IN (?, ?) AND ${MediaStore.Images.Media.DISPLAY_NAME} NOT LIKE ?",
+        arrayOf("%DCIM/FilmCamera%", "image/jpeg", "image/png", "%.dng"),
         "${MediaStore.Images.Media.DATE_ADDED} DESC",
     )?.use { cur ->
         val idCol = cur.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
@@ -493,7 +493,7 @@ fun RollScreen(
                 ) {
                     SelectionAction(stringResource(R.string.share), accent, Modifier.weight(1f)) {
                         val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                            type = "image/jpeg"
+                            type = "image/*"
                             putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(selected))
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }

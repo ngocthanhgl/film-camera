@@ -34,6 +34,9 @@ object Prefs {
         var gamut: Int  // 0=sRGB, 1=Display P3
             get() = runCatching { sp.getInt("gamut", 0) }.getOrDefault(0).coerceIn(0, 1)
             set(v) = sp.edit().putInt("gamut", v.coerceIn(0, 1)).apply()
+        var outputPng16: Boolean
+            get() = runCatching { sp.getBoolean("output_png16", false) }.getOrDefault(false)
+            set(v) = sp.edit().putBoolean("output_png16", v).apply()
         var haptics: Boolean
             get() = runCatching { sp.getBoolean("haptics", true) }.getOrDefault(true)
             set(v) = sp.edit().putBoolean("haptics", v).apply()
@@ -90,6 +93,9 @@ object Prefs {
     var gamut: Int
         get() = prefsCached.gamut
         set(v) { prefsCached.gamut = v }
+    var outputPng16: Boolean
+        get() = prefsCached.outputPng16
+        set(v) { prefsCached.outputPng16 = v }
     var haptics: Boolean
         get() = prefsCached.haptics
         set(v) { prefsCached.haptics = v }
@@ -266,6 +272,7 @@ object Prefs {
         val paperProfileId: String = "",
         /** MediaStore photo to overwrite in place (blank = legacy/new photo). */
         val targetUri: String = "",
+        val png16: Boolean = false,
     )
 
     /** Saved re-develop sheet state for one photo (so re-opening shows what produced it). */
@@ -445,6 +452,7 @@ object Prefs {
                 starFilterType = o.optInt("starFilterType", DEFAULT_STAR_FILTER_TYPE).coerceIn(0, 3),
                 paperProfileId = o.optString("paperProfileId", ""),
                 targetUri = o.optString("targetUri", ""),
+                png16 = o.optBoolean("png16", false),
             )
         }
         return out.filter { it.dngPath.isNotEmpty() && it.filmProfileId.isNotEmpty() }
@@ -485,7 +493,7 @@ object Prefs {
                 put("diffusionSize", job.diffusionSize.toDouble()); put("diffusionWarmth", job.diffusionWarmth.toDouble())
                 put("starFilterType", job.starFilterType.coerceIn(0, 3))
                 put("paperProfileId", job.paperProfileId)
-                put("targetUri", job.targetUri)
+                put("targetUri", job.targetUri); put("png16", job.png16)
             }
         )
         sp.edit().putString(FAILED_KEY, kept.toString()).commit()

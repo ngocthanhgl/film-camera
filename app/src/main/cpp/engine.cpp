@@ -11,6 +11,7 @@
 #include "pack.h"
 #include "spatial.h"
 #include "turbojpeg.h"  // libjpeg-turbo (vendored): guaranteed 4:4:4 JPEG encode
+#include "png_encode.h"  // minimal 16-bit PNG writer (zlib)
 
 #include <algorithm>
 #include <chrono>
@@ -1376,16 +1377,21 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   // FCIMG1/RGB8 contract (Viewer decodes it directly); film develops are
   // final JPEG 4:4:4 (libjpeg-turbo, q95) written straight to outPath.
   std::vector<uint8_t> bytes((size_t)ow * oh * 3);
+  std::vector<uint16_t> bytes16;
+  if (prm.png16 && !neutral) bytes16.assign((size_t)ow * oh * 3, 0);
   parallelBlocks(oh, [&](int y0, int y1) {
     // Per-channel decorrelated dither (beta.51 C4a): R keeps ign(x,y)
     // bit-exact; G transposed, B sheared (measured |r|<0.002 pairwise).
-    auto encCh = [](float lin, float ign) -> uint8_t {
+    auto encFloat = [](float lin) -> float {
       float c = std::max(lin, 0.f);
-      float enc = (c <= 0.0031308f) ? 12.92f * c : 1.055f * std::pow(c, 1.f / 2.4f) - 0.055f;
-      float q = enc * 255.f + ign;
+      return (c <= 0.0031308f) ? 12.92f * c : 1.055f * std::pow(c, 1.f / 2.4f) - 0.055f;
+    };
+    auto encCh = [&](float lin, float ign) -> uint8_t {
+      float q = encFloat(lin) * 255.f + ign;
       int qi = (int)std::floor(q);
       return (uint8_t)std::clamp(qi, 0, 255);
     };
+    const bool png16mode = prm.png16 && !neutral;
     for (int y = y0; y < y1; ++y)
       for (int x = 0; x < ow; ++x) {
         const size_t i = ((size_t)y * img.w + x) * 3;
@@ -1410,12 +1416,20 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         const float ignR = ignDither(x, y);
         const float ignG = ignDither(y, x);            // transposed: decorrelated vs R (|r|~0.001 measured)
         const float ignB = ignDither(2 * x + y, x + 2 * y);  // sheared: decorrelated vs R and G
-        bytes[o3] = encCh(o[0], ignR);
-        bytes[o3 + 1] = encCh(o[1], ignG);
-        bytes[o3 + 2] = encCh(o[2], ignB);
+        if (png16mode) {
+          bytes16[o3] = (uint16_t)std::clamp((int)std::floor(encFloat(o[0]) * 65535.f + ignR), 0, 65535);
+          bytes16[o3 + 1] = (uint16_t)std::clamp((int)std::floor(encFloat(o[1]) * 65535.f + ignG), 0, 65535);
+          bytes16[o3 + 2] = (uint16_t)std::clamp((int)std::floor(encFloat(o[2]) * 65535.f + ignB), 0, 65535);
+        } else {
+          bytes[o3] = encCh(o[0], ignR);
+          bytes[o3 + 1] = encCh(o[1], ignG);
+          bytes[o3 + 2] = encCh(o[2], ignB);
+        }
       }
   });
-  if (!neutral) {
+  if (prm.png16 && !neutral) {
+    if (!writePng16(outPath, bytes16.data(), ow, oh, prm.gamut)) return -5;
+  } else if (!neutral) {
     tjhandle tjh = tjInitCompress();
     if (!tjh) return -5;
     unsigned char* jpgBuf = nullptr;
