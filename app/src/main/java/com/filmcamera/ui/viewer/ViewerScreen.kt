@@ -927,18 +927,18 @@ private fun RedevelopSheet(
     // Wave 1-3 controls (defaults = stock behaviour):
     var printExpEv by remember { mutableStateOf(saved?.printExposureCompensationEv ?: 0f) }
     var autoPrint by remember { mutableStateOf(saved?.autoPrintExposure ?: true) }
-    var scatterScale by remember { mutableStateOf(saved?.scatterScale ?: 1f) }
+    var scatterScale by remember { mutableStateOf(saved?.scatterScale ?: selected.scatterScaleDefault) }
     var halationSize by remember { mutableStateOf(saved?.halationSize ?: 1f) }
     var boostScale by remember { mutableStateOf(saved?.boostScale ?: 1f) }
-    var grainSize by remember { mutableStateOf(saved?.grainSize ?: 1f) }
+    var grainSize by remember { mutableStateOf(saved?.grainSize ?: selected.grainSizeDefault) }
     var dirAmount by remember { mutableStateOf(saved?.dirAmount ?: 1f) }
     var dirSpread by remember { mutableStateOf(saved?.dirSpread ?: 1f) }
     var unsharpScale by remember { mutableStateOf(saved?.unsharpScale ?: 1f) }
     var bwCorrection by remember { mutableStateOf(saved?.bwCorrection ?: true) }
-    var printGamma by remember { mutableStateOf(saved?.printGamma ?: 1f) }
-    var printGammaR by remember { mutableStateOf(saved?.printGammaR ?: 1f) }
-    var printGammaG by remember { mutableStateOf(saved?.printGammaG ?: 1f) }
-    var printGammaB by remember { mutableStateOf(saved?.printGammaB ?: 1f) }
+    var printGamma by remember { mutableStateOf(saved?.printGamma ?: selected.printGammaDefault) }
+    var printGammaR by remember { mutableStateOf(saved?.printGammaR ?: selected.printGammaDefault) }
+    var printGammaG by remember { mutableStateOf(saved?.printGammaG ?: selected.printGammaDefault) }
+    var printGammaB by remember { mutableStateOf(saved?.printGammaB ?: selected.printGammaDefault) }
     var lensBlurUm by remember { mutableStateOf(saved?.lensBlurUm ?: 0f) }
     var scannerBlurUm by remember { mutableStateOf(saved?.scannerBlurUm ?: 0f) }
     var viewGlare by remember { mutableStateOf(saved?.viewGlare ?: DEFAULT_VIEW_GLARE) }
@@ -953,6 +953,22 @@ private fun RedevelopSheet(
     var diffusionWarmth by remember { mutableStateOf(saved?.diffusionWarmth ?: 0f) }
     var starFilterType by remember {
         mutableIntStateOf(STAR_FILTER_OFF)
+    }
+    // Adaptive per-film defaults: switching stock in the picker (with no saved
+    // per-photo state) resets the film-profile sliders to that stock's
+    // researched defaults, so the sheet always starts from the recommended
+    // values for the selected film.
+    LaunchedEffect(selected.profileId) {
+        if (saved == null) {
+            halationScale = selected.halationScaleDefault
+            grainScale = selected.grainScaleDefault
+            grainSize = selected.grainSizeDefault
+            scatterScale = selected.scatterScaleDefault
+            printGamma = selected.printGammaDefault
+            printGammaR = selected.printGammaDefault
+            printGammaG = selected.printGammaDefault
+            printGammaB = selected.printGammaDefault
+        }
     }
     var paperIndex by remember {
         mutableIntStateOf(
@@ -997,19 +1013,19 @@ private fun RedevelopSheet(
     if (grainScale != selected.grainScaleDefault) filmChanges += "Grain ${"%.1f".format(grainScale)}×"
     if (bloomScale != 0f) filmChanges += "Bloom ${"%.1f".format(bloomScale)}×"
     if (caScale != 0f) filmChanges += "CA ${"%.1f".format(caScale)}×"
-    if (scatterScale != 1f) filmChanges += "Scatter ${"%.1f".format(scatterScale)}×"
+    if (scatterScale != selected.scatterScaleDefault) filmChanges += "Scatter ${"%.1f".format(scatterScale)}×"
     if (halationSize != 1f) filmChanges += "Halation size ${"%.2f".format(halationSize)}×"
     if (boostScale != 1f) filmChanges += "Highlight boost ${"%.1f".format(boostScale)}×"
     if (dirAmount != 1f) filmChanges += "DIR ${"%.2f".format(dirAmount)}×"
     if (dirSpread != 1f) filmChanges += "DIR spread ${"%.2f".format(dirSpread)}×"
-    if (grainSize != 1f) filmChanges += "Grain size ${"%.2f".format(grainSize)}×"
+    if (grainSize != selected.grainSizeDefault) filmChanges += "Grain size ${"%.2f".format(grainSize)}×"
     val printChanges = mutableListOf<String>()
     if (printExpEv > 0.01f || printExpEv < -0.01f) printChanges += "Print EV ${if (printExpEv > 0) "+" else ""}${"%.1f".format(printExpEv)}"
     if (!autoPrint) printChanges += "Auto print off"
-    if (printGamma != 1f) printChanges += "Gamma ${"%.2f".format(printGamma)}×"
-    if (printGammaR != 1f) printChanges += "R ${"%.2f".format(printGammaR)}×"
-    if (printGammaG != 1f) printChanges += "G ${"%.2f".format(printGammaG)}×"
-    if (printGammaB != 1f) printChanges += "B ${"%.2f".format(printGammaB)}×"
+    if (printGamma != selected.printGammaDefault) printChanges += "Gamma ${"%.2f".format(printGamma)}×"
+    if (printGammaR != selected.printGammaDefault) printChanges += "R ${"%.2f".format(printGammaR)}×"
+    if (printGammaG != selected.printGammaDefault) printChanges += "G ${"%.2f".format(printGammaG)}×"
+    if (printGammaB != selected.printGammaDefault) printChanges += "B ${"%.2f".format(printGammaB)}×"
     if (filtrationM != 0f) printChanges += "M ${filtrationM.toInt()} CC"
     if (filtrationY != 0f) printChanges += "Y ${filtrationY.toInt()} CC"
     if (preflashExposure != 0f) printChanges += "Preflash ${"%.2f".format(preflashExposure)}"
