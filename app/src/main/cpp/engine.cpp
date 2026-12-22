@@ -179,7 +179,9 @@ void applyHalation(Image3& img, float pixelSizeUm, const Pack& p, float halation
   }
   float hAmount = F[42], hScale = F[43];
   float aTot[3] = {F[44] * hAmount * halationScale, F[45] * hAmount * halationScale, F[46] * hAmount * halationScale};
-  aTot[0] = std::min(aTot[0], 0.045f); aTot[1] = std::min(aTot[1], 0.012f); aTot[2] = std::min(aTot[2], 0.005f);
+  // No aTot caps (beta.51 audit): reference halation is uncapped (weak preset
+  // 0.08/0.02); caps created a slider dead zone (0.5 and 1.0 rendered identical
+  // on weak-AH stocks). Per-film scale defaults carry the derate instead.
   float sigmaH[3] = {F[47] * hScale * halationSize / pixelSizeUm, F[48] * hScale * halationSize / pixelSizeUm, F[49] * hScale * halationSize / pixelSizeUm};
   // No sigma cap (beta.47): reference halation sigma is uncapped (still 65um
   // ~= 7.4px @4096); the old 6px cap silently shrank still-film halos ~19%.
@@ -833,13 +835,6 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
             outPP[0] *= sc; outPP[1] *= sc; outPP[2] *= sc;
           }
           if (doVeil) { outPP[0] += veil; outPP[1] += veil; outPP[2] += veil; }
-          // Shadow R-lift (beta.33, post-veil order preserved): masked R lift
-          // below Ypp 0.035; midtones bit-identical (mask = 0 above 0.035).
-          {
-            const float Ypp = 0.288f * outPP[0] + 0.712f * outPP[1] + 0.0001f * outPP[2];
-            const float mm = std::clamp((0.035f - Ypp) / 0.025f, 0.f, 1.f);
-            outPP[0] += 0.0008f * mm;
-          }
           img.px[i] = outPP[0]; img.px[i + 1] = outPP[1]; img.px[i + 2] = outPP[2];
         }
     });
