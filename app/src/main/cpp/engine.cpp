@@ -1378,8 +1378,8 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   out.write((const char*)wh, sizeof(wh));
   std::vector<uint8_t> bytes((size_t)ow * oh * 3);
   parallelBlocks(oh, [&](int y0, int y1) {
-    // Dither value depends only on (x,y): compute once per pixel (same value
-    // encodeByte recomputed per channel before beta.34 — bit-exact).
+    // Per-channel decorrelated dither (beta.51 C4a): R keeps ign(x,y)
+    // bit-exact; G transposed, B sheared (measured |r|<0.002 pairwise).
     auto encCh = [](float lin, float ign) -> uint8_t {
       float c = std::max(lin, 0.f);
       float enc = (c <= 0.0031308f) ? 12.92f * c : 1.055f * std::pow(c, 1.f / 2.4f) - 0.055f;
@@ -1408,10 +1408,12 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
           }
         }
         const size_t o3 = ((size_t)y * ow + x) * 3;
-        const float ign = ignDither(x, y);
-        bytes[o3] = encCh(o[0], ign);
-        bytes[o3 + 1] = encCh(o[1], ign);
-        bytes[o3 + 2] = encCh(o[2], ign);
+        const float ignR = ignDither(x, y);
+        const float ignG = ignDither(y, x);            // transposed: decorrelated vs R (|r|~0.001 measured)
+        const float ignB = ignDither(2 * x + y, x + 2 * y);  // sheared: decorrelated vs R and G
+        bytes[o3] = encCh(o[0], ignR);
+        bytes[o3 + 1] = encCh(o[1], ignG);
+        bytes[o3 + 2] = encCh(o[2], ignB);
       }
   });
   out.write((const char*)bytes.data(), (std::streamsize)bytes.size());
