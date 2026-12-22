@@ -1011,6 +1011,25 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
       }
   });
 
+  // --- Clip-aware highlight desaturation (restored beta.25 fix, lost in the
+  // beta.29 reset): channels that clipped at the sensor (or were pushed past
+  // white by WB gains, e.g. R x2.77 on vivo neutrals) hue-shift magenta
+  // because one channel pins while others keep rising. Above 90% of white,
+  // blend toward luminance (luma preserved) so clipped areas trend neutral
+  // instead of pink. No effect below the threshold. ---
+  parallelBlocks(rgb.h, [&](int y0, int y1) {
+    const float wy_[3] = {0.28807107f, 0.71184331f, 0.00008565f};
+    for (int y = y0; y < y1; ++y)
+      for (int x = 0; x < rgb.w; ++x) {
+        size_t i = ((size_t)y * rgb.w + x) * 3;
+        const float m = std::max({rgb.px[i], rgb.px[i + 1], rgb.px[i + 2]});
+        if (m <= 0.90f) continue;
+        const float k = std::clamp((m - 0.90f) / 0.10f, 0.f, 1.f) * 0.65f;
+        const float Y = wy_[0] * rgb.px[i] + wy_[1] * rgb.px[i + 1] + wy_[2] * rgb.px[i + 2];
+        for (int c = 0; c < 3; ++c) rgb.px[i + c] = rgb.px[i + c] * (1.f - k) + Y * k;
+      }
+  });
+
   // --- Light chroma denoise, blur half (documented v1 deviation from
   // noise-profile denoise §7.7) ---
   // Beta.34: only the Gaussian blur runs here; the Y-preserving combine

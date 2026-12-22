@@ -428,9 +428,9 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             val grainSizeEff = if (grainSize < 0f) film.grainSizeDefault else grainSize
             val scatterScaleEff = if (scatterScale < 0f) film.scatterScaleDefault else scatterScale
             val printGammaEff = if (printGamma < 0f) film.printGammaDefault else printGamma
-            val printGammaREff = if (printGammaR < 0f) printGammaEff else printGammaR
-            val printGammaGEff = if (printGammaG < 0f) printGammaEff else printGammaG
-            val printGammaBEff = if (printGammaB < 0f) printGammaEff else printGammaB
+            val printGammaREff = if (printGammaR < 0f) 1f else printGammaR
+            val printGammaGEff = if (printGammaG < 0f) 1f else printGammaG
+            val printGammaBEff = if (printGammaB < 0f) 1f else printGammaB
             val jobKey = "${dng.absolutePath}|$frame|${System.nanoTime()}"
             val data = workDataOf(
                 KEY_DNG_PATH to dng.absolutePath,

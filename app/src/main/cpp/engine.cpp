@@ -387,7 +387,7 @@ struct SceneHdrCalib {
   }
 };
 
-SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float calibEv) {
+SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float calibEv, const float* gam = nullptr) {
   SceneHdrCalib c;
   constexpr int N = 1024;
   Image3 ramp(N, 1);
@@ -417,9 +417,19 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float calibE
     Image3 dFinal = ramp;
     interpCurvesInPlace(dFinal, pack.filmCurves, nullptr, &pack.filmTab);
     const float da = std::clamp(dirAmount, 0.f, 1.f);
+    float dmaxF[3] = {-1e30f, -1e30f, -1e30f};
+    if (pack.positive) {
+      const int nf = pack.nFilm();
+      for (int i = 0; i < nf; ++i)
+        for (int c = 0; c < 3; ++c) dmaxF[c] = std::max(dmaxF[c], pack.filmCurves[(size_t)i * 4 + 1 + c]);
+    }
     for (int i = 0; i < N; ++i) {
       const size_t j = (size_t)i * 3;
-      float sil[3] = {dFinal.px[j], dFinal.px[j + 1], dFinal.px[j + 2]};  // negative path
+      float sil[3];
+      for (int c = 0; c < 3; ++c) {
+        const float d = dFinal.px[j + c];
+        sil[c] = pack.positive ? (dmaxF[c] - d) : d;  // runtime positive DIR sign
+      }
       for (int m = 0; m < 3; ++m) {
         float corr = 0.f;
         for (int k = 0; k < 3; ++k) corr += sil[k] * (pack.f[14 + k * 3 + m] * da);
@@ -430,16 +440,27 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float calibE
   interpCurvesInPlace(ramp, pack.filmCurves0, nullptr, &pack.film0Tab);
   float loB[3] = {pack.f[2], pack.f[3], pack.f[4]};
   float hiB[3] = {pack.f[5], pack.f[6], pack.f[7]};
-  sampleLut(ramp, pack.lutB, (int)pack.resBC, loB, hiB);
-  const float mul = printFactorAt(pack, 0.f);  // baseline, wheel EV excluded
-  for (float& v : ramp.px) {
-    const float raw = std::pow(10.f, v) * mul;
-    v = std::log10(std::max(raw, 0.f) + 1e-10f);
+  if (pack.positive) {
+    // Path P ramp mirrors runtime: filmCurves0 -> LUT-C' (axes f[2..7]);
+    // lutB/paperCurves are absent in positive packs and must not be read.
+    float loCp[3] = {pack.f[2], pack.f[3], pack.f[4]};
+    float hiCp[3] = {pack.f[5], pack.f[6], pack.f[7]};
+    sampleLut(ramp, pack.lutC, (int)pack.resBC, loCp, hiCp);
+  } else {
+    sampleLut(ramp, pack.lutB, (int)pack.resBC, loB, hiB);
+    const float mul = printFactorAt(pack, 0.f);  // baseline, wheel EV excluded
+    for (float& v : ramp.px) {
+      const float raw = std::pow(10.f, v) * mul;
+      v = std::log10(std::max(raw, 0.f) + 1e-10f);
+    }
+    // Feed the runtime print gamma into calibration (was gamma=1 while the
+    // film stage applied gamma!=1: anchors mispredicted non-default stocks).
+    const bool gamOnes = !gam || (gam[0] == 1.f && gam[1] == 1.f && gam[2] == 1.f);
+    interpCurvesInPlace(ramp, pack.paperCurves, gamOnes ? nullptr : gam, gamOnes ? &pack.paperTab : nullptr);
+    float loC[3] = {pack.f[8], pack.f[9], pack.f[10]};
+    float hiC[3] = {pack.f[11], pack.f[12], pack.f[13]};
+    sampleLut(ramp, pack.lutC, (int)pack.resBC, loC, hiC);
   }
-  interpCurvesInPlace(ramp, pack.paperCurves, nullptr, &pack.paperTab);
-  float loC[3] = {pack.f[8], pack.f[9], pack.f[10]};
-  float hiC[3] = {pack.f[11], pack.f[12], pack.f[13]};
-  sampleLut(ramp, pack.lutC, (int)pack.resBC, loC, hiC);
   Mat3 pp2xyz = proPhotoToXyz();
   const float wy0 = pp2xyz[1][0], wy1 = pp2xyz[1][1], wy2 = pp2xyz[1][2];
   for (int i = 0; i < N; ++i) {
@@ -469,13 +490,13 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float calibE
 // store per channel, then float multiply), saving one full-image pass.
 // *appliedPost reports whether postScale was consumed here (false on the
 // early-return paths, where the caller applies filmScale itself as before).
-float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float postScale = 1.f, bool* appliedPost = nullptr) {
+float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float postScale = 1.f, bool* appliedPost = nullptr, const float* gam = nullptr, bool slideMode = false) {
   if (appliedPost) *appliedPost = false;
   if (img.w < 8 || img.h < 8) return 1.0f;
   // ADJ-1: calib EV frozen at the DEFAULT_DEVELOP_EV baseline (0.0f), separate
   // from runtime filmEv (applied post-placement via filmScale in developFilm),
   // so re-develop rescue EV (+1/+2) actually moves p50 instead of being cancelled.
-  const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount, 0.0f);
+  const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount, 0.0f, gam);
   if (!calib.ok) return 1.0f;
   const size_t npix = (size_t)img.w * img.h;
   const int step = (int)std::max(1.0, std::ceil(std::sqrt((double)npix / 262144.0)));
@@ -552,7 +573,11 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   // Depth-preserving curve: mid-tones (p10..p90) keep slope 1.0 so the frame
   // does NOT go flat/artificial; only the deep toe is opened mildly and the
   // shoulder above p90 is mapped onto the stock's own bright roll-off anchors.
-  if (g > 0.0) {
+  if (slideMode) {
+    // Slides: uniform placement shift only (median -> S50); highlights keep
+    // slope 1.0 into the LUT-C' top and clip honestly (no shoulder anchors).
+    for (int k = 0; k < 10; ++k) ky[k] = kx[k] + g;
+  } else if (g > 0.0) {
     ky[3] = kx[3] + g;
     ky[2] = ky[3] + 0.85 * (kx[2] - kx[3]);
     ky[1] = ky[3] + 0.95 * (kx[1] - kx[3]);
@@ -567,10 +592,12 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   const double S98 = std::log2(calib.s98), S995 = std::log2(calib.s995), Stail = std::log2(calib.stail);
   // Overshoot-only anchors: move p98/p99.5 UP to the shoulder anchors only
   // when the shifted scene quantile overshoots them; never pin below anchor.
-  ky[8] = std::min(kx[8] + g, S98);
-  ky[9] = std::min(kx[9] + g, S995);
-  ky[6] = std::min(ky[6], S98 - 0.45);
-  ky[7] = std::min(ky[7], S98 - 0.30);
+  if (!slideMode) {
+    ky[8] = std::min(kx[8] + g, S98);
+    ky[9] = std::min(kx[9] + g, S995);
+    ky[6] = std::min(ky[6], S98 - 0.45);
+    ky[7] = std::min(ky[7], S98 - 0.30);
+  }
   for (int k = 1; k < 10; ++k) {
     if (kx[k] <= kx[k - 1] + 0.02) kx[k] = kx[k - 1] + 0.02;
   }
@@ -578,7 +605,7 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
     if (ky[k] > ky[k + 1] - 0.01) ky[k] = ky[k + 1] - 0.01;
   }
   kx[10] = kx[9] + 3.0;
-  ky[10] = std::max(Stail, ky[9] + 0.05);
+  ky[10] = slideMode ? ky[9] + 3.0 : std::max(Stail, ky[9] + 0.05);
   pchipSlopes(kx, ky, km, 11);
   const float whiteScale = std::clamp((float)(calib.yAt(ky[10]) / 0.889), 0.45f, 1.0f);
   if (std::getenv("FC_DEBUG")) {
@@ -741,9 +768,14 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   const float filmScale = std::pow(2.f, prm.filmEv);
   float starWhiteScale = 1.0f;
   bool filmScaleApplied = false;
-  if (!neutral && !pack.positive && prm.autoPrintExposure) {
+  if (!neutral && prm.autoPrintExposure) {
     const auto tHdr0 = std::chrono::steady_clock::now();
-    starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount, filmScale, &filmScaleApplied);
+    float gamArr[3] = {
+        std::max(prm.printGamma * prm.printGammaR, 0.05f),
+        std::max(prm.printGamma * prm.printGammaG, 0.05f),
+        std::max(prm.printGamma * prm.printGammaB, 0.05f),
+    };
+    starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount, filmScale, &filmScaleApplied, gamArr, pack.positive);
     msHdr = msSince(tHdr0);
     stageMean("scene HDR balance", img);
   }
@@ -1237,6 +1269,21 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         const size_t i = ((size_t)y * img.w + x) * 3;
         std::array<float, 3> in{img.px[i], img.px[i + 1], img.px[i + 2]};
         auto o = matVec(toGamut, in);
+        // Hue-preserving soft gamut fit (restored beta.25 fix): blend toward
+        // luminance just enough to fit [0,1] instead of clipping channels
+        // independently (which rotates hue, typically to magenta).
+        {
+          const float mx = std::max({o[0], o[1], o[2]});
+          const float mn = std::min({o[0], o[1], o[2]});
+          if (mx > 1.f || mn < 0.f) {
+            const float yy = 0.2126f * o[0] + 0.7152f * o[1] + 0.0722f * o[2];
+            float t = 1.f;
+            if (mx > 1.f) t = std::min(t, (1.f - yy) / std::max(mx - yy, 1e-6f));
+            if (mn < 0.f) t = std::min(t, yy / std::max(yy - mn, 1e-6f));
+            t = std::clamp(t, 0.f, 1.f);
+            if (t < 1.f) for (float& v : o) v = yy + (v - yy) * t;
+          }
+        }
         const size_t o3 = ((size_t)y * ow + x) * 3;
         const float ign = ignDither(x, y);
         bytes[o3] = encCh(o[0], ign);

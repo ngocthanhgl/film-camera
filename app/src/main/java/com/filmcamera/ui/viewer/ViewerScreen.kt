@@ -936,9 +936,9 @@ private fun RedevelopSheet(
     var unsharpScale by remember { mutableStateOf(saved?.unsharpScale ?: 1f) }
     var bwCorrection by remember { mutableStateOf(saved?.bwCorrection ?: true) }
     var printGamma by remember { mutableStateOf(saved?.printGamma ?: selected.printGammaDefault) }
-    var printGammaR by remember { mutableStateOf(saved?.printGammaR ?: selected.printGammaDefault) }
-    var printGammaG by remember { mutableStateOf(saved?.printGammaG ?: selected.printGammaDefault) }
-    var printGammaB by remember { mutableStateOf(saved?.printGammaB ?: selected.printGammaDefault) }
+    var printGammaR by remember { mutableStateOf(saved?.printGammaR ?: 1f) }
+    var printGammaG by remember { mutableStateOf(saved?.printGammaG ?: 1f) }
+    var printGammaB by remember { mutableStateOf(saved?.printGammaB ?: 1f) }
     var lensBlurUm by remember { mutableStateOf(saved?.lensBlurUm ?: 0f) }
     var scannerBlurUm by remember { mutableStateOf(saved?.scannerBlurUm ?: 0f) }
     var viewGlare by remember { mutableStateOf(saved?.viewGlare ?: DEFAULT_VIEW_GLARE) }
@@ -965,9 +965,9 @@ private fun RedevelopSheet(
             grainSize = selected.grainSizeDefault
             scatterScale = selected.scatterScaleDefault
             printGamma = selected.printGammaDefault
-            printGammaR = selected.printGammaDefault
-            printGammaG = selected.printGammaDefault
-            printGammaB = selected.printGammaDefault
+            printGammaR = 1f
+            printGammaG = 1f
+            printGammaB = 1f
         }
     }
     var paperIndex by remember {
@@ -1023,9 +1023,9 @@ private fun RedevelopSheet(
     if (printExpEv > 0.01f || printExpEv < -0.01f) printChanges += "Print EV ${if (printExpEv > 0) "+" else ""}${"%.1f".format(printExpEv)}"
     if (!autoPrint) printChanges += "Auto print off"
     if (printGamma != selected.printGammaDefault) printChanges += "Gamma ${"%.2f".format(printGamma)}×"
-    if (printGammaR != selected.printGammaDefault) printChanges += "R ${"%.2f".format(printGammaR)}×"
-    if (printGammaG != selected.printGammaDefault) printChanges += "G ${"%.2f".format(printGammaG)}×"
-    if (printGammaB != selected.printGammaDefault) printChanges += "B ${"%.2f".format(printGammaB)}×"
+    if (printGammaR != 1f) printChanges += "R ${"%.2f".format(printGammaR)}×"
+    if (printGammaG != 1f) printChanges += "G ${"%.2f".format(printGammaG)}×"
+    if (printGammaB != 1f) printChanges += "B ${"%.2f".format(printGammaB)}×"
     if (filtrationM != 0f) printChanges += "M ${filtrationM.toInt()} CC"
     if (filtrationY != 0f) printChanges += "Y ${filtrationY.toInt()} CC"
     if (preflashExposure != 0f) printChanges += "Preflash ${"%.2f".format(preflashExposure)}"
