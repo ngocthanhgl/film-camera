@@ -4,7 +4,7 @@
 
 namespace fc {
 
-/** Default veiling glare (linear ProPhoto veil, Path N prints; 0.2%). */
+/** Default veiling glare (linear ProPhoto veil, Path N prints; 0.1%). */
 inline constexpr float kDefaultViewGlare = 0.001f;
 
 /** Star filter / glints type: 0=off, 1=4-point cross, 2=6-point star, 3=8-point star (default). */
@@ -39,7 +39,7 @@ struct EngineParams {
   float scannerBlurUm = 12.f;  // 12um whole-chain scan softness (sigma ~1.37px @4096): melts <=2px sensor noise into dye-cloud scale; unsharp stays 1.0
   /** Veiling glare added as a constant neutral veil in linear ProPhoto after
    *  B/W correction (Path N only; reference add_glare mean = percent/100,
-   *  default 0.2% lifts the black floor like a real scan; 0 = off). */
+   *  default 0.1% lifts the black floor like a real scan; 0 = off). */
   float viewGlare = kDefaultViewGlare;
   float preflashExposure = 0.f;
   float preflashM = 0.f, preflashY = 0.f;

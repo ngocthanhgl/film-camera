@@ -154,7 +154,7 @@ void applyHalation(Image3& img, float pixelSizeUm, const Pack& p, float halation
   const float* F = p.f;
   if (F[27] < 0.5f) return;  // hal_active
   boostHighlights(img, F[28], F[29], F[30], boostScale);
-  float sAmount = std::min(F[31] * scatterScale, 0.7f), sScale = F[32] * halationSize;
+  float sAmount = std::min(F[31] * scatterScale, 1.0f), sScale = F[32] * halationSize;
   float wS[3] = {F[39], F[40], F[41]};
   float sigmaCore[3], lambdaTail[3];
   for (int c = 0; c < 3; ++c) {
@@ -179,9 +179,8 @@ void applyHalation(Image3& img, float pixelSizeUm, const Pack& p, float halation
   float aTot[3] = {F[44] * hAmount * halationScale, F[45] * hAmount * halationScale, F[46] * hAmount * halationScale};
   aTot[0] = std::min(aTot[0], 0.045f); aTot[1] = std::min(aTot[1], 0.012f); aTot[2] = std::min(aTot[2], 0.005f);
   float sigmaH[3] = {F[47] * hScale * halationSize / pixelSizeUm, F[48] * hScale * halationSize / pixelSizeUm, F[49] * hScale * halationSize / pixelSizeUm};
-  // Sigma cap: 6px at a 4096px long edge (beta.24), frame-normalized.
-  const float sigmaCapPx = 6.0f * (float)std::max(img.w, img.h) / 4096.0f;
-  for (int c = 0; c < 3; ++c) sigmaH[c] = std::min(sigmaH[c], sigmaCapPx);
+  // No sigma cap (beta.47): reference halation sigma is uncapped (still 65um
+  // ~= 7.4px @4096); the old 6px cap silently shrank still-film halos ~19%.
   int nB = (int)std::round(F[50]);
   float rho = F[51];
   bool anyH = (aTot[0] > 0 || aTot[1] > 0 || aTot[2] > 0);

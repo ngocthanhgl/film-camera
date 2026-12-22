@@ -365,10 +365,15 @@ def main() -> int:
             "halation_renormalize": bool(h.halation_renormalize),
         },
         "dir_couplers": {
-            "active": bool(dc.active), "amount": float(dc.amount),
+            # Diffusion scalars from the NON-lut digest (_p): lut_mode zeroes
+            # diffusion_size_um (params_builder deactivate-spatial), which
+            # previously baked F24=0 and silently disabled runtime DIR spatial
+            # blur in every pack (beta.47 fix; matrix itself was unaffected).
+            "active": bool(_p.film_render.dir_couplers.active), "amount": float(_p.film_render.dir_couplers.amount),
             "matrix": [[float(x) for x in row] for row in matrix],
-            "diffusion_size_um": float(dc.diffusion_size_um), "diffusion_tail_um": float(dc.diffusion_tail_um),
-            "diffusion_tail_weight": float(dc.diffusion_tail_weight),
+            "diffusion_size_um": float(_p.film_render.dir_couplers.diffusion_size_um),
+            "diffusion_tail_um": float(_p.film_render.dir_couplers.diffusion_tail_um),
+            "diffusion_tail_weight": float(_p.film_render.dir_couplers.diffusion_tail_weight),
         },
         "grain": {
             "active": bool(g.active), "sublayers_active": bool(g.sublayers_active),
