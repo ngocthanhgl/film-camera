@@ -529,38 +529,6 @@ class MainActivity : ComponentActivity() {
                     cameraKeyFocusAction = { viewModel.focusAtDisplay(0.5f, 0.5f) }
                 }
 
-                // Import an existing DNG (any camera) and develop it through the
-                // same pipeline as a capture — pipeline-vs-camera isolation tests.
-                fun importRaw(uri: Uri) {
-                    lifecycleScope.launch {
-                        try {
-                            val imp = com.filmcamera.capture.RawImport.importDng(applicationContext, uri)
-                            val state = viewModel.uiState.value
-                            DevelopWorker.enqueue(
-                                applicationContext, imp.file, state.film, imp.frame, Prefs.gamut, true,  // imported RAW always kept (re-developable)
-                                queueCount = developing.size + 1,
-                                appliedBiasEv = 0f,
-                                exportDng = Prefs.exportDng,
-                                filmEv = com.filmcamera.domain.Exposure.DEFAULT_DEVELOP_EV,
-                                rotationCw = imp.rotationCw,
-                                sceneEv = 0f,
-                                starFilterType = com.filmcamera.engine.DEFAULT_STAR_FILTER_TYPE,
-                                png16 = Prefs.outputPng16,
-                            )
-                            com.filmcamera.diagnostics.CrashReporter.diag(applicationContext, "import: enqueued frame=${imp.frame} file=${imp.file.name} rot=${imp.rotationCw}")
-                            Toast.makeText(applicationContext, "Importing RAW photo…", Toast.LENGTH_SHORT).show()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            Toast.makeText(
-                                applicationContext,
-                                e.message ?: "RAW import failed",
-                                Toast.LENGTH_LONG,
-                            ).show()
-                        }
-                    }
-                }
-
                 fun redevelop(film: com.filmcamera.domain.Film, dngPath: String, extraEv: Float = 0f, gamutInt: Int = Prefs.gamut, rotationOverride: Int = -1, tweaks: RedevelopTweaks = RedevelopTweaks(), targetUri: String? = null) {
                     try {
                     CrashReporter.diag(applicationContext, "redevelop: enter film=${film.profileId} dng=$dngPath target=$targetUri")
@@ -714,7 +682,6 @@ class MainActivity : ComponentActivity() {
                                 onBack = { dest = Dest.Camera },
                                 onOpenViewer = { uris, idx -> dest = Dest.Viewer(uris, idx) },
                                 onShoot = { dest = Dest.Camera },
-                                onImportRaw = { uri -> importRaw(uri) },
                                 pendingJobs = pendingJobs,
                                 gridState = rollGridState,
                                 failedJobs = failedJobs,

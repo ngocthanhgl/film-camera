@@ -220,7 +220,6 @@ fun RollScreen(
     failedJobs: List<Prefs.FailedJob> = emptyList(),
     onRetryFailed: (Prefs.FailedJob) -> Unit = {},
     onDismissFailed: (Prefs.FailedJob) -> Unit = {},
-    onImportRaw: (Uri) -> Unit = {},
 ) {
     val developingCount = pendingJobs.size
     val context = LocalContext.current
@@ -260,24 +259,7 @@ fun RollScreen(
             .background(FilmTokens.Bg)
             .padding(top = topSystemInset()),
     ) {
-        val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-            androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
-        ) { uri -> if (uri != null) onImportRaw(uri) }
-        IosTopBar(
-            onBack = onBack, backDescription = backDesc,
-            trailing = {
-                Box(
-                    modifier = Modifier.height(48.dp)
-                        .glass(androidx.compose.foundation.shape.RoundedCornerShape(50))
-                        .clickable { importLauncher.launch(arrayOf("*/*")) }
-                        .semantics { contentDescription = "Import RAW (DNG)" }
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("Import", color = accent, style = FilmTokens.BodyStyle, maxLines = 1, softWrap = false)
-                }
-            },
-        ) {
+        IosTopBar(onBack = onBack, backDescription = backDesc) {
             Text(stringResource(R.string.roll_title), fontFamily = FilmTokens.displayFont(), color = Color.White, fontSize = 28.sp)
         }
 
