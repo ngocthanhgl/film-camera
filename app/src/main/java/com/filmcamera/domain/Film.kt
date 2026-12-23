@@ -35,7 +35,7 @@ enum class Film(
      *  Portra 400 RMS 11.3, Gold 200 PGI 44 crunchier than Portra 400,
      *  Kodachrome/Provia/Ektachrome RMS 8-10 extremely fine, X-Tra 400 visibly
      *  grainy for 400). 0.5 = previous universal interim default. */
-    val grainScaleDefault: Float = 1f,
+    val grainScaleDefault: Float = 0.5f,  // beta.72: 1.0 -> 0.5 (owner noise reports post-beta.57; stage audit FC_Gold200_0038 ISO2104: post-denoise sensor chroma RG 2.3% vs final 9.8% - grain chroma dominates; slider still 0..4 per photo, saved states respected)
     /** Per-stock default grain particle size multiplier (real granularity:
      *  finest emulsions Ektar/Kodachrome/Provia/Ektachrome <1, crunchy
      *  consumer stocks Gold/X-Tra >1). 1 = pack particle size. */
