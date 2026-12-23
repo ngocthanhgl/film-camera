@@ -148,6 +148,21 @@ object Exposure {
         return bias.toFloat().coerceIn(-RAW_METER_CLAMP_EV, RAW_METER_CLAMP_EV)
     }
 
+    /**
+     * beta.64 Stage 8a (Mode B only): sensor-fraction metering target from a
+     * pack's whiteEv probe (EV re 18% grey where the neutral reaches pack
+     * white). The ladder places p999 1.5 EV below film white (headroom for
+     * the shoulder): target = clamp(0.18 * 2^(whiteEv-1.5), 0.60, 0.95),
+     * in the same sensor-normalized units as p999 (18% grey ~= 0.18 at
+     * converged AE). whiteEv >= 8.9 (probe unavailable) or <= 0 -> legacy
+     * targets (caller checks).
+     */
+    fun whiteMeterTarget(whiteEv: Float): Float {
+        if (!whiteEv.isFinite() || whiteEv <= 0f || whiteEv >= 8.9f) return 0f
+        val t = 0.18 * Math.pow(2.0, (whiteEv - 1.5f).toDouble())
+        return t.toFloat().coerceIn(0.60f, 0.95f)
+    }
+
     /** Pixel size in µm for a frame of [imageWidthPx] treated as 36mm long edge. Port helper for native spatial passes. */
     fun pixelSizeUm(imageWidthPx: Int): Float {
         require(imageWidthPx > 0)

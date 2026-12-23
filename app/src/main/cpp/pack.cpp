@@ -248,6 +248,11 @@ bool loadSimPack(const std::string& dir, SimPack& s) {
   s.unsharpSigmaPx = f[22]; s.unsharpAmount = f[23];
   s.bwM = f[24]; s.bwQ = f[25]; s.bwEnabled = f[26] > 0.5f;
   s.defaultScannerBlurUm = f[27]; s.defaultVeil = f[28]; s.shoulderStart = f[29];
+  // beta.64 inventory f[30..42]; pre-beta.64 packs carry zeros here (delta-0 safe).
+  s.bakedH = f[30]; s.bakedS = f[31]; s.bakedDR = f[32]; s.bakedClarity = f[33];
+  s.fxDepth = f[34]; s.chromeDepth = f[35]; s.colorStep = f[36]; s.bloomAmt = f[37];
+  s.whiteEv = f[38];
+  s.targetH = f[39]; s.targetS = f[40]; s.targetDREv = f[41]; s.packClaritySteps = f[42];
   if (!loadF16(dir + "/sim_lut.f16", res, s.lut)) return false;
   {
     std::vector<uint8_t> hb;

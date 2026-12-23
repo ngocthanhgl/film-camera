@@ -430,7 +430,7 @@ void denoiseSubplane(std::vector<float>& a, int w, int h, float S, float O,
   }
 }
 
-LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
+LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees, bool measureNoise) {
   LinearImage result;
   // fread load (beta.34): same bytes as the old istreambuf read, no per-byte
   // iterator overhead on multi-MB DNGs.
@@ -952,7 +952,93 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees) {
       }
       const float kNoiseCalib = 0.85f;
       const float gateSig = std::sqrt(Sg * 0.18f + Og) * kNoiseCalib;
-      if (gateSig >= 0.0085f) {
+      // --- beta.64 Stage 6a noise measurement (Mode B only) ---
+      // Green-subgrid 8x8 blocks, horizontal diffs, sat reject, half-stop bins
+      // (>=24 blocks: p25 var/0.88 vs median mu), WLS var=Sx+O. Port of the
+      // sim-prototyped Grain measureRawNoise (fuji_gaps proto.py/metrics.json:
+      // vivo green pair measures 0.133x its HAL tag S; other pairs 0.26-0.32x).
+      // Clamps vs tag-derived baseline: S in [0.5,1.6]*base, O in [0.5,12]*base
+      // with base = green tag x 0.133 (per-frame tag, already at capture ISO).
+      // Fallback when the fit is degenerate: predicted baseline itself.
+      if (measureNoise) {
+        float Sf = 0.f, Of = 0.f;
+        int binsUsed = 0;
+        int gx = -1, gy = -1;
+        for (int r = 0; r < 4; ++r) {
+          if (colorOfRaster(r) == 1) { gy = r / 2; gx = r % 2; break; }
+        }
+        const float baseS = Sg * 0.133f;
+        const float baseO = Og * 0.133f;
+        if (gx >= 0 && cw >= 64 && ch >= 64) {
+          const int sw = (cw - gx + 1) / 2, sh = (ch - gy + 1) / 2;
+          const int bw = 8, bh = 8;
+          const int nbx = (sw - 1) / bw, nby = sh / bh;
+          struct Blk { float mu, var; bool clip; };
+          std::vector<Blk> blks;
+          blks.reserve((size_t)std::max(nbx, 0) * (size_t)std::max(nby, 0));
+          for (int by = 0; by < nby; ++by) {
+            for (int bx = 0; bx < nbx; ++bx) {
+              double sum = 0.0, sd = 0.0, sdd = 0.0;
+              bool clip = false;
+              for (int yy = 0; yy < bh; ++yy) {
+                float prev = 0.f;
+                for (int xx = 0; xx < bw + 1; ++xx) {
+                  const float v = plane[(size_t)(gy + 2 * (by * bh + yy)) * cw + (gx + 2 * (bx * bw + xx))];
+                  sum += v;
+                  if (v >= 0.98f) clip = true;
+                  if (xx > 0) {
+                    const double d = (double)v - (double)prev;
+                    sd += d;
+                    sdd += d * d;
+                  }
+                  prev = v;
+                }
+              }
+              const double mu = sum / (double)(bh * (bw + 1));
+              const double var = (sdd - sd * sd / 64.0) / 63.0 / 2.0;
+              blks.push_back({(float)mu, (float)std::max(var, 0.0), clip});
+            }
+          }
+          double w0 = 0, wx = 0, wy = 0, wxx = 0, wxy = 0;
+          std::vector<float> vars, mus;
+          for (int b = 0; b < 22; ++b) {
+            vars.clear(); mus.clear();
+            for (const Blk& k : blks) {
+              if (k.clip || !(k.mu > 0.0005f)) continue;
+              const int bin = (int)std::floor((std::log2(std::max(k.mu, 1e-9f)) + 11.0) * 2.0);
+              if (bin != b) continue;
+              vars.push_back(k.var);
+              mus.push_back(k.mu);
+            }
+            const int c = (int)vars.size();
+            if (c < 24) continue;
+            std::sort(vars.begin(), vars.end());
+            std::sort(mus.begin(), mus.end());
+            const double yy = vars[c / 4] / 0.88;
+            const double xx = mus[c / 2];
+            if (!(yy > 0.0) || !std::isfinite(yy) || !std::isfinite(xx)) continue;
+            const double w = (double)c / (yy * yy);
+            w0 += w; wx += w * xx; wy += w * yy; wxx += w * xx * xx; wxy += w * xx * yy;
+            ++binsUsed;
+          }
+          const double det = w0 * wxx - wx * wx;
+          if (binsUsed > 0 && det > 0.0 && std::isfinite(det)) {
+            double S = (w0 * wxy - wx * wy) / det;
+            double O = (wxx * wy - wx * wxy) / det;
+            if (O < 0.0) { O = 0.0; S = (wxx > 0.0) ? wxy / wxx : 0.0; }
+            if (std::isfinite(S) && std::isfinite(O) && S > 0.0) { Sf = (float)S; Of = (float)O; }
+          }
+        }
+        if (Sf <= 0.f) { Sf = baseS; Of = baseO; }  // predicted fallback (tag x 0.133)
+        if (baseS > 0.f && Sf > 0.f) Sf = std::clamp(Sf, 0.5f * baseS, 1.6f * baseS);
+        if (baseO > 0.f && Of > 0.f) Of = std::clamp(Of, 0.5f * baseO, 12.f * baseO);
+        Sf = std::clamp(Sf, 0.f, 0.05f);
+        Of = std::clamp(Of, 0.f, 0.05f);
+        result.noiseS = Sf;
+        result.noiseO = Of;
+        result.noiseBins = binsUsed;
+      }
+      if (gateSig >= 0.0085f && !measureNoise) {
         // Pooled green (S,O) for Gr/Gb symmetry when raster profile present.
         float Sp = Sg, Op = Og;
         const float kG[3] = {2.0f, 1.6f, 1.3f};

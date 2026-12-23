@@ -92,7 +92,13 @@ std::shared_ptr<const Pack> loadPackCached(const std::string& dir);
 //  6 glowKnee, 7 glowTailW, 8 grainAmount, 9 grainSizePx, 10 grainChromaRatio,
 //  11 fadeAmount, 12..14 fadeColor, 15..17 splitLo, 18..20 splitHi,
 //  21 splitAmount, 22 unsharpSigmaPx, 23 unsharpAmount, 24 bwM, 25 bwQ,
-//  26 bwEnabled, 27 defaultScannerBlurUm, 28 defaultVeil, 29 shoulderStart.
+//  26 bwEnabled, 27 defaultScannerBlurUm, 28 defaultVeil, 29 shoulderStart,
+//  beta.64 Stage 0a inventory (runtime applies target-baked deltas ONLY):
+//  30 bakedH, 31 bakedS, 32 bakedDR (EV), 33 bakedClarity, 34 fxDepth,
+//  35 chromeDepth, 36 colorStep, 37 bloomAmt, 38 whiteEv (probe; 9 = unavailable),
+//  39 targetH, 40 targetS, 41 targetDREv, 42 packClaritySteps, 43..95 spare (0).
+// Sidecar version stays 1: f[30..95] were reserved-zero in beta.61/62 packs and
+// the loader already required the full 96-float block.
 struct SimPack {
   uint32_t lutRes = 0;
   std::vector<float> lut;  // lutRes^3 x3 linear ProPhoto (tetra-indexed like Pack LUTs)
@@ -107,6 +113,12 @@ struct SimPack {
   float bwM = 1.f, bwQ = 0.f;
   bool bwEnabled = false;
   float defaultScannerBlurUm = 0.f, defaultVeil = 0.f, shoulderStart = 0.92f;
+  // beta.64 Stage 0a inventory (see layout comment). Defaults are the
+  // delta-0-safe values for any pack baked before beta.64.
+  float bakedH = 0.f, bakedS = 0.f, bakedDR = 0.f, bakedClarity = 0.f;
+  float fxDepth = 0.f, chromeDepth = 0.f, colorStep = 0.f, bloomAmt = 0.f;
+  float whiteEv = 9.f;  // 9 = probe unavailable
+  float targetH = 0.f, targetS = 0.f, targetDREv = 0.f, packClaritySteps = 0.f;
   std::string hash;
 };
 

@@ -454,6 +454,20 @@ class CameraViewModel : ViewModel() {
         } else {
             com.filmcamera.domain.Exposure.RAW_METER_TARGET_NEG
         }
+        // beta.64 Stage 8a (Mode B only): per-film DR capture bias (preview +
+        // metering frame + stills) and whiteEv-derived highlight target.
+        // Mode A: both zero -> every comp/target path is legacy verbatim.
+        val isDigitalSim = runCatching {
+            com.filmcamera.data.Prefs.engineMode == com.filmcamera.engine.EngineMode.DIGITAL_SIM
+        }.getOrDefault(false)
+        if (isDigitalSim) {
+            val defs = com.filmcamera.domain.DigitalSimDefaults.forFilm(_uiState.value.film)
+            controller?.drBiasEv = defs.drEv
+            controller?.meterWhiteTarget = com.filmcamera.domain.Exposure.whiteMeterTarget(defs.whiteEv)
+        } else {
+            controller?.drBiasEv = 0f
+            controller?.meterWhiteTarget = 0f
+        }
         return controller?.captureRaw(file) ?: RawCaptureOutcome(false)
     }
 

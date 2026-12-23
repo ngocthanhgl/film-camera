@@ -6,29 +6,31 @@ package com.filmcamera.domain
  * 0.35 (Classic Chrome / Velvia slots) .. 1.0, grainSize 0.8..1.2. All other
  * Mode B sheet defaults are uniform (scannerBlur 0, veil 0, autoPrint off,
  * halation/gamma/DIR 1) and live in the sheet/worker plumbing.
+ * beta.64: whiteEv (bake probe, f[38]; 9 = unavailable -> legacy metering
+ * target) and drEv (target DR bias in EV for capture metering, Mode B only).
  */
 object DigitalSimDefaults {
-    data class Defaults(val grainScale: Float, val grainSize: Float)
+    data class Defaults(val grainScale: Float, val grainSize: Float, val whiteEv: Float = 0f, val drEv: Float = 0f)
 
     fun forFilm(film: Film): Defaults = when (film.profileId) {
-        "fujifilm_c200" -> Defaults(0.545f, 0.824f)
-        "fujifilm_pro_400h" -> Defaults(0.486f, 0.800f)
-        "fujifilm_provia_100f" -> Defaults(0.350f, 0.800f)
-        "fujifilm_velvia_100" -> Defaults(0.350f, 0.800f)
-        "fujifilm_xtra_400" -> Defaults(0.551f, 0.824f)
-        "kodak_ektachrome_100" -> Defaults(0.500f, 0.800f)
-        "kodak_ektar_100" -> Defaults(0.382f, 0.800f)
-        "kodak_gold_200" -> Defaults(0.577f, 0.820f)
-        "kodak_kodachrome_64" -> Defaults(0.402f, 0.800f)
-        "kodak_portra_160" -> Defaults(0.480f, 0.800f)
-        "kodak_portra_400" -> Defaults(0.550f, 0.800f)
-        "kodak_portra_800" -> Defaults(0.597f, 0.920f)
-        "kodak_ultramax_400" -> Defaults(0.558f, 0.848f)
-        "kodak_verita_200d" -> Defaults(0.618f, 0.920f)
-        "kodak_vision3_200t" -> Defaults(0.486f, 0.840f)
-        "kodak_vision3_250d" -> Defaults(0.486f, 0.840f)
-        "kodak_vision3_500t" -> Defaults(0.512f, 0.840f)
-        "kodak_vision3_50d" -> Defaults(0.428f, 0.800f)
+        "fujifilm_c200" -> Defaults(0.545f, 0.824f, 2.406f, 0.000f)
+        "fujifilm_pro_400h" -> Defaults(0.486f, 0.800f, 2.438f, 0.000f)
+        "fujifilm_provia_100f" -> Defaults(0.350f, 0.800f, 3.938f, -0.333f)
+        "fujifilm_velvia_100" -> Defaults(0.350f, 0.800f, 2.406f, -0.333f)
+        "fujifilm_xtra_400" -> Defaults(0.551f, 0.824f, 2.375f, 0.000f)
+        "kodak_ektachrome_100" -> Defaults(0.500f, 0.800f, 2.375f, 0.000f)
+        "kodak_ektar_100" -> Defaults(0.382f, 0.800f, 2.281f, 0.000f)
+        "kodak_gold_200" -> Defaults(0.577f, 0.820f, 2.312f, -2.000f)
+        "kodak_kodachrome_64" -> Defaults(0.402f, 0.800f, 2.438f, -1.000f)
+        "kodak_portra_160" -> Defaults(0.480f, 0.800f, 2.438f, 0.000f)
+        "kodak_portra_400" -> Defaults(0.550f, 0.800f, 2.406f, -0.333f)
+        "kodak_portra_800" -> Defaults(0.597f, 0.920f, 2.375f, 0.000f)
+        "kodak_ultramax_400" -> Defaults(0.558f, 0.848f, 2.219f, 0.000f)
+        "kodak_verita_200d" -> Defaults(0.618f, 0.920f, 2.438f, 0.000f)
+        "kodak_vision3_200t" -> Defaults(0.486f, 0.840f, 3.938f, 0.000f)
+        "kodak_vision3_250d" -> Defaults(0.486f, 0.840f, 3.938f, 0.000f)
+        "kodak_vision3_500t" -> Defaults(0.512f, 0.840f, 3.844f, 0.000f)
+        "kodak_vision3_50d" -> Defaults(0.428f, 0.800f, 3.906f, 0.000f)
         else -> Defaults(0.5f, 0.9f)
     }
 }

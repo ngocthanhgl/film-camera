@@ -96,6 +96,37 @@ inline float srgbDecode(float enc) {
   return (c <= 0.04045f) ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
 }
 
+// sRGB OETF encode (linear -> display code), beta.64 display-code stages.
+inline float srgbEncodeLin(float lin) {
+  float c = std::max(lin, 0.f);
+  return (c <= 0.0031308f) ? 12.92f * c : 1.055f * std::pow(c, 1.f / 2.4f) - 0.055f;
+}
+
+// Separable box blur (radius r, edge-clamped window mean via prefix sums) for
+// the beta.64 clarity quarter-res band. Three passes ~ Gaussian (3-box rule).
+std::vector<float> boxBlurQ(const std::vector<float>& in, int w, int h, int r) {
+  std::vector<float> tmp(in.size()), out(in.size());
+  if (r <= 0 || w <= 0 || h <= 0) return in;
+  auto pass = [&](const std::vector<float>& src, std::vector<float>& dst, bool horiz) {
+    const int outer = horiz ? h : w, inner = horiz ? w : h;
+    parallelBlocks(outer, [&](int o0, int o1) {
+      std::vector<float> pre((size_t)inner + 1);
+      for (int o = o0; o < o1; ++o) {
+        pre[0] = 0.f;
+        for (int i = 0; i < inner; ++i) pre[i + 1] = pre[i] + (horiz ? src[(size_t)o * w + i] : src[(size_t)i * w + o]);
+        for (int i = 0; i < inner; ++i) {
+          const int lo = std::max(i - r, 0), hi = std::min(i + r, inner - 1);
+          const float v = (pre[hi + 1] - pre[lo]) / (float)(hi - lo + 1);
+          if (horiz) dst[(size_t)o * w + i] = v; else dst[(size_t)i * w + o] = v;
+        }
+      }
+    });
+  };
+  pass(in, tmp, true);
+  pass(tmp, out, false);
+  return out;
+}
+
 // Sample a 3D LUT in place over img. coords per channel normalized via (v-lo)/(hi-lo).
 void sampleLut(Image3& img, const std::vector<float>& table, int res,
                const float lo[3], const float hi[3]) {
@@ -744,6 +775,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   // quantify where develop time actually goes.
   const auto tDev0 = std::chrono::steady_clock::now();
   double msPack = 0.0, msDecode = 0.0, msHdr = 0.0, msHalation = 0.0, msGrain = 0.0, msEncode = 0.0;
+  double msModeB = 0.0;  // beta.64: NR lite + clarity band build (Mode B only; 0 in Mode A)
   auto msSince = [](std::chrono::steady_clock::time_point t0) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   };
@@ -766,7 +798,9 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   msPack = msSince(tDev0);
 
   const auto tDecode0 = std::chrono::steady_clock::now();
-  LinearImage lin = developDngToLinear(dngPath, prm.rotationDegrees);
+  // beta.64: Mode B requests the Stage 6a noise measurement in decode (and
+  // skips the C3 wavelet there); Mode A/neutral call is byte-identical.
+  LinearImage lin = developDngToLinear(dngPath, prm.rotationDegrees, digitalSim);
   msDecode = msSince(tDecode0);
   if (!lin.ok) {
     // Surface the DNG-level reason (unsupported compression/bits, bad tags) in logcat
@@ -916,6 +950,14 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         haveImpMats = true;
       }
     }
+    // Stage 6b lite NR (beta.64, Mode B only): measured (S,O) from decode;
+    // ISO72-floor gated inside. noiseOutSigma feeds the grain top-up below.
+    float noiseOutSigma = 0.f;
+    {
+      const auto tNr0 = std::chrono::steady_clock::now();
+      noiseOutSigma = denoiseLiteModeB(img, lin.noiseS, lin.noiseO);
+      msModeB += msSince(tNr0);
+    }
     // Placement-lite opt-in (autoPrint in B; default OFF via plumbing):
     // comp-free median lift toward refLum, clamped [-0.3, +0.7] EV.
     if (prm.autoPrintExposure) {
@@ -1020,18 +1062,110 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     }
     progress(0.40f);
     // Log2 encode (soft shoulder above u=0.9) + sim LUT + DIR blend +
-    // pivot gamma + boost shoulder + fade/split + veil + BW, one fused loop.
+    // pivot gamma + beta.64 stages 2-4 (display codes) + clarity + fade/split
+    // + veil + BW, one fused loop. Post-LUT boost-shoulder blend DISABLED in B
+    // (boost slider repurposed as Highlight-tone steps, kH=2.0).
     {
       const float logRange = sim.logMax - sim.logMin;
       const float gamC[3] = {std::max(prm.printGamma * prm.printGammaR, 0.05f),
                              std::max(prm.printGamma * prm.printGammaG, 0.05f),
                              std::max(prm.printGamma * prm.printGammaB, 0.05f)};
       const float fadeAmt = std::clamp(sim.fadeAmount + prm.preflashExposure * 0.05f, 0.f, 1.f);
-      const float boostAmt = std::clamp(prm.boostScale - 1.f, 0.f, 1.f);
       const bool doBWB = sim.bwEnabled && prm.bwCorrection;
       Mat3 pp2xyzB = proPhotoToXyz();
       const float bwy0 = pp2xyzB[1][0], bwy1 = pp2xyzB[1][1], bwy2 = pp2xyzB[1][2];
       const float dirMix = std::clamp(prm.dirAmount, 0.f, 1.f);
+      // ---- beta.64 Stage 0a/1: deltas (target-baked ONLY; never absolutes) ----
+      // Imported-cube defaults: baked inventory = 0 (official cube carries no
+      // H/S/DR/FX/Chrome offsets), so deltas = targets there.
+      const bool useImp = impPtr && haveImpMats;
+      const float bakedHe = useImp ? 0.f : sim.bakedH;
+      const float bakedSe = useImp ? 0.f : sim.bakedS;
+      const float bakedDRe = useImp ? 0.f : sim.bakedDR;
+      const float bakedCle = useImp ? 0.f : sim.bakedClarity;
+      const float boostSteps = std::clamp((prm.boostScale - 1.f) * 2.f, -2.f, 2.f);  // kH=2.0
+      const float hDelta = std::clamp((sim.targetH + boostSteps) - bakedHe, -2.f, 2.f);
+      const float sDelta = std::clamp(sim.targetS - bakedSe, -2.f, 2.f);
+      const float drDelta = std::clamp(sim.targetDREv - bakedDRe, -2.f, 2.f);
+      const float monoB = sim.bwEnabled ? 1.f : 0.f;  // stages 2-3 forced 0 in mono
+      const float fxDepth = (1.f - monoB) * sim.fxDepth;
+      const float chromeDepth = (1.f - monoB) * std::clamp(sim.chromeDepth * prm.dirSpread, 0.f, 0.09f);
+      const float colorStepB = (1.f - monoB) * sim.colorStep;
+      const float colorGain = 1.f + 0.01057f * colorStepB;
+      const bool dispActive = (fxDepth > 0.f || chromeDepth > 0.f || colorStepB != 0.f);
+      // Stage 5 clarity: pack steps (target-bakedClarity, capped +2) + slider.
+      const float packStepsC = std::clamp(sim.packClaritySteps - bakedCle, -5.f, 2.f);
+      const float stepsEff = std::clamp(packStepsC + (prm.unsharpScale - 1.f) * 5.f, -5.f, 5.f);
+      const float clarityK = 0.12f * stepsEff;
+      auto sstepB = [](float a, float b, float v) {
+        float t = std::clamp((v - a) / (b - a), 0.f, 1.f);
+        return t * t * (3.f - 2.f * t);
+      };
+      // Stage 1 shoulder remap (Grain rule): only where clipEv < wanted.
+      float shoulderScale = 1.f;
+      if (sim.whiteEv > 1.05f && sim.whiteEv < 8.9f) {
+        // Grain clipEv semantics: EV of the sensor saturation point given the
+        // gain actually applied to normalized raw. Engine scene-linear values
+        // are rawNorm * WB * aeScale, and raw saturation is 1.0 in rawNorm
+        // units (green WB gain 1), so clipEv = log2(aeScale * 1.0 / 0.18).
+        // (A scene percentile would fire the remap on merely bright scenes;
+        // Grain's clipFactor is the saturation point, not content.)
+        const float clipEv = std::log2(std::max(aeScale, 1e-3f) / 0.18f);
+        const float wanted = sim.whiteEv;
+        const float target = (clipEv < wanted) ? std::max(1.75f, clipEv) : wanted;
+        if (target != wanted) {
+          shoulderScale = std::clamp((wanted - 1.f) / std::max(target - 1.f, 0.05f), 0.2f, 3.f);
+        }
+      }
+      // Stage 1 dev-fold offset d(ev) in log-table (u / F-Log2 code) units:
+      // d = H*(-0.01446)*ss(0,2.5,ev) - S*(0.00823)*ss(0,3,-ev) - DR*(-0.02247)*ss(.5,4,ev)
+      // with ev shoulder-scaled above KNEE_EV=1 first (Grain ToneModel order).
+      auto devFoldD = [&](float evIn, float& evOut) {
+        float ev = evIn;
+        if (shoulderScale != 1.f && ev > 1.f) ev = 1.f + (ev - 1.f) * shoulderScale;
+        evOut = ev;
+        return hDelta * (-0.01446f) * sstepB(0.f, 2.5f, ev) -
+               sDelta * (0.00823f) * sstepB(0.f, 3.f, -ev) -
+               drDelta * (-0.02247f) * sstepB(0.5f, 4.f, ev);
+      };
+      // Stage 5 quarter-res clarity band (log-luma band, 4x downsample).
+      std::vector<float> clarityBand;
+      int carbW = 0, carbH = 0;
+      if (clarityK != 0.f) {
+        const auto tCl0 = std::chrono::steady_clock::now();
+        carbW = std::max(1, (img.w + 3) / 4);
+        carbH = std::max(1, (img.h + 3) / 4);
+        std::vector<float> qY((size_t)carbW * carbH, 0.f);
+        parallelBlocks(carbH, [&](int y0, int y1) {
+          for (int qy = y0; qy < y1; ++qy) {
+            for (int qx = 0; qx < carbW; ++qx) {
+              float s = 0.f;
+              int cnt = 0;
+              for (int dy = 0; dy < 4; ++dy) {
+                const int y = qy * 4 + dy;
+                if (y >= img.h) break;
+                for (int dx = 0; dx < 4; ++dx) {
+                  const int x = qx * 4 + dx;
+                  if (x >= img.w) break;
+                  const size_t i = ((size_t)y * img.w + x) * 3;
+                  const float Yv = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+                  s += std::log2(std::max(Yv / sim.refLum, 1e-10f));
+                  ++cnt;
+                }
+              }
+              qY[(size_t)qy * carbW + qx] = s / (float)std::max(cnt, 1);
+            }
+          }
+        });
+        const int sigQ = std::max(1, (int)std::lround(0.008 * (double)std::max(carbW, carbH)));
+        std::vector<float> blur = qY;
+        for (int p = 0; p < 3; ++p) blur = boxBlurQ(blur, carbW, carbH, sigQ);
+        clarityBand.assign(qY.size(), 0.f);
+        for (size_t i = 0; i < qY.size(); ++i) clarityBand[i] = qY[i] - blur[i];
+        msModeB += msSince(tCl0);
+      }
+      const Mat3 ppToSrgbB = proPhotoToSrgb();
+      const Mat3 srgbToProB = inverse(ppToSrgbB);
       progress(0.55f);
       parallelBlocks(img.h, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y)
@@ -1046,7 +1180,13 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
               const float inPP[3] = {img.px[i], img.px[i + 1], img.px[i + 2]};
               const auto in2020 = matVec(proTo2020, {inPP[0], inPP[1], inPP[2]});
               float codes[3];
-              for (int c = 0; c < 3; ++c) codes[c] = std::clamp(flog2Encode(in2020[c]), 0.f, 1.f);
+              for (int c = 0; c < 3; ++c) {
+                // Stage 1 dev fold in native F-Log2 code domain (Grain order).
+                const float evIn = std::log2(std::max(in2020[c] / 0.18f, 1e-10f));
+                float evSh = evIn;
+                const float dCode = devFoldD(evIn, evSh);
+                codes[c] = std::clamp(flog2Encode(in2020[c]) + dCode, 0.f, 1.f);
+              }
               float encOut[3];
               trilinearCubeSample(impPtr->data.data(), impPtr->res, codes, encOut);
               const float linSrgb[3] = {srgbDecode(encOut[0]), srgbDecode(encOut[1]), srgbDecode(encOut[2])};
@@ -1058,9 +1198,11 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
             } else {
               float uRaw[3], uSoft[3];
               for (int c = 0; c < 3; ++c) {
-                float lr = std::log2(std::max(img.px[i + c] / sim.refLum, 1e-10f));
-                float u = (lr - sim.logMin) / logRange;
-                uRaw[c] = u;
+                const float lr = std::log2(std::max(img.px[i + c] / sim.refLum, 1e-10f));
+                float evSh = lr;
+                const float dU = devFoldD(lr, evSh);  // Stage 1 fold (u units)
+                float u = (evSh - sim.logMin) / logRange + dU;
+                uRaw[c] = (lr - sim.logMin) / logRange;  // identity from unmodified lr
                 float us = (u > 0.9f) ? 0.9f + 0.1f * (1.f - std::exp(-(u - 0.9f) / 0.1f)) : u;
                 uSoft[c] = std::clamp(us, 0.f, 1.f);
               }
@@ -1077,12 +1219,85 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
                 float vv = std::max(v, 0.f);
                 v = vv <= 0.f ? 0.f : 0.18f * std::pow(vv / 0.18f, gamC[c]);
               }
-              if (boostAmt > 0.f && v > sim.shoulderStart) {
-                float ex = v - sim.shoulderStart;
-                float soft = sim.shoulderStart + ex / (1.f + ex / std::max(1.f - sim.shoulderStart, 1e-6f));
-                v += (soft - v) * boostAmt;
-              }
+              // beta.64: post-LUT boost-shoulder blend disabled in B (the boost
+              // slider now drives Stage 1 H-delta steps, computed above).
               outPP[c] = v;
+            }
+            // ---- beta.64 Stages 2-4: display-code FX Blue -> Chrome -> Color ----
+            // (skin guard computed in OKLab from these codes; mono depths are 0.)
+            if (dispActive) {
+              const auto linS = matVec(ppToSrgbB, {outPP[0], outPP[1], outPP[2]});
+              float dc[3] = {srgbEncodeLin(linS[0]), srgbEncodeLin(linS[1]), srgbEncodeLin(linS[2])};
+              float Yd = 0.2126f * dc[0] + 0.7152f * dc[1] + 0.0722f * dc[2];
+              float cu = dc[2] - Yd, cv = dc[0] - Yd;
+              float C = std::sqrt(cu * cu + cv * cv);
+              // Stage 4 skin guard (OKLab hue cos^6, Grain centre .6428/.7660).
+              float wSkin = 0.f;
+              if (chromeDepth > 0.f || colorStepB != 0.f) {
+                const float lr0 = srgbDecode(dc[0]), lg0 = srgbDecode(dc[1]), lb0 = srgbDecode(dc[2]);
+                const float l3 = std::cbrt(std::max(0.41222146f * lr0 + 0.53633255f * lg0 + 0.05144599f * lb0, 0.f));
+                const float m3 = std::cbrt(std::max(0.21190350f * lr0 + 0.68069953f * lg0 + 0.10739697f * lb0, 0.f));
+                const float s3 = std::cbrt(std::max(0.08830246f * lr0 + 0.28171885f * lg0 + 0.62997869f * lb0, 0.f));
+                const float Aok = 1.97799850f * l3 - 2.42859221f * m3 + 0.45059371f * s3;
+                const float Bok = 0.02590404f * l3 + 0.78277177f * m3 - 0.80867580f * s3;
+                const float Cok = std::sqrt(Aok * Aok + Bok * Bok);
+                if (Cok > 1e-5f) {
+                  const float cSkin = (Aok / Cok) * 0.6428f + (Bok / Cok) * 0.7660f;
+                  const float cs2 = cSkin > 0.f ? cSkin * cSkin : 0.f;
+                  wSkin = (cs2 * cs2 * cs2) * sstepB(0.015f, 0.045f, Cok) * (1.f - sstepB(0.095f, 0.145f, Cok));
+                }
+              }
+              // Stage 2 FX Blue (exact Grain formula, equal RGB subtraction).
+              if (fxDepth > 0.f && Yd > 0.f && C > 0.08f) {
+                const float hb = (0.949f * cu - 0.314f * cv) / C;
+                if (hb > 0.f) {
+                  const float hb2 = hb * hb;
+                  const float dFx = fxDepth * sstepB(0.08f, 0.45f, C) * hb2 * hb2 * Yd;
+                  dc[0] = std::max(dc[0] - dFx, 0.f);
+                  dc[1] = std::max(dc[1] - dFx, 0.f);
+                  dc[2] = std::max(dc[2] - dFx, 0.f);
+                  Yd = 0.2126f * dc[0] + 0.7152f * dc[1] + 0.0722f * dc[2];
+                  cu = dc[2] - Yd;
+                  cv = dc[0] - Yd;
+                  C = std::sqrt(cu * cu + cv * cv);
+                }
+              }
+              // Stage 3 Color Chrome (generic opponent form) + Color gain.
+              if (chromeDepth > 0.f) {
+                const float wC = sstepB(0.18f, 0.50f, C);
+                Yd -= chromeDepth * wC * (1.f - 0.55f * wSkin) * Yd;
+              }
+              if (colorStepB != 0.f) {
+                const float gainEff = 1.f + (colorGain - 1.f) * (1.f - wSkin);
+                cu *= gainEff;
+                cv *= gainEff;
+              }
+              dc[0] = Yd + cv;
+              dc[2] = Yd + cu;
+              dc[1] = (Yd - 0.2126f * dc[0] - 0.0722f * dc[2]) / 0.7152f;
+              const float lin2[3] = {srgbDecode(dc[0]), srgbDecode(dc[1]), srgbDecode(dc[2])};
+              const auto backPP = matVec(srgbToProB, {lin2[0], lin2[1], lin2[2]});
+              outPP[0] = backPP[0]; outPP[1] = backPP[1]; outPP[2] = backPP[2];
+            }
+            // ---- beta.64 Stage 5 clarity (quarter band, yo-domain) ----
+            if (clarityK != 0.f && carbW > 0) {
+              const float sx = std::clamp((x + 0.5f) * 0.25f - 0.5f, 0.f, (float)carbW - 1.f);
+              const float sy = std::clamp((y + 0.5f) * 0.25f - 0.5f, 0.f, (float)carbH - 1.f);
+              const int x0q = carbW > 1 ? std::min((int)std::floor(sx), carbW - 2) : 0;
+              const int y0q = carbH > 1 ? std::min((int)std::floor(sy), carbH - 2) : 0;
+              const float fxq = sx - (float)x0q, fyq = sy - (float)y0q;
+              auto qv = [&](int qx, int qy) {
+                return clarityBand[(size_t)std::clamp(qy, 0, carbH - 1) * (size_t)carbW + (size_t)std::clamp(qx, 0, carbW - 1)];
+              };
+              const float band = (qv(x0q, y0q) * (1 - fxq) + qv(x0q + 1, y0q) * fxq) * (1 - fyq) +
+                                 (qv(x0q, y0q + 1) * (1 - fxq) + qv(x0q + 1, y0q + 1) * fxq) * fyq;
+              const float yo = 0.288f * outPP[0] + 0.712f * outPP[1] + 0.0001f * outPP[2];
+              if (yo > 1e-6f) {
+                const float yo01 = std::clamp(yo, 0.f, 1.f);
+                const float yoN = std::max(yo + clarityK * 4.f * yo01 * (1.f - yo01) * band, 0.f);
+                const float sc = yoN / yo;
+                outPP[0] *= sc; outPP[1] *= sc; outPP[2] *= sc;
+              }
             }
             if (fadeAmt > 0.f) {
               for (int c = 0; c < 3; ++c) outPP[c] += (sim.fadeColor[c] - outPP[c]) * fadeAmt;
@@ -1112,34 +1327,25 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       });
       progress(0.65f);
     }
-    // DIR spread -> chroma bleed (post-decode; amount grows with |spread-1|,
-    // default spread=1 is an exact no-op).
-    if (prm.dirSpread != 1.f) {
-      const float kBleed = std::clamp(std::fabs(prm.dirSpread - 1.f), 0.f, 1.f) * 0.5f;
-      const float sigPx = 0.6f * prm.dirSpread;
-      if (kBleed > 0.f && sigPx > 0.05f) {
-        Image3 blurredB(img.w, img.h);
-        float sigB[3] = {sigPx, sigPx, sigPx};
-        gaussianFilter(img, blurredB, sigB);
-        parallelBlocks(img.h, [&](int y0, int y1) {
-          for (int y = y0; y < y1; ++y)
-            for (int x = 0; x < img.w; ++x) {
-              size_t i = ((size_t)y * img.w + x) * 3;
-              float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
-              float Yb = 0.288f * blurredB.px[i] + 0.712f * blurredB.px[i + 1] + 0.0001f * blurredB.px[i + 2];
-              for (int c = 0; c < 3; ++c) {
-                float chroma = img.px[i + c] - Y;
-                float chromaB = blurredB.px[i + c] - Yb;
-                img.px[i + c] = Y + chroma + (chromaB - chroma) * kBleed;
-              }
-            }
-        });
-      }
-    }
-    // Digital grain (post-tone, pre-unsharp)
+    // beta.64: the beta.61 DIR-spread chroma-bleed block is REMOVED in B --
+    // dirSpread now maps to Color Chrome depth in the fused loop above
+    // (depth_eff = packDepth * dirSpread, clamped <= 0.09).
+    // Digital grain (post-tone, pre-unsharp) with Stage 6c top-up (beta.64):
+    // sensor noise surviving NR already contributes noiseOutSigma, so the
+    // added grain is topped up to the target amplitude only:
+    // ampEff = sqrt(max((0.5a)^2, a^2 - noiseOut^2)), a = sim.grainAmount *
+    // grainScale * isoSq. Replaces the legacy residual-0.20 behaviour in B
+    // (Mode A paths untouched). No measurement -> noiseOut=0 -> ampEff=a.
     {
       const auto tGr0 = std::chrono::steady_clock::now();
-      applyDigitalGrain(img, sim, prm.grainScale, prm.grainSize, isoGrainFactorSq(lin.iso, lin.noiseVarResidual));
+      const float isoSq = isoGrainFactorSq(lin.iso, lin.noiseVarResidual);
+      const float aAmp = sim.grainAmount * prm.grainScale * isoSq;
+      float gScaleEff = prm.grainScale;
+      if (aAmp > 0.f && noiseOutSigma > 0.f) {
+        const float ampEff = std::sqrt(std::max(0.25f * aAmp * aAmp, aAmp * aAmp - noiseOutSigma * noiseOutSigma));
+        gScaleEff = prm.grainScale * (ampEff / aAmp);
+      }
+      applyDigitalGrain(img, sim, gScaleEff, prm.grainSize, isoSq);
       msGrain = msSince(tGr0);
     }
     progress(0.80f);
@@ -1153,9 +1359,11 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         img.px.swap(blurred.px);
       }
     }
-    if (sim.unsharpAmount > 0.f && sim.unsharpSigmaPx > 0.f && prm.unsharpScale > 0.f) {
+    // beta.64: post-LUT 1px unsharp preserved at pack amount (scale 1); the
+    // unsharpScale slider is repurposed to Clarity steps in the fused loop.
+    if (sim.unsharpAmount > 0.f && sim.unsharpSigmaPx > 0.f) {
       Image3 sharp(img.w, img.h);
-      unsharpMask(img, sharp, sim.unsharpSigmaPx, sim.unsharpAmount * prm.unsharpScale);
+      unsharpMask(img, sharp, sim.unsharpSigmaPx, sim.unsharpAmount);
       img.px.swap(sharp.px);
     }
     (void)starWhiteScale;
@@ -1592,8 +1800,8 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     const double msTotal = msSince(tDev0);
     char tbuf[320];
     std::snprintf(tbuf, sizeof(tbuf),
-                  "\"total\":%.1f,\"pack\":%.1f,\"decode\":%.1f,\"hdr\":%.1f,\"halation\":%.1f,\"grain\":%.1f,\"encode\":%.1f",
-                  msTotal, msPack, msDecode, msHdr, msHalation, msGrain, msEncode);
+                  "\"total\":%.1f,\"pack\":%.1f,\"decode\":%.1f,\"hdr\":%.1f,\"halation\":%.1f,\"grain\":%.1f,\"encode\":%.1f,\"modeB\":%.1f",
+                  msTotal, msPack, msDecode, msHdr, msHalation, msGrain, msEncode, msModeB);
     std::fprintf(stderr, "[fc] develop_ms {%s}\n", tbuf);
     if (!lin.debugJson.empty()) {
       std::string dj = lin.debugJson;

@@ -19,6 +19,11 @@ struct LinearImage {
   std::vector<float> rgb;  // interleaved linear ProPhoto RGB, may exceed 1.0
   int iso = 0;  // EXIF PhotographicSensitivity (tag 34855); 0 = unknown (beta.37)
   float noiseVarResidual = 1.f;  // fraction of sensor-noise variance left after profile denoise (1 = none removed); engine grain ISO factor scales by it
+  // beta.64 Stage 6a measurement (Mode B only; 0 = not measured): per-frame
+  // green-subgrid WLS fit var = S*x + O on the normalized mosaic plane
+  // (Grain measureRawNoise port; see dng.cpp). Mode A never reads these.
+  float noiseS = 0.f, noiseO = 0.f;
+  int noiseBins = 0;
   bool ok = false;
   std::string error;
   std::string debugJson;  // develop diagnostics (tags/WB/FM choice) for exported sidecar
@@ -26,6 +31,9 @@ struct LinearImage {
 
 // forcedCwDegrees: 0/90/180/270 clockwise rotation to display upright (from orientation
 // sensors at capture), or -1 to use the DNG orientation tag.
-LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees = -1);
+// measureNoise (beta.64, Mode B only): run the green-subgrid noise measurement
+// on the normalized mosaic and SKIP the C3 wavelet denoise (Mode B uses the
+// lite NR in engine instead). Default false: Mode A path byte-identical.
+LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees = -1, bool measureNoise = false);
 
 }  // namespace fc

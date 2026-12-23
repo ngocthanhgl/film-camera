@@ -375,7 +375,38 @@ def build_params(entry: dict, pid: str):
         P["haldGrid"] = load_hald_grid(fetch_hald(entry["hald"]))
         P["haldFile"] = entry["hald"]["file"]
         P["anchorEv"] = 0.0
+    # Stage 0a inventory (beta.64): baked values already inside this pack's LUT
+    # + Fuji-recipe targets. Runtime applies (target-baked) deltas ONLY.
+    for k in ("bakedH", "bakedS", "bakedDR", "bakedClarity", "fxDepth", "chromeDepth",
+              "colorStep", "bloomAmt", "targetH", "targetS", "targetDREv", "packClaritySteps"):
+        P[k] = float(entry.get(k, 0.0))
+    P["whiteEv"] = probe_white_ev(P)
     return P
+
+
+def probe_white_ev(P: dict) -> float:
+    """First EV (re 18% grey, 1/32 steps to 9) where the neutral render reaches
+    white -- Grain ToneModel.whiteEv method (>=0.985 encoded) on our eval_model
+    (curve+LUT). Adaptation documented: our packs' paper whites asymptote
+    BELOW 0.985 encoded by design (parametric soft-cap ~0.93, Hald whites
+    ~0.96-1.00), so the threshold is 98.5% of the pack's own asymptote
+    (value at e=9) -- same probe geometry, pack-relative white. 9.0 = sentinel
+    when the ramp is degenerate (runtime falls back to legacy metering)."""
+    es = np.arange(0.0, 9.0 + 1e-9, 1.0 / 32.0)
+    encs = []
+    for e in es:
+        x = REF * (2.0 ** e)
+        out = eval_model(np.array([[x, x, x]]), P)[0]
+        encs.append(float(srgb_encode(np.maximum(out, 0.0)).mean()))
+    encs = np.array(encs)
+    top = float(encs[-1])
+    if not np.isfinite(top) or top <= 0.05:
+        return 9.0
+    thr = 0.985 * top
+    for e, v in zip(es, encs):
+        if v >= thr:
+            return float(e)
+    return 9.0
 
 
 def eval_model(rgb: np.ndarray, P: dict) -> np.ndarray:
@@ -445,6 +476,12 @@ def sidecar_f32(P: dict) -> bytes:
     f[22], f[23] = P["unsharpSigmaPx"], P["unsharpAmount"]
     f[24], f[25], f[26] = P["bwM"], P["bwQ"], P["bwEnabled"]
     f[27], f[28], f[29] = P["defaultScannerBlurUm"], P["defaultVeil"], P["shoulderStart"]
+    # beta.64 Stage 0a inventory (layout in pack.h): baked values inside the
+    # LUT, Fuji-recipe targets, and the whiteEv probe. Runtime = deltas only.
+    f[30], f[31], f[32], f[33] = P["bakedH"], P["bakedS"], P["bakedDR"], P["bakedClarity"]
+    f[34], f[35], f[36], f[37] = P["fxDepth"], P["chromeDepth"], P["colorStep"], P["bloomAmt"]
+    f[38] = P["whiteEv"]
+    f[39], f[40], f[41], f[42] = P["targetH"], P["targetS"], P["targetDREv"], P["packClaritySteps"]
     return f.astype("<f4").tobytes()
 
 
@@ -485,6 +522,12 @@ def bake_slot(pid: str, entry: dict, out_root: Path):
     }
     if entry.get("hald"):
         scalars["hald"] = entry["hald"]
+    scalars["inventory"] = {
+        k: P[k] for k in ("bakedH", "bakedS", "bakedDR", "bakedClarity", "fxDepth", "chromeDepth",
+                         "colorStep", "bloomAmt", "targetH", "targetS", "targetDREv",
+                         "packClaritySteps", "whiteEv")
+    }
+    scalars["invMethod"] = entry.get("invMethod", "")
     if "fallbackNote" in entry:
         scalars["fallbackNote"] = entry["fallbackNote"]
     (d / "scalars.json").write_text(json.dumps(scalars, indent=1, sort_keys=True), encoding="utf-8")
@@ -540,6 +583,12 @@ not affiliated with Fujifilm. Naming/trademark counsel review pending
 """
     if "fallbackNote" in entry:
         prov += f"\nFALLBACK NOTE: {entry['fallbackNote']}\n"
+    prov += f"""
+STAGE 0a INVENTORY (beta.64; runtime applies target-baked deltas only, sidecar f[30..42]):
+  bakedH={P['bakedH']:+.2f} bakedS={P['bakedS']:+.2f} bakedDR={P['bakedDR']:+.2f} bakedClarity={P['bakedClarity']:+.2f} fxDepth={P['fxDepth']:.4f} chromeDepth={P['chromeDepth']:.4f} colorStep={P['colorStep']:+.1f} bloomAmt={P['bloomAmt']:.3f}
+  targetH={P['targetH']:+.2f} targetS={P['targetS']:+.2f} targetDREv={P['targetDREv']:+.3f} packClaritySteps={P['packClaritySteps']:+.1f} whiteEv={P['whiteEv']:.3f} (probe: first EV re 18% neutral at 98.5% of pack asymptote enc; 9 = unavailable -> legacy metering target)
+  Method: {entry.get('invMethod','')}
+"""
     if entry.get("hald"):
         h = entry["hald"]
         prov += f"""
@@ -580,13 +629,15 @@ def grain_defaults(entry: dict, pid: str):
     return gs, gsize
 
 
-def emit_kotlin_defaults(sources: dict, repo_root: Path):
+def emit_kotlin_defaults(sources: dict, repo_root: Path, probed_white_ev: dict | None = None):
+    probed_white_ev = probed_white_ev or {}
     rows = []
     for pid in sources:
         if pid.startswith("_"):
             continue
         gs, gsz = grain_defaults(sources[pid], pid)
-        rows.append(f'        "{pid}" -> Defaults({gs:.3f}f, {gsz:.3f}f)')
+        wv = float(probed_white_ev.get(pid, sources[pid].get("whiteEv", 0.0)))
+        rows.append(f'        "{pid}" -> Defaults({gs:.3f}f, {gsz:.3f}f, {wv:.3f}f, {float(sources[pid].get("targetDREv", 0.0)):.3f}f)')
     body = "\n".join(rows)
     kt = f'''package com.filmcamera.domain
 
@@ -596,9 +647,11 @@ def emit_kotlin_defaults(sources: dict, repo_root: Path):
  * 0.35 (Classic Chrome / Velvia slots) .. 1.0, grainSize 0.8..1.2. All other
  * Mode B sheet defaults are uniform (scannerBlur 0, veil 0, autoPrint off,
  * halation/gamma/DIR 1) and live in the sheet/worker plumbing.
+ * beta.64: whiteEv (bake probe, f[38]; 9 = unavailable -> legacy metering
+ * target) and drEv (target DR bias in EV for capture metering, Mode B only).
  */
 object DigitalSimDefaults {{
-    data class Defaults(val grainScale: Float, val grainSize: Float)
+    data class Defaults(val grainScale: Float, val grainSize: Float, val whiteEv: Float = 0f, val drEv: Float = 0f)
 
     fun forFilm(film: Film): Defaults = when (film.profileId) {{
 {body}
@@ -620,15 +673,17 @@ def main() -> int:
     args = ap.parse_args()
     sources = json.loads((ROOT / "bake/sim_sources.json").read_text(encoding="utf-8"))
     out_root = Path(args.out)
+    probed: dict[str, float] = {}
     for pid, entry in sorted(sources.items()):
         if pid.startswith("_"):
             continue
         if args.only and pid != args.only:
             continue
-        bake_slot(pid, entry, out_root)
-        print(f"baked {pid} ({entry['simId']}{' TUNED' if entry['tuned'] else ''})")
+        P = bake_slot(pid, entry, out_root)
+        probed[pid] = float(P["whiteEv"])
+        print(f"baked {pid} ({entry['simId']}{' TUNED' if entry['tuned'] else ''}) whiteEv={P['whiteEv']:.3f}")
     if not args.assets_only and not args.no_kotlin and not args.only:
-        dest = emit_kotlin_defaults(sources, ROOT)
+        dest = emit_kotlin_defaults(sources, ROOT, probed)
         print(f"wrote {dest}")
     return 0
 

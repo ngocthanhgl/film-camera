@@ -22,4 +22,12 @@ void applyGrain(Image3& cmy, float pixelSizeUm, const Pack& pack,
 // ISO factor formula); NOT the density particle model above.
 void applyDigitalGrain(Image3& img, const SimPack& sim, float grainScale, float grainSize, float isoSq);
 
+// Mode B lite NR (beta.64 Stage 6b): sim-prototyped guided denoise on the
+// scene-linear image (pre-LUT): quarter-res luma-guided chroma + pixel guided
+// luma (Grain NR-4 keeps), strength from the measured (S,O) profile. Bypassed
+// at/below the ISO72-equivalent measured-sigma floor (texture retention).
+// Returns the post-NR midtone noise sigma in linear units (for grain top-up);
+// 0 when no measurement was supplied. Mode A never calls this.
+float denoiseLiteModeB(Image3& img, float Sfit, float Ofit);
+
 }  // namespace fc

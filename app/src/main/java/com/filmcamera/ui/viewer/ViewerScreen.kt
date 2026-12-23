@@ -1274,19 +1274,19 @@ private fun RedevelopSheet(
                             RedevelopScaleSlider(scatterScale, { scatterScale = it }, accent, Prefs.haptics, "Scatter ${"%.1f".format(scatterScale)} times")
                             RedevelopLabelRow("Halation size", "%.2f×".format(halationSize))
                             RedevelopRangeSlider(halationSize, 0.25f, 3f, 55, { halationSize = it }, accent, Prefs.haptics, "Halation size ${"%.2f".format(halationSize)}")
-                            RedevelopLabelRow("Highlight boost", "%.1f×".format(boostScale))
+                            RedevelopLabelRow(if (effectiveMode == EngineMode.DIGITAL_SIM) "Highlight tone" else "Highlight boost", "%.1f×".format(boostScale))
                             RedevelopScaleSlider(boostScale, { boostScale = it }, accent, Prefs.haptics, "Highlight boost ${"%.1f".format(boostScale)} times")
                             RedevelopLabelRow("DIR couplers", "%.2f×".format(dirAmount))
                             RedevelopRangeSlider(dirAmount, 0f, 1f, 20, { dirAmount = it }, accent, Prefs.haptics, "DIR couplers ${"%.2f".format(dirAmount)}")
-                            RedevelopLabelRow("DIR spread", "%.2f×".format(dirSpread))
+                            RedevelopLabelRow(if (effectiveMode == EngineMode.DIGITAL_SIM) "Color Chrome" else "DIR spread", "%.2f×".format(dirSpread))
                             RedevelopRangeSlider(dirSpread, 0.25f, 3f, 55, { dirSpread = it }, accent, Prefs.haptics, "DIR spread ${"%.2f".format(dirSpread)}")
                             RedevelopLabelRow("Grain size", "%.2f×".format(grainSize))
                             RedevelopRangeSlider(grainSize, 0.5f, 2f, 30, { grainSize = it }, accent, Prefs.haptics, "Grain size ${"%.2f".format(grainSize)}")
                         }
                         Spacer(Modifier.height(10.dp))
 
-                        // ---- Print (negative stocks only) ----
-                        if (selected.path == FilmPath.NEGATIVE_PRINT) {
+                        // ---- Print (negative stocks only; always in Digital Sim, beta.64) ----
+                        if (selected.path == FilmPath.NEGATIVE_PRINT || effectiveMode == EngineMode.DIGITAL_SIM) {
                             RedevelopCard(
                                 title = "Print",
                                 summary = summarize(printChanges),
@@ -1367,7 +1367,7 @@ private fun RedevelopSheet(
                             RedevelopLabelRow("Scanner blur", "${scannerBlurUm.toInt()} µm")
                             RedevelopRangeSlider(scannerBlurUm, 0f, 40f, 40, { scannerBlurUm = it }, accent, Prefs.haptics, "Scanner blur ${scannerBlurUm.toInt()} micrometers")
                             RedevelopGroupLabel("Sharpening")
-                            RedevelopLabelRow("Unsharp mask", "%.1f×".format(unsharpScale))
+                            RedevelopLabelRow(if (effectiveMode == EngineMode.DIGITAL_SIM) "Clarity" else "Unsharp mask", "%.1f×".format(unsharpScale))
                             RedevelopScaleSlider(unsharpScale, { unsharpScale = it }, accent, Prefs.haptics, "Unsharp mask ${"%.1f".format(unsharpScale)} times")
                             RedevelopToggleRow("Scanner B/W correction", bwCorrection, accent, "Scanner B/W correction") { bwCorrection = it }
                         }

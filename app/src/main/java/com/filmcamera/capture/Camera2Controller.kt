@@ -174,6 +174,25 @@ class Camera2Controller(
         private set
     /** RAW-metering target set by the ViewModel from film.path before capture (beta.35). */
     @Volatile var rawMeterTarget: Float = com.filmcamera.domain.Exposure.RAW_METER_TARGET_NEG
+    /** beta.64 Stage 8a (Mode B only, set by ViewModel): DR capture bias in EV
+     *  (per-film targetDREv). 0 = legacy. Added to preview + metering-frame +
+     *  legacy-still comp identically (preview darker is honest, Grain-style). */
+    @Volatile var drBiasEv: Float = 0f
+    /** beta.64 (Mode B only): whiteEv-derived metering highlight target
+     *  (sensor fraction); 0 = legacy rawMeterTarget. */
+    @Volatile var meterWhiteTarget: Float = 0f
+
+    private fun drStepsNow(): Int {
+        if (drBiasEv == 0f) return 0
+        val step = (current?.aeStep ?: 0.1f).coerceAtLeast(0.01f)
+        return (drBiasEv / step).roundToInt()
+    }
+
+    /** Base AE comp steps incl. Mode B DR bias (beta.64); Mode A: evSteps verbatim. */
+    private fun baseCompSteps(): Int {
+        val info = current ?: return evSteps
+        return (evSteps + drStepsNow()).coerceIn(info.aeRange.first, info.aeRange.last)
+    }
     @Volatile var zoomRatio: Float = 1f
         private set
     var onFocusResult: ((Boolean) -> Unit)? = null
@@ -402,7 +421,7 @@ class Camera2Controller(
         b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
         b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
         b.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-        b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evSteps)
+        b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, baseCompSteps())
         current?.let { b.set(CaptureRequest.SCALER_CROP_REGION, cropRectFor(it, zoomRatio)) }
         applyFocusRegions(b)
         b.set(CaptureRequest.FLASH_MODE,
@@ -719,7 +738,7 @@ class Camera2Controller(
             r.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             r.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
             r.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-            r.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evSteps)
+            r.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, baseCompSteps())
             applyFocusRegions(r)
             r.set(CaptureRequest.FLASH_MODE,
                 if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
@@ -952,7 +971,11 @@ class Camera2Controller(
             val p98 = stats[3]
             seenP999 = p999
             if (!p999.isFinite() || p999 <= 1e-4f) return fail("stats_p999", "p999=$p999")
-            val bias = com.filmcamera.domain.Exposure.meteringBiasEv(p999, p98, rawMeterTarget)
+            // beta.64: Mode B highlight target from the pack whiteEv probe
+            // when set (meterWhiteTarget>0); legacy target otherwise (Mode A
+            // byte-identical). Ladder itself unchanged.
+            val meterTarget = if (meterWhiteTarget > 0f) meterWhiteTarget else rawMeterTarget
+            val bias = com.filmcamera.domain.Exposure.meteringBiasEv(p999, p98, meterTarget)
             seenBiasPlan = bias
             if (abs(bias) < com.filmcamera.domain.Exposure.RAW_METER_DEADBAND_EV) {
                 return fail("deadband", "bias=$bias p999=$p999 p98=$p98")
@@ -960,12 +983,15 @@ class Camera2Controller(
             // Beta.20-proven comp-delta method: steps from the device AE step,
             // total clamped to the AE range (range clamp may shrink the delta;
             // zero delivered delta => aecomp_rejected, legacy).
+            // beta.64: base includes the Mode B DR bias (previewBuilder frame
+            // above already carried it); Mode A base == evSteps verbatim.
             val aeStep = info.aeStep.coerceAtLeast(0.01f)
+            val baseSteps = baseCompSteps()
             val deltaSteps = (bias / aeStep).roundToInt()
-            val compSteps = (evSteps + deltaSteps).coerceIn(info.aeRange.first, info.aeRange.last)
-            val deliveredSteps = compSteps - evSteps
+            val compSteps = (baseSteps + deltaSteps).coerceIn(info.aeRange.first, info.aeRange.last)
+            val deliveredSteps = compSteps - baseSteps
             if (deliveredSteps == 0) {
-                return fail("aecomp_rejected", "range clamp ate delta: evSteps=$evSteps delta=$deltaSteps range=${info.aeRange}")
+                return fail("aecomp_rejected", "range clamp ate delta: baseSteps=$baseSteps delta=$deltaSteps range=${info.aeRange}")
             }
             val intendedBiasEv = deliveredSteps * aeStep
             Log.d(
