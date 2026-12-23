@@ -1015,18 +1015,22 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         }
     });
     progress(0.25f);
-    // Fuji-scale red halation (beta.67) + neutral bloom/diffusion glow.
+    // Fuji-scale red halation (beta.67, tuned beta.68) + neutral bloom/diffusion.
     // Halation: energy-conserving per-channel blend toward a wide red-dominant
     // blur, out_c = (1-a_c)*src_c + a_c*blur_c(src_c) with
-    // a = (0.045, 0.0135, 0) * halationScale, sigma = 210um * halationSize
-    // (0.6% of long side). NO bright-knee mask: uniform areas are unchanged
-    // (blur == src there), bright edges bleed red -- the Fuji look the old
-    // knee-masked neutral glow never produced (0.0 codes red excess on the
-    // beach sim; this term: +12 codes peak, rex>5px 0.9% at scale 1).
+    // a = (0.015, 0.0045, 0) * halationScale, sigma = 120um * halationSize.
+    // NO bright-knee mask: uniform areas are unchanged (blur == src there),
+    // bright edges bleed red. beta.68 MID tune (sun/beach sims): beta.67's
+    // a=0.045/sigma210um produced a sticker-outline reach of 41px at hard
+    // sun-through-leaves edges (band +34.5 codes); MID (aR 0.015, sigma
+    // 120um) cuts reach to 13px and band to +13.5 while retaining 38% of
+    // the beach fringe peak (5 vs 13 codes; ~63% after JPEG). Slider map:
+    // halationScale 1.0 = MID default, ~2.0 = a 0.030/120um, ~3.0 = a
+    // 0.045/120um (beach-strong, still tighter than beta.67's sigma).
     // Blur via the quarter-res machinery (Mode A pattern): 4x area-averaged
     // downsample -> gaussian at sigma/4 -> bilinear upsample; identical
-    // physical kernel to the sim's direct gaussian (6.14px @1024). Small
-    // images/small sigma fall back to full-res gaussianFilter.
+    // physical kernel to the sim's direct gaussian. Small images/small
+    // sigma fall back to full-res gaussianFilter.
     // Neutral bloom+diffusion keeps the previous knee-masked core+tail term
     // SEPARATE (amt = bloom*0.35 + diffusionStrength*0.35, 25um sigma,
     // halationScale no longer folded in; diffusionSize/warmth/family as
@@ -1035,9 +1039,9 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // drive the neutral term.
     {
       const auto tGlow0 = std::chrono::steady_clock::now();
-      const float haR = 0.045f * prm.halationScale;
-      const float haG = 0.0135f * prm.halationScale;
-      const float sigmaHpx = 210.f * prm.halationSize / pixelSizeUm;
+      const float haR = 0.015f * prm.halationScale;
+      const float haG = 0.0045f * prm.halationScale;
+      const float sigmaHpx = 120.f * prm.halationSize / pixelSizeUm;
       if ((haR > 0.f || haG > 0.f) && sigmaHpx > 0.05f) {
         if (sigmaHpx >= 5.f && img.w >= 64 && img.h >= 64) {
           const int sw = (img.w + 3) / 4, sh = (img.h + 3) / 4;
