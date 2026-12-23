@@ -872,7 +872,7 @@ data class RedevelopTweaks(
     val printGammaG: Float = 1f,
     val printGammaB: Float = 1f,
     val lensBlurUm: Float = 0f,
-    val scannerBlurUm: Float = 0f,
+    val scannerBlurUm: Float = 6f,
     val viewGlare: Float = DEFAULT_VIEW_GLARE,
     val preflashExposure: Float = 0f,
     val preflashM: Float = 0f,
@@ -940,7 +940,7 @@ private fun RedevelopSheet(
     var printGammaG by remember { mutableStateOf(saved?.printGammaG ?: 1f) }
     var printGammaB by remember { mutableStateOf(saved?.printGammaB ?: 1f) }
     var lensBlurUm by remember { mutableStateOf(saved?.lensBlurUm ?: 0f) }
-    var scannerBlurUm by remember { mutableStateOf(saved?.scannerBlurUm ?: 0f) }
+    var scannerBlurUm by remember { mutableStateOf(saved?.scannerBlurUm ?: 6f) }
     var viewGlare by remember { mutableStateOf(saved?.viewGlare ?: DEFAULT_VIEW_GLARE) }
     var preflashExposure by remember { mutableStateOf(saved?.preflashExposure ?: 0f) }
     var preflashM by remember { mutableStateOf(saved?.preflashM ?: 0f) }

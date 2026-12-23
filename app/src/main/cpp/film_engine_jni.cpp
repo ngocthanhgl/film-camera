@@ -80,7 +80,7 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
   params.printGammaG = fin(printGammaG, 1.f);
   params.printGammaB = fin(printGammaB, 1.f);
   params.lensBlurUm = fin(lensBlurUm, 0.f);
-  params.scannerBlurUm = fin(scannerBlurUm, 0.f);
+  params.scannerBlurUm = fin(scannerBlurUm, 6.f);
   params.png16 = png16 != JNI_FALSE;
   params.viewGlare = fin(viewGlare, fc::kDefaultViewGlare);
   params.preflashExposure = fin(preflashExposure, 0.f);
