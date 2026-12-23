@@ -211,4 +211,61 @@ std::shared_ptr<const Pack> loadPackCached(const std::string& dir) {
   return p;
 }
 
+// Digital Sim pack load (beta.61): strict validation (magic/version/sizes/
+// finite sidecar), mirroring loadPack's fail-closed behaviour. Any failure
+// returns false -> develop job fails honestly with reason (never a silent
+// wrong render); Mode A is unaffected.
+bool loadSimPack(const std::string& dir, SimPack& s) {
+  std::vector<uint8_t> bin;
+  if (!readFile(dir + "/sim.bin", bin)) return false;
+  if (bin.size() != 20 + 96 * 4) return false;
+  if (std::memcmp(bin.data(), "FCSIM1\x00\x00", 8) != 0) return false;
+  auto u32 = [&](size_t o) {
+    uint32_t v;
+    std::memcpy(&v, bin.data() + o, 4);
+    return v;
+  };
+  if (u32(8) != 1) return false;  // version
+  uint32_t res = u32(12);
+  if (res < 16 || res > 64) return false;
+  s.lutRes = res;
+  float f[96];
+  std::memcpy(f, bin.data() + 20, sizeof(f));
+  for (float v : f) {
+    if (!std::isfinite(v)) return false;
+  }
+  s.logMin = f[0]; s.logMax = f[1]; s.refLum = f[2]; s.anchorEv = f[3];
+  if (!(s.logMax > s.logMin) || !(s.refLum > 0.f)) return false;
+  s.glowBase = f[4]; s.glowSigmaUm = f[5]; s.glowKnee = f[6]; s.glowTailW = f[7];
+  if (!(s.glowSigmaUm > 0.f)) return false;
+  s.grainAmount = f[8]; s.grainSizePx = f[9]; s.grainChromaRatio = f[10];
+  s.fadeAmount = f[11];
+  for (int c = 0; c < 3; ++c) s.fadeColor[c] = f[12 + c];
+  for (int c = 0; c < 3; ++c) s.splitLo[c] = f[15 + c];
+  for (int c = 0; c < 3; ++c) s.splitHi[c] = f[18 + c];
+  s.splitAmount = f[21];
+  s.unsharpSigmaPx = f[22]; s.unsharpAmount = f[23];
+  s.bwM = f[24]; s.bwQ = f[25]; s.bwEnabled = f[26] > 0.5f;
+  s.defaultScannerBlurUm = f[27]; s.defaultVeil = f[28]; s.shoulderStart = f[29];
+  if (!loadF16(dir + "/sim_lut.f16", res, s.lut)) return false;
+  {
+    std::vector<uint8_t> hb;
+    if (readFile(dir + "/pack.sha256", hb)) s.hash.assign(hb.begin(), hb.end());
+    while (!s.hash.empty() && (s.hash.back() == '\n' || s.hash.back() == '\r' || s.hash.back() == ' ')) s.hash.pop_back();
+  }
+  return true;
+}
+
+std::shared_ptr<const SimPack> loadSimPackCached(const std::string& dir) {
+  static std::mutex cacheMutex;
+  static std::map<std::string, std::shared_ptr<SimPack>> cache;
+  std::lock_guard<std::mutex> lk(cacheMutex);
+  auto it = cache.find(dir);
+  if (it != cache.end()) return it->second;
+  auto p = std::make_shared<SimPack>();
+  if (!loadSimPack(dir, *p)) return nullptr;
+  cache.emplace(dir, p);
+  return p;
+}
+
 }  // namespace fc

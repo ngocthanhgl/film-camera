@@ -55,6 +55,27 @@ def main() -> int:
             print(f"  {m}", file=sys.stderr)
         return 1
     print(f"check_packs: all {len(expected)} film packs complete ({len(profile_ids)} films + {len(alt_packs)} alt-paper)")
+    # Digital-sim packs (beta.61): same 18 profile ids, sim file set + exact LUT size.
+    SIM_UNIVERSAL = ["sim_lut.f16", "sim.bin", "scalars.json", "PROVENANCE.txt", "pack.sha256"]
+    sim_missing = []
+    for pid in profile_ids:
+        d = ROOT / "app/src/main/assets/packs_sim" / pid
+        for name in SIM_UNIVERSAL:
+            f = d / name
+            if not f.exists() or f.stat().st_size == 0:
+                sim_missing.append(f"packs_sim/{pid}/{name}")
+        lut = d / "sim_lut.f16"
+        if lut.exists() and lut.stat().st_size != 33 * 33 * 33 * 3 * 2:
+            sim_missing.append(f"packs_sim/{pid}/sim_lut.f16 (bad size {lut.stat().st_size}, want {33**3*6})")
+        sb = d / "sim.bin"
+        if sb.exists() and sb.stat().st_size != 20 + 96 * 4:
+            sim_missing.append(f"packs_sim/{pid}/sim.bin (bad size {sb.stat().st_size})")
+    if sim_missing:
+        print("check_packs: MISSING sim pack files:", file=sys.stderr)
+        for m in sim_missing:
+            print(f"  {m}", file=sys.stderr)
+        return 1
+    print(f"check_packs: all {len(profile_ids)} digital-sim packs complete")
     return 0
 
 

@@ -67,6 +67,7 @@ fun SettingsScreen(onBack: () -> Unit, onGridChanged: (GridType) -> Unit = {}) {
     val accent = lastFilmAccent()
     val reduceMotion = rememberReduceMotionFromSettings()
     var keepDng by remember { mutableStateOf(Prefs.keepDng) }
+    var engineMode by remember { mutableStateOf(Prefs.engineMode) }
     var gamut by remember { mutableStateOf(Prefs.gamut) }
     var outputPng16 by remember { mutableStateOf(Prefs.outputPng16) }
     var haptics by remember { mutableStateOf(Prefs.haptics) }
@@ -103,6 +104,21 @@ fun SettingsScreen(onBack: () -> Unit, onGridChanged: (GridType) -> Unit = {}) {
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
             IosGroup(stringResource(R.string.output_section), displayFont) {
+                IosRow(label = "Engine", last = false) {
+                    IosSegmented(
+                        options = listOf("Spektrafilm", "Digital sim"),
+                        selected = engineMode.ordinal,
+                        accent = accent,
+                        reduceMotion = reduceMotion,
+                        description = "Engine",
+                    ) { index ->
+                        engineMode = com.filmcamera.engine.EngineMode.entries[index.coerceIn(0, 1)]
+                        Prefs.engineMode = engineMode
+                        tick()
+                    }
+                }
+                IosFooter("Digital sim looks are independent simulations inspired by digital film-simulation cameras; not affiliated with Fujifilm")
+                IosSeparator()
                 IosRow(label = "Colour space", last = false) {
                     IosSegmented(
                         options = listOf("sRGB", "Display P3"),

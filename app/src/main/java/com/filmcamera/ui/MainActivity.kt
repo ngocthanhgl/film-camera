@@ -512,6 +512,8 @@ class MainActivity : ComponentActivity() {
                                 sceneEv = state.evComp,  // wheel EV only; metering bias is capture-side only (beta.41: excluded from sceneEv — printFactor double-compensated placement-renormalized prints ~1.2EV dark at +2EV bias)
                                 starFilterType = com.filmcamera.engine.DEFAULT_STAR_FILTER_TYPE,  // automatic star filter on normal shots
                                 png16 = Prefs.outputPng16,
+                                engineMode = Prefs.engineMode.ordinal,
+                                autoPrintExposure = Prefs.engineMode != com.filmcamera.engine.EngineMode.DIGITAL_SIM,  // B capture default: placement-lite OFF (opt-in via sheet)
                             )
                         } catch (e: CancellationException) {
                             throw e
@@ -637,6 +639,7 @@ class MainActivity : ComponentActivity() {
                         png16 = targetPng16,
                         paperProfileId = tweaks.paperProfileId,
                         targetUri = targetUri,
+                        engineMode = tweaks.engineMode.ordinal,
                     )
                     // Stay in Viewer on the current photo: the worker overwrites it in
                     // place and the Viewer shows progress + refreshes on success.
@@ -735,6 +738,9 @@ class MainActivity : ComponentActivity() {
                                             png16 = failed.png16,
                                             paperProfileId = failed.paperProfileId,
                                             targetUri = failed.targetUri.takeIf { it.isNotBlank() },
+                                            engineMode = runCatching {
+                                                com.filmcamera.engine.EngineMode.valueOf(failed.engineMode)
+                                            }.getOrDefault(com.filmcamera.engine.EngineMode.SPEKTRAFILM).ordinal,
                                         )
                                     } else {
                                         Prefs.removeFailedJob(applicationContext, failed.jobKey)

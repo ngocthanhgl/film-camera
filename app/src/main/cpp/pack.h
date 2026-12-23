@@ -85,4 +85,32 @@ bool loadPack(const std::string& dir, Pack& out);
 // cache holds it for the process lifetime.
 std::shared_ptr<const Pack> loadPackCached(const std::string& dir);
 
+// Digital Sim pack (beta.61, design section 2): sim_lut.f16 (log-domain tetra
+// LUT, output linear ProPhoto) + sim.bin FCSIM1 sidecar. Layout of the
+// float32[96] sidecar (must match bake/bake_sim.py exactly):
+//  0 logMin, 1 logMax, 2 refLum, 3 anchorEv, 4 glowBase, 5 glowSigmaUm,
+//  6 glowKnee, 7 glowTailW, 8 grainAmount, 9 grainSizePx, 10 grainChromaRatio,
+//  11 fadeAmount, 12..14 fadeColor, 15..17 splitLo, 18..20 splitHi,
+//  21 splitAmount, 22 unsharpSigmaPx, 23 unsharpAmount, 24 bwM, 25 bwQ,
+//  26 bwEnabled, 27 defaultScannerBlurUm, 28 defaultVeil, 29 shoulderStart.
+struct SimPack {
+  uint32_t lutRes = 0;
+  std::vector<float> lut;  // lutRes^3 x3 linear ProPhoto (tetra-indexed like Pack LUTs)
+  float logMin = -7.f, logMax = 7.f, refLum = 0.18f, anchorEv = 0.f;
+  float glowBase = 0.f, glowSigmaUm = 25.f, glowKnee = 0.85f, glowTailW = 0.3f;
+  float grainAmount = 0.f, grainSizePx = 0.65f, grainChromaRatio = 0.7f;
+  float fadeAmount = 0.f;
+  float fadeColor[3] = {0.f, 0.f, 0.f};
+  float splitLo[3] = {1.f, 1.f, 1.f}, splitHi[3] = {1.f, 1.f, 1.f};
+  float splitAmount = 0.f;
+  float unsharpSigmaPx = 1.f, unsharpAmount = 0.f;
+  float bwM = 1.f, bwQ = 0.f;
+  bool bwEnabled = false;
+  float defaultScannerBlurUm = 0.f, defaultVeil = 0.f, shoulderStart = 0.92f;
+  std::string hash;
+};
+
+bool loadSimPack(const std::string& dir, SimPack& out);
+std::shared_ptr<const SimPack> loadSimPackCached(const std::string& dir);
+
 }  // namespace fc

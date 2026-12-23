@@ -74,23 +74,27 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
         diffusionSize: Float,
         diffusionWarmth: Float,
         starFilterType: Int,
+        engineMode: Int,
     ): Int
 
-    private fun ensurePack(profileId: String): File? {
-        val dest = File(appContext.filesDir, "packs/$profileId")
+    private fun ensurePack(profileId: String, mode: EngineMode = EngineMode.SPEKTRAFILM): File? {
+        val root = if (mode == EngineMode.DIGITAL_SIM) "packs_sim" else "packs"
+        val dest = File(appContext.filesDir, "$root/$profileId")
         val marker = File(dest, "pack.sha256")
         // Compare against asset marker; recopy when missing or changed.
         val assetHash = runCatching {
-            appContext.assets.open("packs/$profileId/pack.sha256").bufferedReader().use { it.readText().trim() }
+            appContext.assets.open("$root/$profileId/pack.sha256").bufferedReader().use { it.readText().trim() }
         }.getOrNull() ?: return null
-        val required = listOf(
+        val required = if (mode == EngineMode.DIGITAL_SIM) listOf(
+            "sim_lut.f16", "sim.bin", "pack.sha256", "scalars.json", "PROVENANCE.txt",
+        ) else listOf(
             "pack.bin", "pack.sha256", "lut_a.f16", "film_curves.f32",
             "film_curves0.f32", "film_layers.f32", "scalars.json", "wires.json",
         )
         val complete = required.all { f -> File(dest, f).let { it.exists() && it.length() > 0L } }
         val localHash = if (marker.exists()) runCatching { marker.readText().trim() }.getOrNull() else null
         if (localHash == assetHash && complete) return dest
-        val names = appContext.assets.list("packs/$profileId") ?: return null
+        val names = appContext.assets.list("$root/$profileId") ?: return null
         if (names.isEmpty()) return null
         // Atomic replace: copy beside the destination (marker LAST), then rename over
         // it. A kill mid-copy can no longer leave a hash-matching partial pack behind.
@@ -100,7 +104,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
         tmp.mkdirs()
         val ordered = names.filter { it != "pack.sha256" } + "pack.sha256"
         for (name in ordered) {
-            appContext.assets.open("packs/$profileId/$name").use { input ->
+            appContext.assets.open("$root/$profileId/$name").use { input ->
                 File(tmp, name).outputStream().use { input.copyTo(it) }
             }
         }
@@ -114,8 +118,9 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
         return dest
     }
 
-    fun packHashFor(profileId: String): String = runCatching {
-        appContext.assets.open("packs/$profileId/pack.sha256").bufferedReader().readText().trim()
+    fun packHashFor(profileId: String, mode: EngineMode = EngineMode.SPEKTRAFILM): String = runCatching {
+        val root = if (mode == EngineMode.DIGITAL_SIM) "packs_sim" else "packs"
+        appContext.assets.open("$root/$profileId/pack.sha256").bufferedReader().readText().trim()
     }.getOrDefault("unbaked")
 
     override suspend fun develop(request: DevelopRequest, onProgress: suspend (Float) -> Unit): DevelopResult {
@@ -123,11 +128,13 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
         fun fin(v: Float, fallback: Float) = if (v.isFinite()) v else fallback
         fun gam(v: Float) = fin(v, 1f).takeIf { it > 0f }?.coerceIn(0.2f, 3f) ?: 1f
         // Pack dir encodes film+paper (alt-paper packs are "<film>__<paper>").
-        val packId = request.params.paperProfileIdOverride
+        // Digital Sim (beta.61) ignores the paper override: sim packs are per-film only.
+        val simMode = request.params.engineMode == EngineMode.DIGITAL_SIM
+        val packId = if (simMode) request.params.film.profileId else request.params.paperProfileIdOverride
             ?.takeIf { it.isNotBlank() && it != request.params.film.paperProfileId }
             ?.let { "${request.params.film.profileId}__$it" }
             ?: request.params.film.profileId
-        val packDir = ensurePack(packId)
+        val packDir = ensurePack(packId, request.params.engineMode)
             ?: throw EngineNotBakedException("no baked tables for $packId — run bake (see CI)")
         _progress.value = 0f
         val t0 = System.nanoTime()
@@ -176,6 +183,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
                 fin(request.params.diffusionSize, 1f).coerceIn(0.1f, 4f),
                 fin(request.params.diffusionWarmth, 0f).coerceIn(-1.5f, 1.5f),
                 request.params.starFilterType.coerceIn(0, 3),
+                request.params.engineMode.ordinal,
             )
         }
         if (rc == -1) throw EngineNotBakedException("pack missing/corrupt for $packId (rc=$rc)")
@@ -187,7 +195,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
         return DevelopResult(
             uriString = request.outputFile.absolutePath, // temp RGB file; worker saves to MediaStore
             engineVersion = engineVersion,
-            dataPackHash = packHashFor(packId),
+            dataPackHash = packHashFor(packId, request.params.engineMode),
             elapsedMs = (System.nanoTime() - t0) / 1_000_000,
         )
     }
@@ -205,6 +213,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
                 1f, 1f, 1f, 1f, 1f, 1f, 1f, true,
                 1f, 1f, 1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0, 1f, 0f,
                 STAR_FILTER_OFF,
+                EngineMode.SPEKTRAFILM.ordinal,
             )
             }
         } catch (e: Throwable) {

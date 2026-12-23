@@ -109,6 +109,11 @@ jobs:
           python3 bake/validate.py --pack app/src/main/assets/packs/kodak_vision3_500t__kodak_portra_endura --film kodak_vision3_500t --print kodak_portra_endura
           python3 bake/validate.py --pack app/src/main/assets/packs/kodak_verita_200d__kodak_portra_endura --film kodak_verita_200d --print kodak_portra_endura
 
+      - name: Bake digital-sim packs (parametric, offline) + validate
+        run: |
+          python3 bake/bake_sim.py --assets-only
+          python3 bake/validate_sim.py --quick
+
       - name: Verify film packs complete
         run: python3 bake/check_packs.py
 

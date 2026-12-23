@@ -101,6 +101,8 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         // jobs and legacy records leave it blank and insert a new photo.
         val targetUri = inputData.getString(KEY_TARGET_URI)?.takeIf { it.isNotBlank() }
         val png16 = inputData.getBoolean(KEY_PNG16, false)
+        val engineMode = com.filmcamera.engine.EngineMode.entries
+            .getOrElse(inputData.getInt(KEY_ENGINE_MODE, 0).coerceIn(0, 1)) { com.filmcamera.engine.EngineMode.SPEKTRAFILM }
         val jobKey = inputData.getString(KEY_JOB_KEY) ?: "$dngPath|$frame|${System.nanoTime()}"
         // A re-develop NEVER deletes its source RAW: the Keep-RAW toggle is a
         // capture-time choice for NEW shots, and deleting the only copy as a
@@ -161,6 +163,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                         paperProfileId = paperProfileId,
                         targetUri = targetUri ?: "",
                         png16 = png16,
+                        engineMode = engineMode.name,
                     ),
                 )
             }.onFailure { Log.w(LOG_TAG, "could not record failed job", it) }
@@ -238,6 +241,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                                     diffusionWarmth = diffusionWarmth,
                                     starFilterType = starFilterType,
                                     paperProfileIdOverride = paperProfileId.takeIf { it.isNotBlank() },
+                                    engineMode = engineMode,
                                 ),
                                 appliedAeBiasEv = appliedBias,
                                 sceneEvCompensationEv = sceneEv,
@@ -399,6 +403,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         const val KEY_DIFFUSION_SIZE = "diffusion_size"
         const val KEY_DIFFUSION_WARMTH = "diffusion_warmth"
         const val KEY_STAR_FILTER_TYPE = "star_filter_type"
+        const val KEY_ENGINE_MODE = "engine_mode"
         const val KEY_PAPER_PROFILE = "paper_profile"
         const val KEY_TARGET_URI = "target_uri"
         const val KEY_PNG16 = "png16"
@@ -426,12 +431,19 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 ?.removePrefix("frame:")
                 ?.toIntOrNull()
 
-        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = -1f, grainScale: Float = -1f, bloomScale: Float = 0f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = -1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = -1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = -1f, printGammaR: Float = -1f, printGammaG: Float = -1f, printGammaB: Float = -1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = 6f, viewGlare: Float = DEFAULT_VIEW_GLARE, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, starFilterType: Int = DEFAULT_STAR_FILTER_TYPE, paperProfileId: String = "", targetUri: String? = null, png16: Boolean = false) {
+        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = -1f, grainScale: Float = -1f, bloomScale: Float = 0f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = -1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = -1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = -1f, printGammaR: Float = -1f, printGammaG: Float = -1f, printGammaB: Float = -1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = -1f, viewGlare: Float = DEFAULT_VIEW_GLARE, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, starFilterType: Int = DEFAULT_STAR_FILTER_TYPE, paperProfileId: String = "", targetUri: String? = null, png16: Boolean = false, engineMode: Int = 0) {
             // Per-film halation default (weak-AH stocks 0.5, strong stocks 1.0);
             // sentinel -1 = use the selected film's default. Explicit values pass through.
             val halationScaleEff = if (halationScale < 0f) film.halationScaleDefault else halationScale
-            val grainScaleEff = if (grainScale < 0f) film.grainScaleDefault else grainScale
-            val grainSizeEff = if (grainSize < 0f) film.grainSizeDefault else grainSize
+            val simModeEff = engineMode == 1
+            val grainScaleEff = if (grainScale < 0f) {
+                if (simModeEff) com.filmcamera.domain.DigitalSimDefaults.forFilm(film).grainScale else film.grainScaleDefault
+            } else grainScale
+            val grainSizeEff = if (grainSize < 0f) {
+                if (simModeEff) com.filmcamera.domain.DigitalSimDefaults.forFilm(film).grainSize else film.grainSizeDefault
+            } else grainSize
+            // Scanner blur sentinel (beta.61): -1 = mode default (A: 6um film-scan, B: 0 digital-sharp).
+            val scannerBlurEff = if (scannerBlurUm < 0f) (if (simModeEff) 0f else 6f) else scannerBlurUm
             val scatterScaleEff = if (scatterScale < 0f) film.scatterScaleDefault else scatterScale
             val printGammaEff = if (printGamma < 0f) film.printGammaDefault else printGamma
             val printGammaREff = if (printGammaR < 0f) 1f else printGammaR
@@ -470,7 +482,8 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 KEY_PRINT_GAMMA_G to printGammaGEff,
                 KEY_PRINT_GAMMA_B to printGammaBEff,
                 KEY_LENS_BLUR to lensBlurUm,
-                KEY_SCANNER_BLUR to scannerBlurUm,
+                KEY_SCANNER_BLUR to scannerBlurEff,
+                KEY_ENGINE_MODE to engineMode.coerceIn(0, 1),
                 KEY_VIEW_GLARE to viewGlare,
                 KEY_PREFLASH to preflashExposure,
                 KEY_PREFLASH_M to preflashM,

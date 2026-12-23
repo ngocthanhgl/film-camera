@@ -37,6 +37,12 @@ object Prefs {
         var outputPng16: Boolean
             get() = runCatching { sp.getBoolean("output_png16", false) }.getOrDefault(false)
             set(v) = sp.edit().putBoolean("output_png16", v).apply()
+        // Dual-engine mode (beta.61), session-independent: never cleared by clearSessionState.
+        var engineMode: com.filmcamera.engine.EngineMode
+            get() = runCatching {
+                com.filmcamera.engine.EngineMode.valueOf(sp.getString("engine_mode", "SPEKTRAFILM") ?: "SPEKTRAFILM")
+            }.getOrDefault(com.filmcamera.engine.EngineMode.SPEKTRAFILM)
+            set(v) = sp.edit().putString("engine_mode", v.name).apply()
         var haptics: Boolean
             get() = runCatching { sp.getBoolean("haptics", true) }.getOrDefault(true)
             set(v) = sp.edit().putBoolean("haptics", v).apply()
@@ -96,6 +102,9 @@ object Prefs {
     var outputPng16: Boolean
         get() = prefsCached.outputPng16
         set(v) { prefsCached.outputPng16 = v }
+    var engineMode: com.filmcamera.engine.EngineMode
+        get() = prefsCached.engineMode
+        set(v) { prefsCached.engineMode = v }
     var haptics: Boolean
         get() = prefsCached.haptics
         set(v) { prefsCached.haptics = v }
@@ -273,6 +282,8 @@ object Prefs {
         /** MediaStore photo to overwrite in place (blank = legacy/new photo). */
         val targetUri: String = "",
         val png16: Boolean = false,
+        /** Dual-engine mode name (beta.61; legacy records default SPEKTRAFILM). */
+        val engineMode: String = "SPEKTRAFILM",
     )
 
     /** Saved re-develop sheet state for one photo (so re-opening shows what produced it). */
@@ -313,6 +324,8 @@ object Prefs {
         val diffusionSize: Float = 1f,
         val diffusionWarmth: Float = 0f,
         val starFilterType: Int = DEFAULT_STAR_FILTER_TYPE,
+        /** Dual-engine mode name the photo was developed in (beta.61; legacy = SPEKTRAFILM). */
+        val engineMode: String = "SPEKTRAFILM",
     )
 
     private const val REDEVELOP_STATE_PREFIX = "redevelop_state:"
@@ -340,6 +353,7 @@ object Prefs {
             put("diffusionStrength", s.diffusionStrength.toDouble()); put("diffusionFamily", s.diffusionFamily)
             put("diffusionSize", s.diffusionSize.toDouble()); put("diffusionWarmth", s.diffusionWarmth.toDouble())
             put("starFilterType", s.starFilterType.coerceIn(0, 3))
+            put("engineMode", s.engineMode)
         }
         prefs(context).edit().putString(REDEVELOP_STATE_PREFIX + photoUri, o.toString()).commit()
     }
@@ -388,6 +402,7 @@ object Prefs {
             // Legacy saved states predate the star filter: default to the new
             // automatic look (8-point) unless an explicit choice was saved.
             starFilterType = o.optInt("starFilterType", DEFAULT_STAR_FILTER_TYPE).coerceIn(0, 3),
+            engineMode = o.optString("engineMode", "SPEKTRAFILM"),
         )
     }
 
@@ -453,6 +468,7 @@ object Prefs {
                 paperProfileId = o.optString("paperProfileId", ""),
                 targetUri = o.optString("targetUri", ""),
                 png16 = o.optBoolean("png16", false),
+                engineMode = o.optString("engineMode", "SPEKTRAFILM"),
             )
         }
         return out.filter { it.dngPath.isNotEmpty() && it.filmProfileId.isNotEmpty() }
@@ -493,7 +509,7 @@ object Prefs {
                 put("diffusionSize", job.diffusionSize.toDouble()); put("diffusionWarmth", job.diffusionWarmth.toDouble())
                 put("starFilterType", job.starFilterType.coerceIn(0, 3))
                 put("paperProfileId", job.paperProfileId)
-                put("targetUri", job.targetUri); put("png16", job.png16)
+                put("targetUri", job.targetUri); put("png16", job.png16); put("engineMode", job.engineMode)
             }
         )
         sp.edit().putString(FAILED_KEY, kept.toString()).commit()

@@ -662,6 +662,22 @@ uint8_t encodeByte(float lin, int x, int y) {
 }  // namespace
 
 
+// Shared ISO grain factor (beta.61 hoist of the beta.37 inline formula):
+// f = clamp(1/sqrt(1+(sigD/0.0151)^2), 0.30, 1), sigD from ISO72-calibrated
+// G noise (a=1.14, b=0.0381), R=iso/72, varx scaled by the profile-denoise
+// residual (beta.51 C3). Returns f^2. iso<=0 => 1 (legacy behaviour).
+float isoGrainFactorSq(int iso, float noiseVarResidual) {
+  if (iso <= 0) return 1.f;
+  const double R = (double)iso / 72.0;
+  double varx = (1.14 / (959.0 * 959.0)) * R * R + (0.0381 / 959.0) * 0.18 * R;
+  varx *= (double)noiseVarResidual;
+  const double sigD = 0.219 * std::sqrt(varx) / 0.18;
+  const double ratio = sigD / 0.0151;
+  double fIso = 1.0 / std::sqrt(1.0 + ratio * ratio);
+  fIso = std::clamp(fIso, 0.30, 1.0);
+  return (float)(fIso * fIso);
+}
+
 int developFilm(const std::string& dngPath, const std::string& outPath,
                 const std::string& packDir, const EngineParams& prm,
                 const std::function<void(float)>& progressCb) {
@@ -686,13 +702,22 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   auto msSince = [](std::chrono::steady_clock::time_point t0) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   };
+  const bool digitalSim = (prm.engineMode == 1);
   std::shared_ptr<const Pack> packPtr;
+  std::shared_ptr<const SimPack> simPtr;
   if (!neutral) {
-    packPtr = loadPackCached(packDir);
-    if (!packPtr) return -1;
+    if (digitalSim) {
+      simPtr = loadSimPackCached(packDir);
+      if (!simPtr) return -1;
+    } else {
+      packPtr = loadPackCached(packDir);
+      if (!packPtr) return -1;
+    }
   }
   static const Pack kEmptyPack;  // neutral path never reads pack fields
+  static const SimPack kEmptySim;
   const Pack& pack = packPtr ? *packPtr : kEmptyPack;
+  const SimPack& simPackRef = simPtr ? *simPtr : kEmptySim;
   msPack = msSince(tDev0);
 
   const auto tDecode0 = std::chrono::steady_clock::now();
@@ -765,7 +790,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   // Scene-HDR placement RESTORED (beta.58 S1, adapted from beta.41):
   // negatives + Auto print exposure only (slides/manual/neutral untouched),
   // after aeScale restore, before filmScale (fused into the apply loop).
-  if (!neutral && !pack.positive && prm.autoPrintExposure) {
+  if (!neutral && !digitalSim && !pack.positive && prm.autoPrintExposure) {
     const float pf0Cal = printFactorAt(pack, 0.f);
     const float calibMul = (printFactorAt(pack, prm.sceneEv) / (pf0Cal > 0.f ? pf0Cal : 1.f)) *
                            std::pow(2.f, prm.printExposureCompensationEv);
@@ -774,7 +799,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     msHdr = msSince(tHdr0);
     stageMean("scene HDR balance", img);
   }
-  if (!filmScaleApplied && filmScale != 1.0f) {
+  if (!digitalSim && !filmScaleApplied && filmScale != 1.0f) {  // Mode B applies filmEv once in its exposure scale below
     parallelBlocks(img.h, [&](int y0, int y1) {
       const size_t rowElems = (size_t)img.w * 3;
       for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] *= filmScale;
@@ -796,7 +821,235 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   // (geometric core/halo/bloom expansion, truncated FFT). Diffusion params
   // remain plumbed but inert until a faithful port returns. Default was off.
 
-  if (!neutral) {
+  if (!neutral && digitalSim) {
+    // ---- Digital Sim (Mode B, beta.61) ----
+    // Shared front above is common (decode/WB/locus/shading/aeScale/lens blur).
+    // Placement + the separate filmScale loop are skipped for B (guards above);
+    // B exposure below applies filmEv exactly once. The LUT output is
+    // display-linear ProPhoto, so the shared encode tail applies verbatim.
+    const SimPack& sim = simPackRef;
+    // Placement-lite opt-in (autoPrint in B; default OFF via plumbing):
+    // comp-free median lift toward refLum, clamped [-0.3, +0.7] EV.
+    if (prm.autoPrintExposure) {
+      const size_t npixB = (size_t)img.w * (size_t)img.h;
+      const int stepB = (int)std::max(1.0, std::ceil(std::sqrt((double)npixB / 262144.0)));
+      std::vector<float> lumB;
+      lumB.reserve((size_t)((img.w + stepB - 1) / stepB) * (size_t)((img.h + stepB - 1) / stepB));
+      for (int y = 0; y < img.h; y += stepB)
+        for (int x = 0; x < img.w; x += stepB) {
+          const size_t i = ((size_t)y * img.w + x) * 3;
+          const float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+          if (Y > 1e-5f) lumB.push_back(Y);
+        }
+      if (lumB.size() >= 64) {
+        std::sort(lumB.begin(), lumB.end());
+        const double pos = 0.5 * (double)(lumB.size() - 1);
+        const size_t lo = (size_t)std::floor(pos);
+        const size_t hi = std::min(lo + 1, lumB.size() - 1);
+        const double fr = pos - (double)lo;
+        const double v50 = (double)lumB[lo] * (1.0 - fr) + (double)lumB[hi] * fr;
+        const double v50cf = v50 * std::exp2(-(double)prm.sceneEv);
+        const double gLite = std::clamp(std::log2((double)sim.refLum / std::max(v50cf, 1e-9)), -0.3, 0.7);
+        if (std::fabs(gLite) > 1e-4) {
+          const float sLite = (float)std::exp2(gLite);
+          parallelBlocks(img.h, [&](int y0, int y1) {
+            const size_t rowElems = (size_t)img.w * 3;
+            for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] *= sLite;
+          });
+        }
+      }
+    }
+    // Exposure (2^(filmEv+printExpEv+anchorEv), once) + filtration/preflash
+    // trims (SegC CC math), one fused loop. sceneEv is NOT compensated here
+    // (already baked into the RAW exposure; placement-lite above is comp-free).
+    const float bScale = std::pow(2.f, prm.filmEv + prm.printExposureCompensationEv + sim.anchorEv);
+    const float filtM = std::pow(10.f, -prm.filtrationM * 0.006f);
+    const float filtY = std::pow(10.f, -prm.filtrationY * 0.006f);
+    const float preTint[3] = {1.f, std::pow(10.f, -prm.preflashM * 0.006f), std::pow(10.f, -prm.preflashY * 0.006f)};
+    const float preAmt = std::max(prm.preflashExposure, 0.f);
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < img.w; ++x) {
+          size_t i = ((size_t)y * img.w + x) * 3;
+          img.px[i] *= bScale;
+          img.px[i + 1] *= bScale * filtM;
+          img.px[i + 2] *= bScale * filtY;
+          if (preAmt > 0.f) {
+            img.px[i] += preAmt * preTint[0];
+            img.px[i + 1] += preAmt * preTint[1];
+            img.px[i + 2] += preAmt * preTint[2];
+          }
+        }
+    });
+    progress(0.25f);
+    // Glow masks (linear HDR pre-log): bright-knee mask, core+tail gaussians.
+    // amt = glowBase*halationScale + bloom*0.35 (+ diffusion strength as glow,
+    // beta.39 latent-field mapping); diffusionSize scales sigma, warmth tints
+    // R/B, family selects the knee multiplier.
+    {
+      const auto tGlow0 = std::chrono::steady_clock::now();
+      const float amtGlow = sim.glowBase * prm.halationScale + prm.bloomScale * 0.35f + prm.diffusionStrength * 0.35f;
+      if (amtGlow > 0.f) {
+        static const float kKneeMul[4] = {1.0f, 1.15f, 0.85f, 1.3f};
+        const float kneeY = sim.glowKnee * kKneeMul[std::clamp(prm.diffusionFamily, 0, 3)];
+        const float sigmaGlow = sim.glowSigmaUm * prm.halationSize * prm.diffusionSize / pixelSizeUm;
+        if (sigmaGlow > 0.05f) {
+          Image3 masked(img.w, img.h), coreB(img.w, img.h), tailB(img.w, img.h);
+          parallelBlocks(img.h, [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y)
+              for (int x = 0; x < img.w; ++x) {
+                size_t i = ((size_t)y * img.w + x) * 3;
+                float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+                float tt = std::clamp((Y - kneeY) / 0.35f, 0.f, 1.f);
+                float m = tt * tt * (3.f - 2.f * tt);
+                masked.px[i] = img.px[i] * m;
+                masked.px[i + 1] = img.px[i + 1] * m;
+                masked.px[i + 2] = img.px[i + 2] * m;
+              }
+          });
+          float sigC[3] = {sigmaGlow, sigmaGlow, sigmaGlow};
+          gaussianFilter(masked, coreB, sigC);
+          float sigT[3] = {sigmaGlow * 3.f, sigmaGlow * 3.f, sigmaGlow * 3.f};
+          gaussianFilter(masked, tailB, sigT);
+          const float wTail = std::clamp(prm.scatterScale * sim.glowTailW, 0.f, 1.f);
+          const float tintR = std::max(0.f, 1.f + 0.3f * prm.diffusionWarmth);
+          const float tintB = std::max(0.f, 1.f - 0.3f * prm.diffusionWarmth);
+          parallelBlocks(img.h, [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y)
+              for (int x = 0; x < img.w; ++x) {
+                size_t i = ((size_t)y * img.w + x) * 3;
+                img.px[i] += amtGlow * ((1.f - wTail) * coreB.px[i] + wTail * tailB.px[i]) * tintR;
+                img.px[i + 1] += amtGlow * ((1.f - wTail) * coreB.px[i + 1] + wTail * tailB.px[i + 1]);
+                img.px[i + 2] += amtGlow * ((1.f - wTail) * coreB.px[i + 2] + wTail * tailB.px[i + 2]) * tintB;
+              }
+          });
+        }
+      }
+      msHalation = msSince(tGlow0);
+    }
+    progress(0.40f);
+    // Log2 encode (soft shoulder above u=0.9) + sim LUT + DIR blend +
+    // pivot gamma + boost shoulder + fade/split + veil + BW, one fused loop.
+    {
+      const float logRange = sim.logMax - sim.logMin;
+      const float gamC[3] = {std::max(prm.printGamma * prm.printGammaR, 0.05f),
+                             std::max(prm.printGamma * prm.printGammaG, 0.05f),
+                             std::max(prm.printGamma * prm.printGammaB, 0.05f)};
+      const float fadeAmt = std::clamp(sim.fadeAmount + prm.preflashExposure * 0.05f, 0.f, 1.f);
+      const float boostAmt = std::clamp(prm.boostScale - 1.f, 0.f, 1.f);
+      const bool doBWB = sim.bwEnabled && prm.bwCorrection;
+      Mat3 pp2xyzB = proPhotoToXyz();
+      const float bwy0 = pp2xyzB[1][0], bwy1 = pp2xyzB[1][1], bwy2 = pp2xyzB[1][2];
+      const float dirMix = std::clamp(prm.dirAmount, 0.f, 1.f);
+      progress(0.55f);
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y)
+          for (int x = 0; x < img.w; ++x) {
+            size_t i = ((size_t)y * img.w + x) * 3;
+            float uRaw[3], uSoft[3];
+            for (int c = 0; c < 3; ++c) {
+              float lr = std::log2(std::max(img.px[i + c] / sim.refLum, 1e-10f));
+              float u = (lr - sim.logMin) / logRange;
+              uRaw[c] = u;
+              float us = (u > 0.9f) ? 0.9f + 0.1f * (1.f - std::exp(-(u - 0.9f) / 0.1f)) : u;
+              uSoft[c] = std::clamp(us, 0.f, 1.f);
+            }
+            float lutOut[3];
+            tetraSampleChannel(sim.lut.data(), (int)sim.lutRes, uSoft[0], uSoft[1], uSoft[2], lutOut);
+            float outPP[3];
+            for (int c = 0; c < 3; ++c) {
+              float ident = std::clamp(sim.refLum * std::exp2(sim.logMin + uRaw[c] * logRange), 0.f, 1.f);
+              float v = ident + (lutOut[c] - ident) * dirMix;
+              if (gamC[c] != 1.f) {
+                float vv = std::max(v, 0.f);
+                v = vv <= 0.f ? 0.f : 0.18f * std::pow(vv / 0.18f, gamC[c]);
+              }
+              if (boostAmt > 0.f && v > sim.shoulderStart) {
+                float ex = v - sim.shoulderStart;
+                float soft = sim.shoulderStart + ex / (1.f + ex / std::max(1.f - sim.shoulderStart, 1e-6f));
+                v += (soft - v) * boostAmt;
+              }
+              outPP[c] = v;
+            }
+            if (fadeAmt > 0.f) {
+              for (int c = 0; c < 3; ++c) outPP[c] += (sim.fadeColor[c] - outPP[c]) * fadeAmt;
+            }
+            if (sim.splitAmount > 0.f) {
+              float lum = std::clamp(0.288f * outPP[0] + 0.712f * outPP[1] + 0.0001f * outPP[2], 0.f, 1.f);
+              float tt = std::clamp((lum - 0.03f) / 0.52f, 0.f, 1.f);
+              tt = tt * tt * (3.f - 2.f * tt);
+              for (int c = 0; c < 3; ++c) {
+                float tint = sim.splitLo[c] + (sim.splitHi[c] - sim.splitLo[c]) * tt;
+                outPP[c] *= 1.f + sim.splitAmount * (tint - 1.f);
+              }
+            }
+            if (prm.viewGlare > 0.f) {
+              outPP[0] += prm.viewGlare; outPP[1] += prm.viewGlare; outPP[2] += prm.viewGlare;
+            }
+            if (doBWB) {
+              float Y = bwy0 * outPP[0] + bwy1 * outPP[1] + bwy2 * outPP[2];
+              float scaled = sim.bwM * Y + sim.bwQ;
+              float Yc = std::clamp(scaled, 0.f, 1.f);
+              float sc = Yc / (Y + 1e-10f);
+              if (Y <= 0.f) sc = 0.f;
+              outPP[0] *= sc; outPP[1] *= sc; outPP[2] *= sc;
+            }
+            img.px[i] = outPP[0]; img.px[i + 1] = outPP[1]; img.px[i + 2] = outPP[2];
+          }
+      });
+      progress(0.65f);
+    }
+    // DIR spread -> chroma bleed (post-decode; amount grows with |spread-1|,
+    // default spread=1 is an exact no-op).
+    if (prm.dirSpread != 1.f) {
+      const float kBleed = std::clamp(std::fabs(prm.dirSpread - 1.f), 0.f, 1.f) * 0.5f;
+      const float sigPx = 0.6f * prm.dirSpread;
+      if (kBleed > 0.f && sigPx > 0.05f) {
+        Image3 blurredB(img.w, img.h);
+        float sigB[3] = {sigPx, sigPx, sigPx};
+        gaussianFilter(img, blurredB, sigB);
+        parallelBlocks(img.h, [&](int y0, int y1) {
+          for (int y = y0; y < y1; ++y)
+            for (int x = 0; x < img.w; ++x) {
+              size_t i = ((size_t)y * img.w + x) * 3;
+              float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+              float Yb = 0.288f * blurredB.px[i] + 0.712f * blurredB.px[i + 1] + 0.0001f * blurredB.px[i + 2];
+              for (int c = 0; c < 3; ++c) {
+                float chroma = img.px[i + c] - Y;
+                float chromaB = blurredB.px[i + c] - Yb;
+                img.px[i + c] = Y + chroma + (chromaB - chroma) * kBleed;
+              }
+            }
+        });
+      }
+    }
+    // Digital grain (post-tone, pre-unsharp)
+    {
+      const auto tGr0 = std::chrono::steady_clock::now();
+      applyDigitalGrain(img, sim, prm.grainScale, prm.grainSize, isoGrainFactorSq(lin.iso, lin.noiseVarResidual));
+      msGrain = msSince(tGr0);
+    }
+    progress(0.80f);
+    // Shared tail: scanner blur + sim unsharp (encode tail below is common).
+    if (prm.scannerBlurUm > 0.f) {
+      float sigPx = prm.scannerBlurUm / pixelSizeUm;
+      if (sigPx > 0.05f) {
+        Image3 blurred(img.w, img.h);
+        float sig[3] = {sigPx, sigPx, sigPx};
+        gaussianFilter(img, blurred, sig);
+        img.px.swap(blurred.px);
+      }
+    }
+    if (sim.unsharpAmount > 0.f && sim.unsharpSigmaPx > 0.f && prm.unsharpScale > 0.f) {
+      Image3 sharp(img.w, img.h);
+      unsharpMask(img, sharp, sim.unsharpSigmaPx, sim.unsharpAmount * prm.unsharpScale);
+      img.px.swap(sharp.px);
+    }
+    (void)starWhiteScale;
+    stageMean("digital sim", img);
+    progress(0.90f);
+  } else if (!neutral) {
+
   // LUT-A: log10 axes -> linear layer raw
   float logLo[3] = {pack.f[0], pack.f[0], pack.f[0]};
   float logHi[3] = {pack.f[1], pack.f[1], pack.f[1]};
@@ -986,17 +1239,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // grainScale·f² (σ ∝ sqrt(grainScale)). ASSUMPTION (documented): shot var
     // ∝ ISO, read var ∝ ISO² — unvalidated above ISO 72, needs ISO bracket
     // captures. iso missing/0 => f=1 (today's behaviour everywhere).
-    float grainScaleEff = prm.grainScale;
-    if (lin.iso > 0) {
-      const double R = (double)lin.iso / 72.0;
-      double varx = (1.14 / (959.0 * 959.0)) * R * R + (0.0381 / 959.0) * 0.18 * R;
-      varx *= (double)lin.noiseVarResidual;  // profile denoise already removed ~80% of sensor variance (beta.51 C3): don't double-suppress grain
-      const double sigD = 0.219 * std::sqrt(varx) / 0.18;
-      const double ratio = sigD / 0.0151;
-      double fIso = 1.0 / std::sqrt(1.0 + ratio * ratio);
-      fIso = std::clamp(fIso, 0.30, 1.0);
-      grainScaleEff = prm.grainScale * (float)(fIso * fIso);
-    }
+    float grainScaleEff = prm.grainScale * isoGrainFactorSq(lin.iso, lin.noiseVarResidual);
     const auto tGr0 = std::chrono::steady_clock::now();
     applyGrain(img, pixelSizeUm, pack, pack.filmCurves, pack.filmLayers, pack.positive, grainScaleEff, prm.grainSize);
     msGrain = msSince(tGr0);

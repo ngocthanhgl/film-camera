@@ -1,0 +1,1229 @@
+{
+ "fujifilm_c200": {
+  "attrs": {
+   "Blacks2012": -10.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": -15.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 40.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 5.0,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 160.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 12.0,
+   "Contrast2012": 15.0,
+   "Exposure2012": 0.15,
+   "GrainAmount": 30.0,
+   "GrainRoughness": 50.0,
+   "GrainSize": 28.0,
+   "Highlights2012": -25.0,
+   "HueAdjustmentAqua": 10.0,
+   "HueAdjustmentBlue": 5.0,
+   "HueAdjustmentGreen": 5.0,
+   "HueAdjustmentMagenta": 0.0,
+   "HueAdjustmentOrange": -5.0,
+   "HueAdjustmentPurple": 5.0,
+   "HueAdjustmentRed": -5.0,
+   "HueAdjustmentYellow": 0.0,
+   "LuminanceAdjustmentAqua": 5.0,
+   "LuminanceAdjustmentBlue": -5.0,
+   "LuminanceAdjustmentGreen": -5.0,
+   "Saturation": -2.0,
+   "SaturationAdjustmentAqua": 5.0,
+   "SaturationAdjustmentBlue": 8.0,
+   "SaturationAdjustmentGreen": 10.0,
+   "SaturationAdjustmentMagenta": -5.0,
+   "SaturationAdjustmentOrange": 5.0,
+   "SaturationAdjustmentPurple": -5.0,
+   "SaturationAdjustmentRed": -5.0,
+   "SaturationAdjustmentYellow": 5.0,
+   "Shadows2012": 12.0,
+   "Sharpness": 10.0,
+   "Vibrance": 3.0,
+   "Whites2012": 5.0
+  },
+  "curves": {},
+  "simId": "nostalgic-consumer",
+  "sourceFile": "Presets/Color-Negative/Fujicolor C200.xmp",
+  "tuned": false
+ },
+ "fujifilm_pro_400h": {
+  "attrs": {
+   "Blacks2012": -15.0,
+   "ColorGradeBalance": 0.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 45.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 5.0,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 190.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 8.0,
+   "Contrast2012": -19.0,
+   "Exposure2012": 0.48,
+   "GrainAmount": 21.0,
+   "GrainRoughness": 50.0,
+   "GrainSize": 25.0,
+   "Highlights2012": -50.0,
+   "HueAdjustmentBlue": -5.0,
+   "HueAdjustmentGreen": -20.0,
+   "LuminanceAdjustmentGreen": -5.0,
+   "LuminanceAdjustmentOrange": 10.0,
+   "SaturationAdjustmentBlue": -18.0,
+   "SaturationAdjustmentGreen": -24.0,
+   "SaturationAdjustmentOrange": -15.0,
+   "Shadows2012": 33.0,
+   "Sharpness": 10.0,
+   "Whites2012": -5.0
+  },
+  "curves": {},
+  "simId": "portrait-neg-pronorm",
+  "sourceFile": "Presets/Color-Negative/Fujifilm Pro 400H.xmp",
+  "tuned": false
+ },
+ "fujifilm_provia_100f": {
+  "attrs": {
+   "Blacks2012": -22.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": -5.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 50.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 4.5,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 212.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 8.0,
+   "Contrast2012": 22.0,
+   "Exposure2012": 0.0,
+   "GrainAmount": 22.5,
+   "GrainRoughness": 50.0,
+   "GrainSize": 25.0,
+   "Highlights2012": -50.0,
+   "HueAdjustmentAqua": 10.0,
+   "HueAdjustmentBlue": -7.5,
+   "HueAdjustmentGreen": -20.0,
+   "HueAdjustmentOrange": 2.5,
+   "HueAdjustmentPurple": -15.0,
+   "LuminanceAdjustmentAqua": -10.0,
+   "LuminanceAdjustmentBlue": -17.5,
+   "LuminanceAdjustmentGreen": -20.0,
+   "LuminanceAdjustmentMagenta": -15.0,
+   "LuminanceAdjustmentOrange": -10.0,
+   "LuminanceAdjustmentPurple": -10.0,
+   "LuminanceAdjustmentRed": -15.0,
+   "LuminanceAdjustmentYellow": -7.5,
+   "Saturation": -7.5,
+   "SaturationAdjustmentAqua": -20.0,
+   "SaturationAdjustmentBlue": -26.0,
+   "SaturationAdjustmentGreen": -30.0,
+   "SaturationAdjustmentMagenta": -22.5,
+   "SaturationAdjustmentOrange": -15.0,
+   "SaturationAdjustmentPurple": -25.0,
+   "SaturationAdjustmentRed": -22.5,
+   "Shadows2012": -22.0,
+   "Sharpness": 10.0,
+   "Vibrance": -2.5,
+   "Whites2012": 0.0
+  },
+  "curves": {},
+  "simId": "classic-chrome-character",
+  "sourceFile": "Presets/Color-Negative/Fujifilm Classic Chrome.xmp",
+  "tuned": true
+ },
+ "fujifilm_velvia_100": {
+  "attrs": {
+   "Blacks2012": -25.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": 0.0,
+   "ColorGradeBlending": 75.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 50.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 5.0,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 220.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 10.0,
+   "Contrast2012": 30.0,
+   "GrainAmount": 5.0,
+   "GrainRoughness": 50.0,
+   "GrainSize": 15.0,
+   "Highlights2012": -40.0,
+   "HueAdjustmentAqua": 10.0,
+   "HueAdjustmentBlue": -5.0,
+   "HueAdjustmentGreen": -15.0,
+   "HueAdjustmentOrange": -5.0,
+   "HueAdjustmentRed": 10.0,
+   "HueAdjustmentYellow": -10.0,
+   "LuminanceAdjustmentBlue": -15.0,
+   "LuminanceAdjustmentGreen": -10.0,
+   "LuminanceAdjustmentOrange": 5.0,
+   "LuminanceAdjustmentYellow": 5.0,
+   "Saturation": 5.0,
+   "SaturationAdjustmentAqua": -10.0,
+   "SaturationAdjustmentBlue": 20.0,
+   "SaturationAdjustmentGreen": 25.0,
+   "SaturationAdjustmentMagenta": 12.5,
+   "SaturationAdjustmentOrange": 12.5,
+   "SaturationAdjustmentPurple": 10.0,
+   "SaturationAdjustmentRed": 12.5,
+   "SaturationAdjustmentYellow": 7.5,
+   "Shadows2012": -15.0,
+   "Sharpness": 10.0,
+   "Whites2012": 15.0
+  },
+  "curves": {
+   "ToneCurvePV2012": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ],
+   "ToneCurvePV2012Blue": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ],
+   "ToneCurvePV2012Green": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ],
+   "ToneCurvePV2012Red": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ]
+  },
+  "simId": "vivid-velvia-character",
+  "sourceFile": "Presets/Slide/Fuji Velvia 100.xmp",
+  "tuned": true
+ },
+ "fujifilm_xtra_400": {
+  "attrs": {
+   "Blacks2012": 5.0,
+   "ColorGradeBalance": 0.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 40.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 5.0,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 130.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 16.0,
+   "Contrast2012": 15.0,
+   "GrainAmount": 31.0,
+   "GrainRoughness": 51.0,
+   "GrainSize": 28.0,
+   "Highlights2012": -20.0,
+   "HueAdjustmentBlue": -5.0,
+   "HueAdjustmentRed": -10.0,
+   "Saturation": 10.0,
+   "SaturationAdjustmentBlue": -5.0,
+   "SaturationAdjustmentGreen": 5.0,
+   "SaturationAdjustmentRed": 13.0,
+   "Shadows2012": 10.0,
+   "Sharpness": 10.0,
+   "Vibrance": 15.0
+  },
+  "curves": {},
+  "simId": "consumer-snapshot-vivid",
+  "sourceFile": "Presets/Color-Negative/Fuji Superia X-TRA 400.xmp",
+  "tuned": false
+ },
+ "kodak_ektachrome_100": {
+  "attrs": {
+   "Blacks2012": -30.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": -5.0,
+   "ColorGradeBlending": 75.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 45.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 2.8,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 215.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 7.5,
+   "Contrast2012": 42.5,
+   "GrainAmount": 10.0,
+   "GrainRoughness": 50.0,
+   "GrainSize": 25.0,
+   "Highlights2012": -40.0,
+   "HueAdjustmentAqua": 10.0,
+   "HueAdjustmentBlue": -12.5,
+   "HueAdjustmentGreen": -15.0,
+   "HueAdjustmentMagenta": 5.0,
+   "HueAdjustmentOrange": -5.0,
+   "HueAdjustmentPurple": 10.0,
+   "HueAdjustmentRed": 10.0,
+   "HueAdjustmentYellow": -5.0,
+   "LuminanceAdjustmentBlue": -11.3,
+   "Saturation": 5.0,
+   "SaturationAdjustmentBlue": 7.5,
+   "SaturationAdjustmentGreen": -10.0,
+   "SaturationAdjustmentMagenta": -10.0,
+   "SaturationAdjustmentRed": -5.0,
+   "Shadows2012": 20.0,
+   "Sharpness": 10.0,
+   "Vibrance": 2.5,
+   "Whites2012": 15.0
+  },
+  "curves": {
+   "ToneCurvePV2012": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ],
+   "ToneCurvePV2012Blue": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ],
+   "ToneCurvePV2012Green": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ],
+   "ToneCurvePV2012Red": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ]
+  },
+  "simId": "neutral-standard-slide",
+  "sourceFile": "Presets/Slide/Kodak Ektachrome E100.xmp",
+  "tuned": true
+ },
+ "kodak_ektar_100": {
+  "attrs": {
+   "Blacks2012": -19.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": 0.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 45.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 5.0,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 210.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 9.0,
+   "Contrast2012": 32.0,
+   "Exposure2012": 0.15,
+   "GrainAmount": 5.0,
+   "GrainRoughness": 50.0,
+   "GrainSize": 10.0,
+   "Highlights2012": -30.0,
+   "HueAdjustmentAqua": 5.0,
+   "HueAdjustmentGreen": -17.5,
+   "HueAdjustmentMagenta": 5.0,
+   "HueAdjustmentOrange": -2.5,
+   "HueAdjustmentPurple": 5.0,
+   "HueAdjustmentRed": 10.0,
+   "LuminanceAdjustmentBlue": -15.0,
+   "LuminanceAdjustmentGreen": -15.0,
+   "LuminanceAdjustmentOrange": -5.0,
+   "LuminanceAdjustmentRed": -10.0,
+   "LuminanceAdjustmentYellow": 10.0,
+   "Saturation": 5.0,
+   "SaturationAdjustmentAqua": 15.0,
+   "SaturationAdjustmentBlue": 17.5,
+   "SaturationAdjustmentGreen": 25.0,
+   "SaturationAdjustmentMagenta": 7.5,
+   "SaturationAdjustmentOrange": 17.5,
+   "SaturationAdjustmentPurple": 7.5,
+   "SaturationAdjustmentRed": 21.0,
+   "SaturationAdjustmentYellow": 16.0,
+   "Shadows2012": 22.0,
+   "Sharpness": 10.0,
+   "Whites2012": 8.0
+  },
+  "curves": {},
+  "simId": "faithful-hard-neg",
+  "sourceFile": "Presets/Color-Negative/Kodak Ektar 100.xmp",
+  "tuned": false
+ },
+ "kodak_gold_200": {
+  "attrs": {
+   "Blacks2012": 20.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": -30.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 50.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 15.0,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 207.5,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 17.5,
+   "Contrast2012": -5.0,
+   "Exposure2012": 0.15,
+   "GrainAmount": 35.0,
+   "GrainRoughness": 50.0,
+   "GrainSize": 27.5,
+   "Highlights2012": -50.0,
+   "HueAdjustmentAqua": -12.5,
+   "HueAdjustmentBlue": -10.0,
+   "HueAdjustmentGreen": -22.5,
+   "HueAdjustmentMagenta": -15.0,
+   "HueAdjustmentOrange": -2.5,
+   "HueAdjustmentPurple": -15.0,
+   "HueAdjustmentRed": 7.5,
+   "HueAdjustmentYellow": -12.5,
+   "LuminanceAdjustmentBlue": -10.0,
+   "LuminanceAdjustmentGreen": -7.5,
+   "LuminanceAdjustmentOrange": 15.0,
+   "LuminanceAdjustmentYellow": 10.0,
+   "SaturationAdjustmentAqua": -5.0,
+   "SaturationAdjustmentBlue": -15.0,
+   "SaturationAdjustmentGreen": -15.0,
+   "SaturationAdjustmentMagenta": -22.5,
+   "SaturationAdjustmentOrange": 15.0,
+   "SaturationAdjustmentPurple": -22.5,
+   "SaturationAdjustmentRed": 10.0,
+   "SaturationAdjustmentYellow": 20.0,
+   "Shadows2012": 27.5,
+   "Sharpness": 10.0,
+   "Whites2012": -20.0
+  },
+  "curves": {},
+  "simId": "warm-consumer-neg",
+  "sourceFile": "Presets/Color-Negative/Kodak Gold 200.xmp",
+  "tuned": false
+ },
+ "kodak_kodachrome_64": {
+  "attrs": {
+   "Blacks2012": -25.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": 0.0,
+   "ColorGradeBlending": 75.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 50.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 7.5,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 220.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 11.3,
+   "Contrast2012": 20.0,
+   "Exposure2012": 0.1,
+   "GrainAmount": 8.0,
+   "GrainRoughness": 50.0,
+   "GrainSize": 15.0,
+   "Highlights2012": -13.8,
+   "HueAdjustmentBlue": -10.0,
+   "HueAdjustmentGreen": -15.0,
+   "HueAdjustmentRed": 10.0,
+   "HueAdjustmentYellow": -5.0,
+   "LuminanceAdjustmentBlue": -15.0,
+   "LuminanceAdjustmentRed": -10.0,
+   "Saturation": -5.0,
+   "SaturationAdjustmentAqua": 15.0,
+   "SaturationAdjustmentBlue": 17.5,
+   "SaturationAdjustmentRed": 20.0,
+   "Shadows2012": 22.5,
+   "Sharpness": 10.0,
+   "Vibrance": -5.0,
+   "Whites2012": -10.0
+  },
+  "curves": {
+   "ToneCurvePV2012": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ],
+   "ToneCurvePV2012Blue": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ],
+   "ToneCurvePV2012Green": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ],
+   "ToneCurvePV2012Red": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ]
+  },
+  "simId": "hard-saturated-slide",
+  "sourceFile": "Presets/Slide/Kodachrome 64.xmp",
+  "tuned": false
+ },
+ "kodak_portra_160": {
+  "attrs": {
+   "Blacks2012": 20.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": 0.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 50.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 0.0,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 210.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 5.0,
+   "Contrast2012": -15.0,
+   "Exposure2012": 0.5,
+   "GrainAmount": 20.0,
+   "GrainRoughness": 45.0,
+   "GrainSize": 22.5,
+   "Highlights2012": -25.0,
+   "HueAdjustmentAqua": -5.0,
+   "HueAdjustmentGreen": -8.0,
+   "HueAdjustmentOrange": 5.0,
+   "HueAdjustmentRed": 2.0,
+   "HueAdjustmentYellow": 3.0,
+   "LuminanceAdjustmentBlue": -10.0,
+   "LuminanceAdjustmentGreen": -5.0,
+   "LuminanceAdjustmentOrange": 15.0,
+   "Saturation": -10.0,
+   "SaturationAdjustmentAqua": -15.0,
+   "SaturationAdjustmentBlue": -10.0,
+   "SaturationAdjustmentGreen": -15.0,
+   "SaturationAdjustmentMagenta": -10.0,
+   "SaturationAdjustmentOrange": -5.0,
+   "SaturationAdjustmentPurple": -20.0,
+   "SaturationAdjustmentRed": -10.0,
+   "SaturationAdjustmentYellow": -5.0,
+   "Shadows2012": 30.0,
+   "Sharpness": 10.0,
+   "Vibrance": -5.0,
+   "Whites2012": -10.0
+  },
+  "curves": {},
+  "simId": "portrait-neg-fine",
+  "sourceFile": "Presets/Color-Negative/Kodak Portra 160.xmp",
+  "tuned": false
+ },
+ "kodak_portra_400": {
+  "attrs": {
+   "Blacks2012": 12.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": 0.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 45.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 12.0,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 210.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 8.0,
+   "Contrast2012": -7.5,
+   "Exposure2012": 0.5,
+   "GrainAmount": 28.0,
+   "GrainRoughness": 50.0,
+   "GrainSize": 25.0,
+   "Highlights2012": -55.0,
+   "HueAdjustmentBlue": -5.0,
+   "HueAdjustmentGreen": -15.0,
+   "HueAdjustmentOrange": -3.0,
+   "HueAdjustmentYellow": -8.0,
+   "LuminanceAdjustmentBlue": -10.0,
+   "LuminanceAdjustmentOrange": 15.0,
+   "SaturationAdjustmentAqua": -10.0,
+   "SaturationAdjustmentBlue": -15.0,
+   "SaturationAdjustmentGreen": -22.5,
+   "SaturationAdjustmentOrange": -5.0,
+   "Shadows2012": 32.0,
+   "Sharpness": 10.0,
+   "Whites2012": -2.0
+  },
+  "curves": {},
+  "simId": "portrait-neg-soft",
+  "sourceFile": "Presets/Color-Negative/Kodak Portra 400.xmp",
+  "tuned": true
+ },
+ "kodak_portra_800": {
+  "attrs": {
+   "Blacks2012": -18.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": 50.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 50.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 7.0,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 240.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 10.0,
+   "Contrast2012": -15.0,
+   "Exposure2012": 0.2,
+   "GrainAmount": 38.0,
+   "GrainRoughness": 53.0,
+   "GrainSize": 40.0,
+   "Highlights2012": -58.0,
+   "HueAdjustmentAqua": 5.0,
+   "HueAdjustmentBlue": -10.0,
+   "HueAdjustmentGreen": -21.0,
+   "HueAdjustmentOrange": 1.0,
+   "HueAdjustmentRed": 5.0,
+   "HueAdjustmentYellow": -15.0,
+   "LuminanceAdjustmentBlue": -15.0,
+   "LuminanceAdjustmentOrange": 24.0,
+   "SaturationAdjustmentAqua": -18.0,
+   "SaturationAdjustmentBlue": -10.0,
+   "SaturationAdjustmentGreen": -33.0,
+   "SaturationAdjustmentMagenta": -15.0,
+   "SaturationAdjustmentOrange": -10.0,
+   "SaturationAdjustmentPurple": -15.0,
+   "SaturationAdjustmentRed": -15.0,
+   "SaturationAdjustmentYellow": -23.0,
+   "Shadows2012": 43.0,
+   "Sharpness": 10.0,
+   "Whites2012": -15.0
+  },
+  "curves": {},
+  "simId": "portrait-neg-fast",
+  "sourceFile": "Presets/Color-Negative/Kodak Portra 800.xmp",
+  "tuned": false
+ },
+ "kodak_ultramax_400": {
+  "attrs": {
+   "Blacks2012": -18.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": 22.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 42.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 17.5,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 205.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 13.0,
+   "Contrast2012": 22.0,
+   "Exposure2012": 0.15,
+   "GrainAmount": 32.0,
+   "GrainRoughness": 56.0,
+   "GrainSize": 31.0,
+   "Highlights2012": -28.0,
+   "HueAdjustmentAqua": -5.0,
+   "HueAdjustmentBlue": 2.5,
+   "HueAdjustmentGreen": -17.5,
+   "HueAdjustmentMagenta": 5.0,
+   "HueAdjustmentOrange": -4.0,
+   "HueAdjustmentPurple": 5.0,
+   "HueAdjustmentRed": 6.5,
+   "HueAdjustmentYellow": -11.0,
+   "LuminanceAdjustmentAqua": 3.0,
+   "LuminanceAdjustmentBlue": -14.0,
+   "LuminanceAdjustmentGreen": -14.0,
+   "LuminanceAdjustmentOrange": -3.5,
+   "LuminanceAdjustmentPurple": 3.0,
+   "LuminanceAdjustmentRed": -4.5,
+   "LuminanceAdjustmentYellow": -6.5,
+   "Saturation": -3.5,
+   "SaturationAdjustmentAqua": -10.0,
+   "SaturationAdjustmentBlue": -5.0,
+   "SaturationAdjustmentGreen": -5.0,
+   "SaturationAdjustmentMagenta": -5.0,
+   "SaturationAdjustmentOrange": 25.0,
+   "SaturationAdjustmentPurple": -10.0,
+   "SaturationAdjustmentRed": 17.5,
+   "SaturationAdjustmentYellow": 13.0,
+   "Shadows2012": 16.0,
+   "Sharpness": 10.0,
+   "Vibrance": 1.5,
+   "Whites2012": 10.0
+  },
+  "curves": {},
+  "simId": "consumer-snapshot",
+  "sourceFile": "Presets/Color-Negative/Kodak Ultramax 400.xmp",
+  "tuned": false
+ },
+ "kodak_verita_200d": {
+  "attrs": {
+   "Blacks2012": -50.0,
+   "Clarity2012": 45.0,
+   "ColorGradeBalance": 0.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 45.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 7.5,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 225.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 10.0,
+   "Contrast2012": 70.0,
+   "Exposure2012": -0.5,
+   "GrainAmount": 41.25,
+   "GrainRoughness": 60.0,
+   "GrainSize": 40.0,
+   "Highlights2012": -65.0,
+   "SaturationAdjustmentAqua": -45.0,
+   "SaturationAdjustmentBlue": -20.0,
+   "SaturationAdjustmentGreen": -40.0,
+   "SaturationAdjustmentMagenta": -40.0,
+   "SaturationAdjustmentOrange": -25.0,
+   "SaturationAdjustmentPurple": -35.0,
+   "SaturationAdjustmentRed": -30.0,
+   "SaturationAdjustmentYellow": -35.0,
+   "Shadows2012": -40.0,
+   "Sharpness": 10.0,
+   "Whites2012": 15.0
+  },
+  "curves": {
+   "ToneCurvePV2012": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     64.0,
+     55.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     192.0,
+     196.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ],
+   "ToneCurvePV2012Blue": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     64.0,
+     55.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     192.0,
+     196.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ],
+   "ToneCurvePV2012Green": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     64.0,
+     55.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     192.0,
+     196.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ],
+   "ToneCurvePV2012Red": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     64.0,
+     55.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     192.0,
+     196.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ]
+  },
+  "fallbackNote": "No Verita preset exists (cine stock not covered by source repo); nearest license-clean source = Bleach Bypass preset, character-mapped per design archetype.",
+  "simId": "bleach-bypass-hard",
+  "sourceFile": "Presets/Creative/Bleach Bypass.xmp",
+  "tuned": false
+ },
+ "kodak_vision3_200t": {
+  "attrs": {
+   "Blacks2012": -21.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": 10.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 45.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 10.0,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 210.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 8.0,
+   "Contrast2012": 31.0,
+   "Exposure2012": 0.23,
+   "GrainAmount": 21.0,
+   "GrainRoughness": 50.0,
+   "GrainSize": 30.0,
+   "Highlights2012": -51.0,
+   "HueAdjustmentGreen": -10.0,
+   "HueAdjustmentRed": 7.0,
+   "SaturationAdjustmentGreen": -19.0,
+   "SaturationAdjustmentOrange": -8.0,
+   "SaturationAdjustmentYellow": -11.0,
+   "Shadows2012": 23.0,
+   "Sharpness": 10.0,
+   "Whites2012": -18.0
+  },
+  "channelStops": [
+   0.08,
+   0.0,
+   -0.08
+  ],
+  "curves": {},
+  "fallbackNote": "No 200T preset in source repo at pinned commit; base = Vision3 250D preset + authored tungsten channel-stop tweak (+0.08R/-0.08B stops, flagged authored).",
+  "simId": "cinema-protected-tungsten",
+  "sourceFile": "Presets/Color-Negative/Kodak Vision3 250D.xmp",
+  "tuned": false
+ },
+ "kodak_vision3_250d": {
+  "attrs": {
+   "Blacks2012": -21.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": 10.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 45.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 10.0,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 210.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 8.0,
+   "Contrast2012": 31.0,
+   "Exposure2012": 0.23,
+   "GrainAmount": 21.0,
+   "GrainRoughness": 50.0,
+   "GrainSize": 30.0,
+   "Highlights2012": -51.0,
+   "HueAdjustmentGreen": -10.0,
+   "HueAdjustmentRed": 7.0,
+   "SaturationAdjustmentGreen": -19.0,
+   "SaturationAdjustmentOrange": -8.0,
+   "SaturationAdjustmentYellow": -11.0,
+   "Shadows2012": 23.0,
+   "Sharpness": 10.0,
+   "Whites2012": -18.0
+  },
+  "curves": {},
+  "simId": "cinema-protected-day",
+  "sourceFile": "Presets/Color-Negative/Kodak Vision3 250D.xmp",
+  "tuned": false
+ },
+ "kodak_vision3_500t": {
+  "attrs": {
+   "Blacks2012": -20.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": 15.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 42.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 8.0,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 210.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 10.0,
+   "Contrast2012": 28.0,
+   "Exposure2012": 0.2,
+   "GrainAmount": 25.0,
+   "GrainRoughness": 50.0,
+   "GrainSize": 30.0,
+   "Highlights2012": -45.0,
+   "HueAdjustmentAqua": 10.0,
+   "HueAdjustmentBlue": 0.0,
+   "HueAdjustmentGreen": -15.0,
+   "HueAdjustmentMagenta": 0.0,
+   "HueAdjustmentOrange": 5.0,
+   "HueAdjustmentPurple": 5.0,
+   "HueAdjustmentRed": 8.0,
+   "HueAdjustmentYellow": -5.0,
+   "LuminanceAdjustmentBlue": -8.0,
+   "LuminanceAdjustmentGreen": -10.0,
+   "LuminanceAdjustmentMagenta": -5.0,
+   "LuminanceAdjustmentOrange": -8.0,
+   "LuminanceAdjustmentPurple": -5.0,
+   "LuminanceAdjustmentRed": -5.0,
+   "LuminanceAdjustmentYellow": -5.0,
+   "Saturation": -5.0,
+   "SaturationAdjustmentAqua": -10.0,
+   "SaturationAdjustmentBlue": -8.0,
+   "SaturationAdjustmentGreen": -18.0,
+   "SaturationAdjustmentMagenta": -8.0,
+   "SaturationAdjustmentOrange": -5.0,
+   "SaturationAdjustmentPurple": -10.0,
+   "SaturationAdjustmentRed": -3.0,
+   "SaturationAdjustmentYellow": -8.0,
+   "Shadows2012": 20.0,
+   "Sharpness": 10.0,
+   "Vibrance": -2.0,
+   "Whites2012": -15.0
+  },
+  "curves": {},
+  "simId": "cinema-protected-tungsten",
+  "sourceFile": "Presets/Color-Negative/Kodak Vision3 500T.xmp",
+  "tuned": false
+ },
+ "kodak_vision3_50d": {
+  "attrs": {
+   "Blacks2012": -8.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": 10.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 45.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 5.0,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 210.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 5.0,
+   "Contrast2012": 8.0,
+   "Exposure2012": 0.3,
+   "GrainAmount": 12.0,
+   "GrainRoughness": 40.0,
+   "GrainSize": 15.0,
+   "Highlights2012": -35.0,
+   "HueAdjustmentAqua": 8.0,
+   "HueAdjustmentBlue": 0.0,
+   "HueAdjustmentGreen": -12.0,
+   "HueAdjustmentMagenta": 0.0,
+   "HueAdjustmentOrange": 3.0,
+   "HueAdjustmentPurple": 0.0,
+   "HueAdjustmentRed": 5.0,
+   "HueAdjustmentYellow": -3.0,
+   "LuminanceAdjustmentAqua": 3.0,
+   "LuminanceAdjustmentBlue": -3.0,
+   "LuminanceAdjustmentGreen": -5.0,
+   "LuminanceAdjustmentRed": -3.0,
+   "Saturation": -3.0,
+   "SaturationAdjustmentAqua": -8.0,
+   "SaturationAdjustmentBlue": -5.0,
+   "SaturationAdjustmentGreen": -12.0,
+   "SaturationAdjustmentMagenta": -5.0,
+   "SaturationAdjustmentOrange": -5.0,
+   "SaturationAdjustmentPurple": -8.0,
+   "SaturationAdjustmentRed": -5.0,
+   "SaturationAdjustmentYellow": -5.0,
+   "Shadows2012": 25.0,
+   "Sharpness": 10.0,
+   "Vibrance": 0.0,
+   "Whites2012": -10.0
+  },
+  "curves": {},
+  "simId": "cinema-protected-day",
+  "sourceFile": "Presets/Color-Negative/Kodak Vision3 50D.xmp",
+  "tuned": false
+ }
+}

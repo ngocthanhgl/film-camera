@@ -158,6 +158,31 @@ fun main() {
     check("display rotation snaps corrupt inputs", Exposure.displayRotationCw(180, 180) == 0 && Exposure.displayRotationCw(90, -1) == 90)
     check("snap negative keeps snapped prev", Exposure.snapOrientationDegrees(-1, 37) == 0)
 
+    // --- Dual-engine (beta.61): EngineMode defaults + DigitalSimDefaults ---
+    check("engineMode default SPEKTRAFILM ordinal 0", com.filmcamera.engine.EngineMode.SPEKTRAFILM.ordinal == 0 &&
+        com.filmcamera.engine.EngineMode.DIGITAL_SIM.ordinal == 1)
+    check("EngineParams default mode SPEKTRAFILM", com.filmcamera.engine.EngineParams(Film.PORTRA_400).engineMode == com.filmcamera.engine.EngineMode.SPEKTRAFILM)
+    check("legacy JSON mode parse falls back SPEKTRAFILM", run {
+        // Mirrors Prefs/Worker legacy handling: missing/unknown name parses to SPEKTRAFILM.
+        val legacy = runCatching { com.filmcamera.engine.EngineMode.valueOf("") }.getOrDefault(com.filmcamera.engine.EngineMode.SPEKTRAFILM)
+        val sim = runCatching { com.filmcamera.engine.EngineMode.valueOf("DIGITAL_SIM") }.getOrDefault(com.filmcamera.engine.EngineMode.SPEKTRAFILM)
+        legacy == com.filmcamera.engine.EngineMode.SPEKTRAFILM && sim == com.filmcamera.engine.EngineMode.DIGITAL_SIM
+    })
+    check("DigitalSimDefaults tuned grain scales", run {
+        val chrome = com.filmcamera.domain.DigitalSimDefaults.forFilm(Film.CLASSIC_CHROME)
+        val velvia = com.filmcamera.domain.DigitalSimDefaults.forFilm(Film.VELVIA_100)
+        val portra = com.filmcamera.domain.DigitalSimDefaults.forFilm(Film.PORTRA_400)
+        chrome.grainScale == 0.35f && velvia.grainScale == 0.35f && portra.grainScale == 0.55f
+    })
+    check("DigitalSimDefaults covers all films in range", Film.entries.all { f ->
+        val d = com.filmcamera.domain.DigitalSimDefaults.forFilm(f)
+        d.grainScale in 0.35f..1.0f && d.grainSize in 0.8f..1.2f
+    })
+    // Metering ladder (beta.35, unchanged in beta.61 v3)
+    check("metering ladder 0120 neg", approx(Exposure.meteringBiasEv(0.2253f, 0.2118f, Exposure.RAW_METER_TARGET_NEG), 1.97f, 0.02f))
+    check("metering ladder saturated p98", approx(Exposure.meteringBiasEv(1.0f, 0.94f, Exposure.RAW_METER_TARGET_NEG), -0.60f, 0.02f))
+    check("metering ladder hard slide", approx(Exposure.meteringBiasEv(1.0f, 1.0f, Exposure.RAW_METER_TARGET_SLIDE), -1.83f, 0.02f))
+
     println(if (failures == 0) "\nALL PASS" else "\n$failures FAILURES")
     exitProcess(if (failures == 0) 0 else 1)
 }

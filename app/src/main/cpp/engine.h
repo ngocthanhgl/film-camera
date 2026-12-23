@@ -52,6 +52,8 @@ struct EngineParams {
   bool png16 = false;
   /** Star filter / glints: 0=off, 1=4-point cross, 2=6-point star, 3=8-point star (default). */
   int starFilterType = kDefaultStarFilterType;
+  /** Dual-engine mode (beta.61): 0 = Spektrafilm (default, legacy path), 1 = Digital Sim. */
+  int engineMode = 0;
 };
 
 // Returns 0 ok; -1 pack missing/corrupt; -2 bad args; -4 DNG develop failed; -5 IO failed.

@@ -90,6 +90,8 @@ import com.filmcamera.domain.Film
 import com.filmcamera.domain.FilmPath
 import com.filmcamera.engine.DEFAULT_STAR_FILTER_TYPE
 import com.filmcamera.engine.DEFAULT_VIEW_GLARE
+import com.filmcamera.domain.DigitalSimDefaults
+import com.filmcamera.engine.EngineMode
 import com.filmcamera.engine.NativeFilmEngine
 import com.filmcamera.engine.STAR_FILTER_OFF
 import com.filmcamera.engine.OutputGamut
@@ -885,6 +887,8 @@ data class RedevelopTweaks(
     val diffusionWarmth: Float = 0f,
     val starFilterType: Int = DEFAULT_STAR_FILTER_TYPE,
     val paperProfileId: String = "",
+    /** Dual-engine mode (beta.61): sheet effective mode at develop time. */
+    val engineMode: EngineMode = EngineMode.SPEKTRAFILM,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -912,6 +916,15 @@ private fun RedevelopSheet(
         )
     }
     val accent = Color(selected.accentArgb)
+    // Dual-engine (beta.61): effective mode = current Prefs at sheet open.
+    // Saved-mode mismatch -> banner + engine-specific sliders reset to
+    // defaultsFor(film, mode); shared sliders import from saved state.
+    val effectiveMode = remember(photoKey) { Prefs.engineMode }
+    val savedMode = saved?.let { runCatching { EngineMode.valueOf(it.engineMode) }.getOrDefault(EngineMode.SPEKTRAFILM) }
+        ?: EngineMode.SPEKTRAFILM
+    val modeMismatch = saved != null && savedMode != effectiveMode
+    val simDefsInit = DigitalSimDefaults.forFilm(selected)
+    fun <T> engPick(savedVal: T?, def: T): T = if (saved != null && !modeMismatch) savedVal ?: def else def
     // Single-open accordion: one card expanded at a time keeps the sheet calm and
     // focused on the controls being edited (Exposure opens first as the quick action).
     var openSection by remember { mutableStateOf<String?>("exposure") }
@@ -920,37 +933,43 @@ private fun RedevelopSheet(
     var ev by remember { mutableStateOf(saved?.ev ?: 0f) }
     var gamutIndex by remember { mutableStateOf((saved?.gamut ?: Prefs.gamut).coerceIn(0, 1)) }
     var rotationIndex by remember { mutableStateOf(saved?.rotationIndex ?: 0) } // 0 = Auto (from capture), else 0/90/180/270
-    var halationScale by remember { mutableStateOf(saved?.halationScale ?: selected.halationScaleDefault) }
-    var grainScale by remember { mutableStateOf(saved?.grainScale ?: selected.grainScaleDefault) }
+    var halationScale by remember { mutableStateOf(engPick(saved?.halationScale, selected.halationScaleDefault)) }
+    var grainScale by remember {
+        mutableStateOf(saved?.grainScale ?: if (effectiveMode == EngineMode.DIGITAL_SIM) simDefsInit.grainScale else selected.grainScaleDefault)
+    }
     var bloomScale by remember { mutableStateOf(saved?.bloomScale ?: 0f) }
     var caScale by remember { mutableStateOf(saved?.caScale ?: 0f) }
     // Wave 1-3 controls (defaults = stock behaviour):
     var printExpEv by remember { mutableStateOf(saved?.printExposureCompensationEv ?: 0f) }
-    var autoPrint by remember { mutableStateOf(saved?.autoPrintExposure ?: true) }
-    var scatterScale by remember { mutableStateOf(saved?.scatterScale ?: selected.scatterScaleDefault) }
-    var halationSize by remember { mutableStateOf(saved?.halationSize ?: 1f) }
-    var boostScale by remember { mutableStateOf(saved?.boostScale ?: 1f) }
-    var grainSize by remember { mutableStateOf(saved?.grainSize ?: selected.grainSizeDefault) }
-    var dirAmount by remember { mutableStateOf(saved?.dirAmount ?: 1f) }
-    var dirSpread by remember { mutableStateOf(saved?.dirSpread ?: 1f) }
+    var autoPrint by remember { mutableStateOf(engPick(saved?.autoPrintExposure, effectiveMode != EngineMode.DIGITAL_SIM)) }
+    var scatterScale by remember { mutableStateOf(engPick(saved?.scatterScale, selected.scatterScaleDefault)) }
+    var halationSize by remember { mutableStateOf(engPick(saved?.halationSize, 1f)) }
+    var boostScale by remember { mutableStateOf(engPick(saved?.boostScale, 1f)) }
+    var grainSize by remember {
+        mutableStateOf(saved?.grainSize ?: if (effectiveMode == EngineMode.DIGITAL_SIM) simDefsInit.grainSize else selected.grainSizeDefault)
+    }
+    var dirAmount by remember { mutableStateOf(engPick(saved?.dirAmount, 1f)) }
+    var dirSpread by remember { mutableStateOf(engPick(saved?.dirSpread, 1f)) }
     var unsharpScale by remember { mutableStateOf(saved?.unsharpScale ?: 1f) }
     var bwCorrection by remember { mutableStateOf(saved?.bwCorrection ?: true) }
-    var printGamma by remember { mutableStateOf(saved?.printGamma ?: selected.printGammaDefault) }
-    var printGammaR by remember { mutableStateOf(saved?.printGammaR ?: 1f) }
-    var printGammaG by remember { mutableStateOf(saved?.printGammaG ?: 1f) }
-    var printGammaB by remember { mutableStateOf(saved?.printGammaB ?: 1f) }
+    var printGamma by remember { mutableStateOf(engPick(saved?.printGamma, selected.printGammaDefault)) }
+    var printGammaR by remember { mutableStateOf(engPick(saved?.printGammaR, 1f)) }
+    var printGammaG by remember { mutableStateOf(engPick(saved?.printGammaG, 1f)) }
+    var printGammaB by remember { mutableStateOf(engPick(saved?.printGammaB, 1f)) }
     var lensBlurUm by remember { mutableStateOf(saved?.lensBlurUm ?: 0f) }
-    var scannerBlurUm by remember { mutableStateOf(saved?.scannerBlurUm ?: 6f) }
-    var viewGlare by remember { mutableStateOf(saved?.viewGlare ?: DEFAULT_VIEW_GLARE) }
-    var preflashExposure by remember { mutableStateOf(saved?.preflashExposure ?: 0f) }
-    var preflashM by remember { mutableStateOf(saved?.preflashM ?: 0f) }
-    var preflashY by remember { mutableStateOf(saved?.preflashY ?: 0f) }
-    var filtrationM by remember { mutableStateOf(saved?.filtrationM ?: 0f) }
-    var filtrationY by remember { mutableStateOf(saved?.filtrationY ?: 0f) }
-    var diffusionStrength by remember { mutableStateOf(saved?.diffusionStrength ?: 0f) }
-    var diffusionFamily by remember { mutableIntStateOf(saved?.diffusionFamily ?: 0) }
-    var diffusionSize by remember { mutableStateOf(saved?.diffusionSize ?: 1f) }
-    var diffusionWarmth by remember { mutableStateOf(saved?.diffusionWarmth ?: 0f) }
+    var scannerBlurUm by remember {
+        mutableStateOf(saved?.scannerBlurUm ?: if (effectiveMode == EngineMode.DIGITAL_SIM) 0f else 6f)
+    }
+    var viewGlare by remember { mutableStateOf(engPick(saved?.viewGlare, if (effectiveMode == EngineMode.DIGITAL_SIM) 0f else DEFAULT_VIEW_GLARE)) }
+    var preflashExposure by remember { mutableStateOf(engPick(saved?.preflashExposure, 0f)) }
+    var preflashM by remember { mutableStateOf(engPick(saved?.preflashM, 0f)) }
+    var preflashY by remember { mutableStateOf(engPick(saved?.preflashY, 0f)) }
+    var filtrationM by remember { mutableStateOf(engPick(saved?.filtrationM, 0f)) }
+    var filtrationY by remember { mutableStateOf(engPick(saved?.filtrationY, 0f)) }
+    var diffusionStrength by remember { mutableStateOf(engPick(saved?.diffusionStrength, 0f)) }
+    var diffusionFamily by remember { mutableIntStateOf(engPick(saved?.diffusionFamily, 0)) }
+    var diffusionSize by remember { mutableStateOf(engPick(saved?.diffusionSize, 1f)) }
+    var diffusionWarmth by remember { mutableStateOf(engPick(saved?.diffusionWarmth, 0f)) }
     var starFilterType by remember {
         mutableIntStateOf(STAR_FILTER_OFF)
     }
@@ -958,16 +977,31 @@ private fun RedevelopSheet(
     // per-photo state) resets the film-profile sliders to that stock's
     // researched defaults, so the sheet always starts from the recommended
     // values for the selected film.
-    LaunchedEffect(selected.profileId) {
+    LaunchedEffect(selected.profileId, effectiveMode) {
         if (saved == null) {
-            halationScale = selected.halationScaleDefault
-            grainScale = selected.grainScaleDefault
-            grainSize = selected.grainSizeDefault
-            scatterScale = selected.scatterScaleDefault
-            printGamma = selected.printGammaDefault
-            printGammaR = 1f
-            printGammaG = 1f
-            printGammaB = 1f
+            if (effectiveMode == EngineMode.DIGITAL_SIM) {
+                val d = DigitalSimDefaults.forFilm(selected)
+                halationScale = 1f
+                grainScale = d.grainScale
+                grainSize = d.grainSize
+                scatterScale = 1f
+                printGamma = 1f
+                printGammaR = 1f
+                printGammaG = 1f
+                printGammaB = 1f
+                scannerBlurUm = 0f
+                viewGlare = 0f
+                autoPrint = false
+            } else {
+                halationScale = selected.halationScaleDefault
+                grainScale = selected.grainScaleDefault
+                grainSize = selected.grainSizeDefault
+                scatterScale = selected.scatterScaleDefault
+                printGamma = selected.printGammaDefault
+                printGammaR = 1f
+                printGammaG = 1f
+                printGammaB = 1f
+            }
         }
     }
     var paperIndex by remember {
@@ -1088,6 +1122,13 @@ private fun RedevelopSheet(
                     )
                     Box(modifier = Modifier.padding(bottom = bottomSystemInset() + 12.dp))
                 } else {
+                    if (modeMismatch) {
+                        Text(
+                            "Originally developed in ${if (savedMode == EngineMode.DIGITAL_SIM) "Digital sim" else "Spektrafilm"} — engine-specific sliders reset",
+                            color = Muted55, style = FilmTokens.CaptionStyle,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp), maxLines = 2,
+                        )
+                    }
                     // Film picker stays pinned so changing stock never loses your place.
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(84.dp)) {
                         val sidePad = ((maxWidth - 220.dp) / 2).coerceAtLeast(16.dp)
@@ -1389,6 +1430,7 @@ private fun RedevelopSheet(
                                             diffusionSize = diffusionSize,
                                             diffusionWarmth = diffusionWarmth,
                                             starFilterType = starFilterType,
+                                            engineMode = effectiveMode.name,
                                         ),
                                     )
                                     onDevelop(
@@ -1427,6 +1469,7 @@ private fun RedevelopSheet(
                                             diffusionWarmth = diffusionWarmth,
                                             starFilterType = starFilterType,
                                             paperProfileId = paperPid,
+                                            engineMode = effectiveMode,
                                         ),
                                     )
                                 }

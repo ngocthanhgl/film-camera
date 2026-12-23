@@ -17,6 +17,9 @@ import java.io.File
 
 enum class OutputGamut { SRGB, DISPLAY_P3 }
 
+/** Dual-engine mode (beta.61): 0 = Spektrafilm film simulation (default, bit-exact legacy), 1 = Digital Sim (log-domain LUT sims). */
+enum class EngineMode { SPEKTRAFILM, DIGITAL_SIM }
+
 /** Default veiling glare: neutral linear ProPhoto veil on Path N prints (0.1%). */
 const val DEFAULT_VIEW_GLARE = 0.0003f
 
@@ -95,6 +98,8 @@ data class EngineParams(
     val starFilterType: Int = DEFAULT_STAR_FILTER_TYPE,
     /** Print paper override (pack selection); null = film's target paper. */
     val paperProfileIdOverride: String? = null,
+    /** Dual-engine mode (beta.61): SPEKTRAFILM (default, legacy path bit-exact) or DIGITAL_SIM. */
+    val engineMode: EngineMode = EngineMode.SPEKTRAFILM,
 )
 
 data class DevelopRequest(

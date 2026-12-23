@@ -40,11 +40,12 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
     jfloat preflashExposure, jfloat preflashM, jfloat preflashY,
     jfloat filtrationM, jfloat filtrationY,
     jfloat diffusionStrength, jint diffusionFamily, jfloat diffusionSize, jfloat diffusionWarmth,
-    jint starFilterType) {
+    jint starFilterType, jint engineMode) {
   (void)paperProfileId;  // pack selection is by film profile dir; paper encoded in pack choice
   if (!dngPath || !outputPath || !profileId || !assetsDir) return -2;
   // png16 handled in engine encode tail (film path; neutral ignores).
-  std::string packDir = jstr(env, assetsDir) + "/packs/" + jstr(env, profileId);
+  const int modeClamped = std::clamp((int)engineMode, 0, 1);
+  std::string packDir = jstr(env, assetsDir) + (modeClamped == 1 ? "/packs_sim/" : "/packs/") + jstr(env, profileId);
   // Progress callback via thiz.onNativeProgress(float) — best effort.
   jmethodID progressMid = nullptr;
   {
@@ -93,6 +94,7 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
   params.diffusionSize = fin(diffusionSize, 1.f);
   params.diffusionWarmth = fin(diffusionWarmth, 0.f);
   params.starFilterType = std::clamp((int)starFilterType, 0, 3);
+  params.engineMode = modeClamped;
   auto cb = [&](float f) {
     if (progressMid) {
       env->CallVoidMethod(thiz, progressMid, (jfloat)f);

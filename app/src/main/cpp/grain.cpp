@@ -413,4 +413,51 @@ void applyGrain(Image3& cmy, float pixelSizeUm, const Pack& pack,
   cmy.px.swap(out.px);
 }
 
+// Digital-sim grain (beta.61 Mode B): additive per-pixel Gaussian noise with a
+// midtone-weighted envelope (peak at L=0.5 linear, taper to 0 at black/white),
+// blurred per channel at the sim grain size. Deterministic per-pixel seeding
+// (same scheme as the particle model; identical pattern every frame, like
+// Mode A). Envelope is computed from the pre-grain image once.
+void applyDigitalGrain(Image3& img, const SimPack& sim, float grainScale, float grainSize, float isoSq) {
+  if (!(sim.grainAmount > 0.f) || !(grainScale > 0.f) || !(isoSq > 0.f)) return;
+  const float amt = sim.grainAmount * grainScale * isoSq;
+  if (!(amt > 0.f)) return;
+  const float sizePx = sim.grainSizePx * (grainSize > 0.f ? grainSize : 1.f);
+  const int w = img.w, h = img.h;
+  const size_t npix = (size_t)w * (size_t)h;
+  std::vector<float> env(npix), plane(npix);
+  parallelBlocks(h, [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y)
+      for (int x = 0; x < w; ++x) {
+        const size_t i = ((size_t)y * w + x) * 3;
+        float L = std::clamp(0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2], 0.f, 1.f);
+        env[(size_t)y * w + x] = std::clamp(4.f * L * (1.f - L), 0.f, 1.f);
+      }
+  });
+  const float chromaMul[3] = {sim.grainChromaRatio, 1.f, sim.grainChromaRatio};
+  for (int c = 0; c < 3; ++c) {
+    const uint64_t seedBase = 0xD1617A11ULL + (uint64_t)(c + 1) * 0x9E3779B97F4A7C15ULL;
+    parallelBlocks(h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < w; ++x) {
+          const size_t idx = (size_t)y * (size_t)w + (size_t)x;
+          uint64_t z = seedBase + 0x9E3779B97F4A7C15ULL * (uint64_t)(idx + 1);
+          z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+          z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+          z ^= z >> 31;
+          Pcg32 rng(z);
+          plane[idx] = rng.normal() * amt * chromaMul[c] * env[idx];
+        }
+    });
+    blurPlaneInPlace(plane, w, h, sizePx);
+    parallelBlocks(h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < w; ++x) {
+          const size_t idx = (size_t)y * (size_t)w + (size_t)x;
+          img.px[idx * 3 + c] += plane[idx];
+        }
+    });
+  }
+}
+
 }  // namespace fc
