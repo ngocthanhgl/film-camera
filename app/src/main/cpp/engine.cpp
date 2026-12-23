@@ -612,7 +612,7 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   const double lowkey = std::clamp((std::log2(calib.s50 / 16.0) - std::log2(std::max(v50cf, 1e-9))) / 2.0, 0.0, 1.0);
   double g = 0.0;
   if (liftNeed > 0.0) {
-    g = std::min(liftNeed, 2.6) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
+    g = std::min(liftNeed, 0.5) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);  // beta.71: cap +2.6 -> +0.5 EV (owner: auto lift cranks shadow noise by pushing shadows into the chain's steep gamma zone; 'light up a little' only). Trim side unchanged.
   } else if (liftNeed < -0.30) {
     g = std::max(liftNeed, -1.0) * 0.45 * sstep(0.30, 0.70, -liftNeed);
   }
