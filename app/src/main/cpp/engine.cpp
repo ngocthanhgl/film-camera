@@ -1289,8 +1289,12 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
               auto qv = [&](int qx, int qy) {
                 return clarityBand[(size_t)std::clamp(qy, 0, carbH - 1) * (size_t)carbW + (size_t)std::clamp(qx, 0, carbW - 1)];
               };
-              const float band = (qv(x0q, y0q) * (1 - fxq) + qv(x0q + 1, y0q) * fxq) * (1 - fyq) +
+              const float bandRaw = (qv(x0q, y0q) * (1 - fxq) + qv(x0q + 1, y0q) * fxq) * (1 - fyq) +
                                  (qv(x0q, y0q + 1) * (1 - fxq) + qv(x0q + 1, y0q + 1) * fxq) * fyq;
+              // beta.66 safety clamp: quarter-band magnitudes reach >2 EV at
+              // hard edges/night noise (p95 ~1.1 EV measured); unclamped, the
+              // k*4yo(1-yo) term ghosts/smears at block scale (Gold -2 sim).
+              const float band = std::clamp(bandRaw, -0.35f, 0.35f);
               const float yo = 0.288f * outPP[0] + 0.712f * outPP[1] + 0.0001f * outPP[2];
               if (yo > 1e-6f) {
                 const float yo01 = std::clamp(yo, 0.f, 1.f);

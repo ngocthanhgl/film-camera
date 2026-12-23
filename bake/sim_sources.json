@@ -73,6 +73,10 @@
   "residual": "Hald grey diagonal is source-tinted (grey-ramp channel spread Gold 0.0065 / Portra 0.0124 enc) -- inherent to the published styles, preserved faithfully by the fixed conversion. Out-of-sRGB-gamut ProPhoto colors hard-clip at the Hald cube face (documented).",
   "root_cause": "CONFIRMED (measured): beta.62 Hald bake sRGB-encoded ProPhoto-linear log nodes COMPONENTWISE (no gamut matrix) before Hald lookup. Saturated sky blue (true sRGB enc 0.157/0.247/0.400) entered the Hald as 0.238/0.246/0.383 (R inflated by ProPhoto->sRGB primary compensation), landing in a hue-twisted region of the negative Lab styles -> R>=G mauve skies, sat collapse. Hald direct response is hue-correct (Gold direct 36/51/80). Reproduced exactly: current-bake routing gives 54/51/82 vs sunny stats 57/51/83."
  },
+ "_beta66_gold_clarity": {
+  "change": "kodak_gold_200 packClaritySteps -2 -> 0 (beta.66). The Gold recipe Clarity -2 (quarter-band sigma 0.8% strength) produced visible ghost smearing on night/portrait sims: quarter-res log band reaches |band| p95~1.07 EV on night scenes, k=-0.24 modulates yo by up to ~0.48 linear at that scale -> blocky halo/ghost around edges. Engine-faithful NR-proxy re-render still ghosts (darkHF ratio 1.09, visual smear vs clarity-OFF clean). Gold now ships clarity-neutral by default; user slider can still add clarity via unsharpScale repurposing (stepsEff=(unsharp-1)*5).",
+  "clamp": "Engine clarity band clamped to |band|<=0.35 EV for all packs (beta.66 safety): prevents extreme-step/edge ghosting while leaving typical bands (0006/0007 median |band| well under) untouched; Kodachrome +2 re-sim quantified in VERIFY beta.66."
+ },
  "fujifilm_c200": {
   "attrs": {
    "Blacks2012": -10.0,
@@ -803,7 +807,7 @@
    "url": "https://raw.githubusercontent.com/t3mujinpack/t3mujinpack/0b421f3e25209ed78253d1724a29cc6255c5e7fe/haldcluts/t3mujinpack%20-%20Color%20Negative%20-%20Kodak%20Gold%20200.png"
   },
   "invMethod": "Hald grey-ramp LSQ fit vs identity measured bakedH~-2.00 bakedS~+2.00 (saturating: confounded with the hald base tone curve, not separable in Grain H/S units) -> baked := target-equivalent (H/S delta 0, per spec inseparable-slot rule, flagged). Pointwise Hald cannot encode FX/Chrome/local clarity: baked fx/chrome/color/clarity=0 (deltas=targets). DR assumed DR100-equivalent (bakedDR=0, DR delta still applies).",
-  "packClaritySteps": -2.0,
+  "packClaritySteps": 0.0,
   "simId": "warm-consumer-neg",
   "sourceFile": "Presets/Color-Negative/Kodak Gold 200.xmp",
   "targetDREv": -2.0,
