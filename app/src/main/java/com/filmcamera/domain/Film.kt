@@ -29,7 +29,7 @@ enum class Film(
      *  other stock; 0.5 derates that tier to a still-visible 2.7x, strong
      *  stocks keep the reference 1.0). Applied at capture enqueue and as the
      *  re-develop sheet initial value when no saved state exists. */
-    val halationScaleDefault: Float = 1f,
+    val halationScaleDefault: Float = 1f,  // beta.60: universal reference 1.0 (per-film derates removed; packs cook their own halation)
     /** Per-stock default grain amount, from published real-film granularity
      *  (Kodak Print Grain Index / RMS: Ektar <25 finest, Portra 160 RMS 8.7,
      *  Portra 400 RMS 11.3, Gold 200 PGI 44 crunchier than Portra 400,
@@ -66,7 +66,6 @@ enum class Film(
         iso = 200,
         accentArgb = 0xFFF2B134L,
         path = FilmPath.NEGATIVE_PRINT,
-        halationScaleDefault = 0.5f,
     ),
     FUJI_C200(
         profileId = "fujifilm_c200",
@@ -75,7 +74,6 @@ enum class Film(
         iso = 200,
         accentArgb = 0xFF4FAE7BL,
         path = FilmPath.NEGATIVE_PRINT,
-        halationScaleDefault = 0.5f,
     ),
     /**
      * Imagined film (spec §9), baked from the Provia 100F profile as a positive
@@ -131,7 +129,6 @@ enum class Film(
         iso = 64,
         accentArgb = 0xFFE2574CL,
         path = FilmPath.POSITIVE_SCAN,
-        halationScaleDefault = 0.2f,
     ),
     // --- Added round: the remaining filming stocks in the same pinned spektrafilm tree.
     // Paper = each profile's info.target_print (verified in data/profiles/*.json at the pin):
@@ -153,7 +150,6 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFF4A90D9L,
         path = FilmPath.NEGATIVE_PRINT,
-        halationScaleDefault = 0.5f,
     ),
     ULTRAMAX_400(
         profileId = "kodak_ultramax_400",
@@ -162,7 +158,6 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFFFF8A3DL,
         path = FilmPath.NEGATIVE_PRINT,
-        halationScaleDefault = 0.5f,
     ),
     EKTACHROME_100(
         profileId = "kodak_ektachrome_100",
