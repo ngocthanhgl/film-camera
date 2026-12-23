@@ -1468,7 +1468,7 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees, boo
         size_t i = ((size_t)y * rgb.w + x) * 3;
         const float m = std::max({rgb.px[i], rgb.px[i + 1], rgb.px[i + 2]});
         if (m <= 0.90f) continue;
-        const float k = std::clamp((m - 0.90f) / 0.10f, 0.f, 1.f) * 0.65f;
+        const float k = std::clamp((m - 0.90f) / 0.10f, 0.f, 1.f) * 0.85f;  // beta.70: was 0.65 - blown monitor whites still measured R-B 17 codes (0019/0020 pinkNW census); clipped hue is sensor-false, trend neutral harder
         const float Y = wy_[0] * rgb.px[i] + wy_[1] * rgb.px[i + 1] + wy_[2] * rgb.px[i + 2];
         for (int c = 0; c < 3; ++c) rgb.px[i + c] = rgb.px[i + c] * (1.f - k) + Y * k;
       }
