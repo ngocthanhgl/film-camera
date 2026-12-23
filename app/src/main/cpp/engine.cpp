@@ -51,6 +51,51 @@ void tetraSampleChannel(const float* table, int res, float x, float y, float z, 
   }
 }
 
+// Trilinear sampling of an imported .cube grid (beta.62): file order
+// R fastest, then G, then B -> index ((b*res)+g)*res+r. Coords are the
+// F-Log2 codes (0..1). Official Fuji cubes are sampled trilinearly, like
+// every reference player (Grain/DaVinci default trilinear for .cube).
+void trilinearCubeSample(const float* table, int res, const float co[3], float out3[3]) {
+  float p[3];
+  int base[3];
+  float fr[3];
+  for (int c = 0; c < 3; ++c) {
+    p[c] = std::clamp(co[c], 0.f, 1.f) * (res - 1);
+    base[c] = std::clamp((int)std::floor(p[c]), 0, res - 2);
+    fr[c] = p[c] - base[c];
+  }
+  for (int ch = 0; ch < 3; ++ch) {
+    float acc = 0.f;
+    for (int db = 0; db <= 1; ++db) {
+      float wb = db ? fr[2] : 1.f - fr[2];
+      for (int dg = 0; dg <= 1; ++dg) {
+        float wg = dg ? fr[1] : 1.f - fr[1];
+        for (int dr = 0; dr <= 1; ++dr) {
+          float wr = dr ? fr[0] : 1.f - fr[0];
+          int r = base[0] + dr, g = base[1] + dg, b = base[2] + db;
+          acc += wr * wg * wb * table[(((size_t)b * res + g) * res + r) * 3 + ch];
+        }
+      }
+    }
+    out3[ch] = acc;
+  }
+}
+
+// Fujifilm F-Log2 encode (F-Log2 Data Sheet Ver.1.1 constants, via Grain
+// FLog2.java): 0 -> 95/1023, 0.18 -> 400/1023. Linear segment below CUT1,
+// log10 segment above; monotone on the whole real line.
+inline float flog2Encode(float x) {
+  constexpr float kA = 5.555556f, kB = 0.064829f, kC = 0.245281f, kD = 0.384316f;
+  constexpr float kE = 8.799461f, kF = 0.092864f, kCut1 = 0.000889f;
+  return (x >= kCut1) ? (kC * std::log10(kA * x + kB) + kD) : (kE * x + kF);
+}
+
+// sRGB OETF decode (display-encoded -> linear), for imported-cube output.
+inline float srgbDecode(float enc) {
+  float c = std::max(enc, 0.f);
+  return (c <= 0.04045f) ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
 // Sample a 3D LUT in place over img. coords per channel normalized via (v-lo)/(hi-lo).
 void sampleLut(Image3& img, const std::vector<float>& table, int res,
                const float lo[3], const float hi[3]) {
@@ -827,6 +872,49 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // B exposure below applies filmEv exactly once. The LUT output is
     // display-linear ProPhoto, so the shared encode tail applies verbatim.
     const SimPack& sim = simPackRef;
+    // User-imported official Fujifilm .cube override (beta.62): if a mapped
+    // cube exists in app-private storage for THIS slot, Mode B uses the real
+    // Fuji LUT in its native F-Log2/F-Gamut domain instead of the baked
+    // log-domain LUT. No import (the common case) -> baked path bit-exact.
+    // Mapping (documented in bake/sim_sources.json _beta62_sources):
+    //   Classic Chrome slot (fujifilm_provia_100f) <- CLASSIC-CHROME
+    //   Velvia 100 <- VELVIA;  Ektachrome 100 <- PROVIA
+    //   Portra 160/400/800 + Pro 400H <- PRO-NEG.HI else PRO-NEG.STD
+    // All other slots keep their baked pack. Malformed cube -> baked.
+    std::shared_ptr<const ImportedLut> impPtr;
+    Mat3 proTo2020, srgbLinToPro;
+    bool haveImpMats = false;
+    if (!prm.importedLutDir.empty()) {
+      std::string profileId = packDir;
+      const size_t slash = profileId.find_last_of('/');
+      if (slash != std::string::npos) profileId = profileId.substr(slash + 1);
+      const char* tokens[2] = {nullptr, nullptr};
+      if (profileId == "fujifilm_provia_100f") tokens[0] = "CLASSIC-CHROME";
+      else if (profileId == "fujifilm_velvia_100") tokens[0] = "VELVIA";
+      else if (profileId == "kodak_ektachrome_100") tokens[0] = "PROVIA";
+      else if (profileId == "kodak_portra_400" || profileId == "kodak_portra_160" ||
+               profileId == "kodak_portra_800" || profileId == "fujifilm_pro_400h") {
+        tokens[0] = "PRO-NEG.HI";
+        tokens[1] = "PRO-NEG.STD";
+      }
+      for (int t = 0; t < 2 && !impPtr; ++t) {
+        if (!tokens[t]) continue;
+        impPtr = loadImportedCubeCached(prm.importedLutDir + "/" + tokens[t] + ".cube");
+        if (impPtr) {
+          std::fprintf(stderr, "filmcamera_engine: imported Fuji LUT %s for %s\n",
+                       tokens[t], profileId.c_str());
+        }
+      }
+      if (impPtr) {
+        // ProPhoto(D50) linear -> Rec.2020/F-Gamut(D65) linear (F-Log2 input),
+        // and linear sRGB (cube output, decoded) -> ProPhoto(D50) for the
+        // shared post steps + encode tail.
+        proTo2020 = mul(inverse(rgbToXyz(kRec2020Prim, kD65)),
+                        mul(bradfordAdapt(kD50, kD65), proPhotoToXyz()));
+        srgbLinToPro = inverse(proPhotoToSrgb());
+        haveImpMats = true;
+      }
+    }
     // Placement-lite opt-in (autoPrint in B; default OFF via plumbing):
     // comp-free median lift toward refLum, clamped [-0.3, +0.7] EV.
     if (prm.autoPrintExposure) {
@@ -861,7 +949,10 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // Exposure (2^(filmEv+printExpEv+anchorEv), once) + filtration/preflash
     // trims (SegC CC math), one fused loop. sceneEv is NOT compensated here
     // (already baked into the RAW exposure; placement-lite above is comp-free).
-    const float bScale = std::pow(2.f, prm.filmEv + prm.printExposureCompensationEv + sim.anchorEv);
+    // Imported cubes use absolute F-Log2 placement (18% grey -> code
+    // 400/1023), so the baked peva3 anchorEv is NOT applied on that path.
+    const float bScale = std::pow(2.f, prm.filmEv + prm.printExposureCompensationEv +
+                                       (impPtr ? 0.f : sim.anchorEv));
     const float filtM = std::pow(10.f, -prm.filtrationM * 0.006f);
     const float filtY = std::pow(10.f, -prm.filtrationY * 0.006f);
     const float preTint[3] = {1.f, std::pow(10.f, -prm.preflashM * 0.006f), std::pow(10.f, -prm.preflashY * 0.006f)};
@@ -945,19 +1036,41 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         for (int y = y0; y < y1; ++y)
           for (int x = 0; x < img.w; ++x) {
             size_t i = ((size_t)y * img.w + x) * 3;
-            float uRaw[3], uSoft[3];
-            for (int c = 0; c < 3; ++c) {
-              float lr = std::log2(std::max(img.px[i + c] / sim.refLum, 1e-10f));
-              float u = (lr - sim.logMin) / logRange;
-              uRaw[c] = u;
-              float us = (u > 0.9f) ? 0.9f + 0.1f * (1.f - std::exp(-(u - 0.9f) / 0.1f)) : u;
-              uSoft[c] = std::clamp(us, 0.f, 1.f);
-            }
             float lutOut[3];
-            tetraSampleChannel(sim.lut.data(), (int)sim.lutRes, uSoft[0], uSoft[1], uSoft[2], lutOut);
+            float identArr[3];
+            if (impPtr && haveImpMats) {
+              // Imported official Fuji cube: ProPhoto -> Rec2020/F-Gamut ->
+              // exact F-Log2 encode -> trilinear cube -> sRGB-decode ->
+              // linear sRGB -> ProPhoto. Post steps below are shared.
+              const float inPP[3] = {img.px[i], img.px[i + 1], img.px[i + 2]};
+              const auto in2020 = matVec(proTo2020, {inPP[0], inPP[1], inPP[2]});
+              float codes[3];
+              for (int c = 0; c < 3; ++c) codes[c] = std::clamp(flog2Encode(in2020[c]), 0.f, 1.f);
+              float encOut[3];
+              trilinearCubeSample(impPtr->data.data(), impPtr->res, codes, encOut);
+              const float linSrgb[3] = {srgbDecode(encOut[0]), srgbDecode(encOut[1]), srgbDecode(encOut[2])};
+              const auto outConv = matVec(srgbLinToPro, {linSrgb[0], linSrgb[1], linSrgb[2]});
+              for (int c = 0; c < 3; ++c) {
+                lutOut[c] = outConv[c];
+                identArr[c] = std::clamp(inPP[c], 0.f, 1.f);
+              }
+            } else {
+              float uRaw[3], uSoft[3];
+              for (int c = 0; c < 3; ++c) {
+                float lr = std::log2(std::max(img.px[i + c] / sim.refLum, 1e-10f));
+                float u = (lr - sim.logMin) / logRange;
+                uRaw[c] = u;
+                float us = (u > 0.9f) ? 0.9f + 0.1f * (1.f - std::exp(-(u - 0.9f) / 0.1f)) : u;
+                uSoft[c] = std::clamp(us, 0.f, 1.f);
+              }
+              tetraSampleChannel(sim.lut.data(), (int)sim.lutRes, uSoft[0], uSoft[1], uSoft[2], lutOut);
+              for (int c = 0; c < 3; ++c) {
+                identArr[c] = std::clamp(sim.refLum * std::exp2(sim.logMin + uRaw[c] * logRange), 0.f, 1.f);
+              }
+            }
             float outPP[3];
             for (int c = 0; c < 3; ++c) {
-              float ident = std::clamp(sim.refLum * std::exp2(sim.logMin + uRaw[c] * logRange), 0.f, 1.f);
+              const float ident = identArr[c];
               float v = ident + (lutOut[c] - ident) * dirMix;
               if (gamC[c] != 1.f) {
                 float vv = std::max(v, 0.f);

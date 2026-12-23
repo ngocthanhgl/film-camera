@@ -1,4 +1,64 @@
 {
+ "_beta62_sources": {
+  "fuji_official_cubes_user_import_only": {
+   "domain": "Input: F-Log2-encoded F-Gamut (Rec.2020 primaries, D65) linear-light codes 0..1. Output: BT.709/sRGB display-encoded 0..1 ('Gamut:F-Gamut to ITU-R BT.709' header). F-Log2 encode (Fujifilm F-Log2 Data Sheet Ver.1.1 via Grain FLog2.java constants): A=5.555556 B=0.064829 C=0.245281 D=0.384316 E=8.799461 F=0.092864 CUT1=0.000889 CUT2=0.100687; 0->95/1023, 0.18->400/1023 (verified in python replica vs fuji_ab patch_stats.json).",
+   "license": "FUJIFILM Corporation copyright; download terms = private/internal use, NO redistribution. Therefore: never bundled, never committed; app feature is USER import of the user's own downloaded zip into app-private storage only.",
+   "naming": "FLog2_to_<SIM>_33grid_V.x.xx.cube in 33Grid/F-Log2/; tokens seen: ACROS, ASTIA, CLASSIC-CHROME, CLASSIC-Neg., ETERNA, ETERNA-BB, FLog2-709, PRO-Neg.Std, PROVIA, REALA-ACE, Velvia, WDR-709 (+ PRO-Neg.Hi in other Fuji LUT bundles).",
+   "runtime": "If a mapped cube exists in files/imported_fuji/, Mode B encodes linear Rec.2020 with exact F-Log2 (anchorEv forced 0 in imported path), trilinear-samples the 33^3 cube, sRGB-decodes output, converts linear sRGB->ProPhoto, then runs the SAME post steps as baked Mode B (DIR vs identity, gamma, boost, fade/split, veil, BW, glow-before was in linear, digital grain, scanner/unsharp, shared encode tail). Malformed cube (C++ parse fail) -> baked fallback. No import = beta.61/62 baked packs unchanged.",
+   "slot_mapping_import": {
+    "all other slots": "no mapping -- baked pack stays (incl. kodak_gold_200)",
+    "fujifilm_provia_100f (label Classic Chrome)": "CLASSIC-CHROME",
+    "fujifilm_velvia_100": "VELVIA",
+    "kodak_ektachrome_100": "PROVIA",
+    "kodak_portra_400 / kodak_portra_160 / kodak_portra_800 / fujifilm_pro_400h": "PRO-Neg.Hi if imported else PRO-Neg.Std"
+   },
+   "source": "FUJIFILM official '3D LUT for F-Log2' download (local reference copy: GFX ETERNA 55 3D LUT v1.10 zip, sha256 febfc7050999620651ca0cf162bf8b499970ef270b4da632765b61b958cf7940; fuji_x download page https://fujifilm-x.com/global/support/download/lut/ )"
+  },
+  "gold200_recipe_crosscheck_NOT_baked": {
+   "fallback_if_hald_removed": "Revert kodak_gold_200.hald; base = Classic Chrome characterization + wbShift sidecar R+4/B-5 (not implemented -- no wbShift sidecar field exists).",
+   "source": "Ritchie Roesch Fuji X Weekly 'Kodak Gold 200' recipe (Classic Chrome base; Daylight WB R+4 B-5; DR400; Highlight -1.5, Shadow +0.5; Colour +3; Grain Strong/Small; Chrome Weak) -- settings are facts, recorded here per brief.",
+   "why_not_baked": "A license-clean real Kodak Gold 200 HaldCLUT (t3mujinpack, MIT) was found, so per brief fallback branch (recipe-over-Classic-Chrome) is superseded by the real LUT. Applying R+4/B-5 WB shifts on top of the Gold Hald would double-correct. DR400 = capture headroom note only (no runtime effect)."
+  },
+  "lolochristen_captureone": "MIT (verified), converted Lightroom->CaptureOne .costyle slider values. Same values-not-LUT class as peva3; superseded by real HaldCLUT grids for shipped cores. Not used beta.62.",
+  "note": "beta.62 (Pipeline B real-LUT upgrade) research record. Keys starting '_' are metadata: bake_sim.py/validate_sim.py skip them. Per-slot hald objects above carry the shipped-source details; per-pack PROVENANCE.txt is regenerated from them.",
+  "peva3_still_used_for": "Sidecar params of hald slots (glow/fade/split/grain/anchor from beta.61) and full bakes of non-hald slots (Classic Chrome tuned, Vision3 x4, Verita).",
+  "rejected_for_shipped_assets": [
+   "Official Fuji .cube bundled/committed: no redistribution rights (user-import only, above).",
+   "thedevmark/film-lab Gold 200 LUT: repo is MIT except this file, which is CC BY-SA 4.0 spektrafilm-derived (luts/open/ATTRIBUTION.md, SPEKTRAFILM_LICENSE.txt) -- share-alike + Mode A data contamination. REJECTED.",
+   "RawTherapee Film Simulation HaldCLUT collection: CC BY-SA 4.0. REJECTED.",
+   "bastibe/darktable-lut GPL LUTs: GPL-compatible with this GPLv3 app in principle, but MIT t3mujinpack covers the same slots; not shipped (beta.61 decision stands).",
+   "Dehancer / FilmConvert / Mastin / VSCO / RNI / Capture One commercial exports: no redistribution rights.",
+   "Stuart Sowerby / rafaelfrancisco-dev Fuji-software LUT extractions: license unclear (rafaelfrancisco-dev classic-chrome curve claims extraction from Fuji RAW FILE CONVERTER LUT pack) -- not shipped.",
+   "Any Spektrafilm pack data: Mode A contamination, forbidden by design."
+  ],
+  "t3mujinpack_haldcluts": {
+   "domain": "display-referred sRGB-encoded, 1728x1728 px = 144^3 grid, R fastest/G/B slowest (verified numerically vs repo Hald_CLUT_Identity.tif: identity sample max err 0.0036; Gold neutral diagonal monotone, black enc 0.035, white enc 0.98).",
+   "honesty_limit": "These are a published author's emulation LUTs (hand-tuned Lab curves), NOT dense scans of real film. No license-clean measured/scanned Kodak Gold 200 LUT was found anywhere (see rejected). Provenance says this plainly.",
+   "license": "MIT, Copyright (c) 2017 Joao Almeida (LICENSE.txt verified upstream 2026-12-23)",
+   "not_used_reason_other_slots": "Classic Chrome slot (fujifilm_provia_100f): t3mujinpack has no Classic Chrome file (Provia 100F is a different sim) -- slot keeps beta.61 peva3 tuned bake, and gets the OFFICIAL cube via user import. Vision3/Verita slots: no hald files upstream; keep beta.61 bakes.",
+   "repo": "https://github.com/t3mujinpack/t3mujinpack @ 0b421f3e25209ed78253d1724a29cc6255c5e7fe (master 2025-04-02)",
+   "used_slots": [
+    "fujifilm_c200",
+    "fujifilm_pro_400h",
+    "fujifilm_velvia_100",
+    "fujifilm_xtra_400",
+    "kodak_ektachrome_100",
+    "kodak_ektar_100",
+    "kodak_gold_200",
+    "kodak_kodachrome_64",
+    "kodak_portra_160",
+    "kodak_portra_400",
+    "kodak_portra_800",
+    "kodak_ultramax_400"
+   ],
+   "what": "Darktable film-emulation styles (Lab tone curves, G'MIC film_emulation-inspired) + HaldCLUT PNGs generated from them via haldcluts/create_haldcluts_from_styles.sh (darktable-cli Hald_CLUT_Identity.tif --style ... --out-ext png)."
+  },
+  "wash_fix_beta62": {
+   "diagnosis": "Device beta.61: grey dust cover. Quantified on 0006/0007 replica renders: parametric neutral midtone enc 0.65 vs film ~0.48 (+1.15 BASE_LIFT in knots); runtime fade (0.017..0.101 toward neutral 0.18 grey) lifted LUT blacks (lin 0.0004..0.0045) to enc 0.09..0.16; anchorEv stacked on BASE_LIFT (parametric) and on display-referred Halds (Portra +0.5). Classic Chrome replica: asphalt enc 168 vs official 120, sky 241 vs 204, redwall S 0.39 vs 0.50.",
+   "fix": "fadeAmount=0 all slots; toe_lift=0 + black_floor fixed -6.8 (toe slope shape kept); BASE_LIFT_STOPS 1.15->0 (single exposure term = engine anchorEv from Exposure2012); Hald slots anchorEv=0. Spline shape + HSL twists + split tints kept. Before/after patch numbers in docs/VERIFY.md beta.62 entry.",
+   "imported_path": "Unchanged (verified replica dE00 <=0.86 vs fuji_ab official renders)."
+  }
+ },
  "fujifilm_c200": {
   "attrs": {
    "Blacks2012": -10.0,
@@ -49,6 +109,16 @@
    "Whites2012": 5.0
   },
   "curves": {},
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid; PNG never shipped. Sidecar: glow/split/grain stay beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 (beta.62 wash fix -- Hald is display-referred, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 1728x1728 PNG = 144^3 (R fastest, G, B slowest; verified vs Hald_CLUT_Identity.tif); generated by author via darktable-cli identity->style (haldcluts/create_haldcluts_from_styles.sh), G'MIC-inspired Lab tone-curve style. Published author emulation LUT, not a measured film scan.",
+   "file": "t3mujinpack - Color Negative - Fuji Superia 200.png",
+   "license": "MIT (Copyright (c) 2017 Joao Almeida, LICENSE.txt upstream)",
+   "repo": "https://github.com/t3mujinpack/t3mujinpack @ 0b421f3e25209ed78253d1724a29cc6255c5e7fe",
+   "sha256": "e0bdecb34bafa298827041e36dadf8078bb7484fa27028952d8a5f492d755c42",
+   "slotNote": "Slot mapping approximation: Fujicolor C200 is Fuji's Superia-line consumer film; t3mujinpack ships 'Fuji Superia 200' (no C200-specific file). Documented approximation, peva3 C200 sidecar params retained.",
+   "url": "https://raw.githubusercontent.com/t3mujinpack/t3mujinpack/0b421f3e25209ed78253d1724a29cc6255c5e7fe/haldcluts/t3mujinpack%20-%20Color%20Negative%20-%20Fuji%20Superia%20200.png"
+  },
   "simId": "nostalgic-consumer",
   "sourceFile": "Presets/Color-Negative/Fujicolor C200.xmp",
   "tuned": false
@@ -88,6 +158,15 @@
    "Whites2012": -5.0
   },
   "curves": {},
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid; PNG never shipped. Sidecar: glow/split/grain stay beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 (beta.62 wash fix -- Hald is display-referred, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 1728x1728 PNG = 144^3 (R fastest, G, B slowest; verified vs Hald_CLUT_Identity.tif); generated by author via darktable-cli identity->style (haldcluts/create_haldcluts_from_styles.sh), G'MIC-inspired Lab tone-curve style. Published author emulation LUT, not a measured film scan.",
+   "file": "t3mujinpack - Color Negative - Fuji Pro 400H.png",
+   "license": "MIT (Copyright (c) 2017 Joao Almeida, LICENSE.txt upstream)",
+   "repo": "https://github.com/t3mujinpack/t3mujinpack @ 0b421f3e25209ed78253d1724a29cc6255c5e7fe",
+   "sha256": "ad0c45098635efacadb5772d0ab2250212306be372073e342b8af24991b296c8",
+   "url": "https://raw.githubusercontent.com/t3mujinpack/t3mujinpack/0b421f3e25209ed78253d1724a29cc6255c5e7fe/haldcluts/t3mujinpack%20-%20Color%20Negative%20-%20Fuji%20Pro%20400H.png"
+  },
   "simId": "portrait-neg-pronorm",
   "sourceFile": "Presets/Color-Negative/Fujifilm Pro 400H.xmp",
   "tuned": false
@@ -283,6 +362,15 @@
     ]
    ]
   },
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid; PNG never shipped. Sidecar: glow/split/grain stay beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 (beta.62 wash fix -- Hald is display-referred, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 1728x1728 PNG = 144^3 (R fastest, G, B slowest; verified vs Hald_CLUT_Identity.tif); generated by author via darktable-cli identity->style (haldcluts/create_haldcluts_from_styles.sh), G'MIC-inspired Lab tone-curve style. Published author emulation LUT, not a measured film scan.",
+   "file": "t3mujinpack - Color Slide - Fuji Velvia 100.png",
+   "license": "MIT (Copyright (c) 2017 Joao Almeida, LICENSE.txt upstream)",
+   "repo": "https://github.com/t3mujinpack/t3mujinpack @ 0b421f3e25209ed78253d1724a29cc6255c5e7fe",
+   "sha256": "bbeb23e0a7a899a8666b300e8bdfb948221b3f1aa1f8bd535d9a77675911c912",
+   "url": "https://raw.githubusercontent.com/t3mujinpack/t3mujinpack/0b421f3e25209ed78253d1724a29cc6255c5e7fe/haldcluts/t3mujinpack%20-%20Color%20Slide%20-%20Fuji%20Velvia%20100.png"
+  },
   "simId": "vivid-velvia-character",
   "sourceFile": "Presets/Slide/Fuji Velvia 100.xmp",
   "tuned": true
@@ -320,6 +408,16 @@
    "Vibrance": 15.0
   },
   "curves": {},
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid; PNG never shipped. Sidecar: glow/split/grain stay beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 (beta.62 wash fix -- Hald is display-referred, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 1728x1728 PNG = 144^3 (R fastest, G, B slowest; verified vs Hald_CLUT_Identity.tif); generated by author via darktable-cli identity->style (haldcluts/create_haldcluts_from_styles.sh), G'MIC-inspired Lab tone-curve style. Published author emulation LUT, not a measured film scan.",
+   "file": "t3mujinpack - Color Negative - Fuji Superia 400.png",
+   "license": "MIT (Copyright (c) 2017 Joao Almeida, LICENSE.txt upstream)",
+   "repo": "https://github.com/t3mujinpack/t3mujinpack @ 0b421f3e25209ed78253d1724a29cc6255c5e7fe",
+   "sha256": "95569521f2a08ac20e408e8fcaf6a41bf979bf1790a202507e48f27de60317f6",
+   "slotNote": "Slot mapping: Fuji Superia X-TRA 400 is the EXACT film of this slot (X-Tra 400).",
+   "url": "https://raw.githubusercontent.com/t3mujinpack/t3mujinpack/0b421f3e25209ed78253d1724a29cc6255c5e7fe/haldcluts/t3mujinpack%20-%20Color%20Negative%20-%20Fuji%20Superia%20400.png"
+  },
   "simId": "consumer-snapshot-vivid",
   "sourceFile": "Presets/Color-Negative/Fuji Superia X-TRA 400.xmp",
   "tuned": false
@@ -456,6 +554,16 @@
     ]
    ]
   },
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid; PNG never shipped. Sidecar: glow/split/grain stay beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 (beta.62 wash fix -- Hald is display-referred, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 1728x1728 PNG = 144^3 (R fastest, G, B slowest; verified vs Hald_CLUT_Identity.tif); generated by author via darktable-cli identity->style (haldcluts/create_haldcluts_from_styles.sh), G'MIC-inspired Lab tone-curve style. Published author emulation LUT, not a measured film scan.",
+   "file": "t3mujinpack - Color Slide - Kodak Ektachrome 100 G.png",
+   "license": "MIT (Copyright (c) 2017 Joao Almeida, LICENSE.txt upstream)",
+   "repo": "https://github.com/t3mujinpack/t3mujinpack @ 0b421f3e25209ed78253d1724a29cc6255c5e7fe",
+   "sha256": "91135b844f689ea09257525a2aef6a105639ceeb76b8314919fae7b97093a1ce",
+   "slotNote": "t3mujinpack ships Ektachrome 100 G/GX/VS; the plain '100 G' file is used for the E100 slot.",
+   "url": "https://raw.githubusercontent.com/t3mujinpack/t3mujinpack/0b421f3e25209ed78253d1724a29cc6255c5e7fe/haldcluts/t3mujinpack%20-%20Color%20Slide%20-%20Kodak%20Ektachrome%20100%20G.png"
+  },
   "simId": "neutral-standard-slide",
   "sourceFile": "Presets/Slide/Kodak Ektachrome E100.xmp",
   "tuned": true
@@ -509,6 +617,15 @@
    "Whites2012": 8.0
   },
   "curves": {},
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid; PNG never shipped. Sidecar: glow/split/grain stay beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 (beta.62 wash fix -- Hald is display-referred, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 1728x1728 PNG = 144^3 (R fastest, G, B slowest; verified vs Hald_CLUT_Identity.tif); generated by author via darktable-cli identity->style (haldcluts/create_haldcluts_from_styles.sh), G'MIC-inspired Lab tone-curve style. Published author emulation LUT, not a measured film scan.",
+   "file": "t3mujinpack - Color Negative - Kodak Ektar 100.png",
+   "license": "MIT (Copyright (c) 2017 Joao Almeida, LICENSE.txt upstream)",
+   "repo": "https://github.com/t3mujinpack/t3mujinpack @ 0b421f3e25209ed78253d1724a29cc6255c5e7fe",
+   "sha256": "7c9df98ea781e7164444f1dc4c4bb5f18c213b898ea6357db43b8bab0f8a2b13",
+   "url": "https://raw.githubusercontent.com/t3mujinpack/t3mujinpack/0b421f3e25209ed78253d1724a29cc6255c5e7fe/haldcluts/t3mujinpack%20-%20Color%20Negative%20-%20Kodak%20Ektar%20100.png"
+  },
   "simId": "faithful-hard-neg",
   "sourceFile": "Presets/Color-Negative/Kodak Ektar 100.xmp",
   "tuned": false
@@ -562,6 +679,16 @@
    "Whites2012": -20.0
   },
   "curves": {},
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid; PNG never shipped. Sidecar: glow/split/grain stay beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 (beta.62 wash fix -- Hald is display-referred, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 1728x1728 PNG = 144^3 (R fastest, G, B slowest; verified vs Hald_CLUT_Identity.tif); generated by author via darktable-cli identity->style (haldcluts/create_haldcluts_from_styles.sh), G'MIC-inspired Lab tone-curve style. Published author emulation LUT, not a measured film scan.",
+   "file": "t3mujinpack - Color Negative - Kodak Gold 200.png",
+   "license": "MIT (Copyright (c) 2017 Joao Almeida, LICENSE.txt upstream)",
+   "repo": "https://github.com/t3mujinpack/t3mujinpack @ 0b421f3e25209ed78253d1724a29cc6255c5e7fe",
+   "sha256": "9c826805918965d7b2cb57e1035d63fd2e6dc154ba4de523b7e99c4cd640107c",
+   "slotNote": "PRIMARY beta.62 target slot. A license-clean (MIT) published Kodak Gold 200 HaldCLUT exists upstream, so the Ritchie Roesch Fuji recipe fallback (Classic Chrome + R+4/B-5 etc.) is NOT baked here -- it is recorded under _beta62_sources.gold200_recipe_crosscheck only, to avoid double-counting a Classic Chrome base under a real Gold LUT.",
+   "url": "https://raw.githubusercontent.com/t3mujinpack/t3mujinpack/0b421f3e25209ed78253d1724a29cc6255c5e7fe/haldcluts/t3mujinpack%20-%20Color%20Negative%20-%20Kodak%20Gold%20200.png"
+  },
   "simId": "warm-consumer-neg",
   "sourceFile": "Presets/Color-Negative/Kodak Gold 200.xmp",
   "tuned": false
@@ -695,6 +822,15 @@
     ]
    ]
   },
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid; PNG never shipped. Sidecar: glow/split/grain stay beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 (beta.62 wash fix -- Hald is display-referred, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 1728x1728 PNG = 144^3 (R fastest, G, B slowest; verified vs Hald_CLUT_Identity.tif); generated by author via darktable-cli identity->style (haldcluts/create_haldcluts_from_styles.sh), G'MIC-inspired Lab tone-curve style. Published author emulation LUT, not a measured film scan.",
+   "file": "t3mujinpack - Color Slide - Kodak Kodakchrome 64.png",
+   "license": "MIT (Copyright (c) 2017 Joao Almeida, LICENSE.txt upstream)",
+   "repo": "https://github.com/t3mujinpack/t3mujinpack @ 0b421f3e25209ed78253d1724a29cc6255c5e7fe",
+   "sha256": "6f1fbabd6ca87e599b2302bddbf8488bc7ba10e01cf66695bdd3b57702a4978d",
+   "url": "https://raw.githubusercontent.com/t3mujinpack/t3mujinpack/0b421f3e25209ed78253d1724a29cc6255c5e7fe/haldcluts/t3mujinpack%20-%20Color%20Slide%20-%20Kodak%20Kodakchrome%2064.png"
+  },
   "simId": "hard-saturated-slide",
   "sourceFile": "Presets/Slide/Kodachrome 64.xmp",
   "tuned": false
@@ -746,6 +882,15 @@
    "Whites2012": -10.0
   },
   "curves": {},
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid; PNG never shipped. Sidecar: glow/split/grain stay beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 (beta.62 wash fix -- Hald is display-referred, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 1728x1728 PNG = 144^3 (R fastest, G, B slowest; verified vs Hald_CLUT_Identity.tif); generated by author via darktable-cli identity->style (haldcluts/create_haldcluts_from_styles.sh), G'MIC-inspired Lab tone-curve style. Published author emulation LUT, not a measured film scan.",
+   "file": "t3mujinpack - Color Negative - Kodak Portra 160.png",
+   "license": "MIT (Copyright (c) 2017 Joao Almeida, LICENSE.txt upstream)",
+   "repo": "https://github.com/t3mujinpack/t3mujinpack @ 0b421f3e25209ed78253d1724a29cc6255c5e7fe",
+   "sha256": "fb35245be9545b2c3681a08bea79402f28e35ae780cadef86549ffe64c933807",
+   "url": "https://raw.githubusercontent.com/t3mujinpack/t3mujinpack/0b421f3e25209ed78253d1724a29cc6255c5e7fe/haldcluts/t3mujinpack%20-%20Color%20Negative%20-%20Kodak%20Portra%20160.png"
+  },
   "simId": "portrait-neg-fine",
   "sourceFile": "Presets/Color-Negative/Kodak Portra 160.xmp",
   "tuned": false
@@ -789,6 +934,15 @@
    "Whites2012": -2.0
   },
   "curves": {},
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid; PNG never shipped. Sidecar: glow/split/grain stay beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 (beta.62 wash fix -- Hald is display-referred, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 1728x1728 PNG = 144^3 (R fastest, G, B slowest; verified vs Hald_CLUT_Identity.tif); generated by author via darktable-cli identity->style (haldcluts/create_haldcluts_from_styles.sh), G'MIC-inspired Lab tone-curve style. Published author emulation LUT, not a measured film scan.",
+   "file": "t3mujinpack - Color Negative - Kodak Portra 400.png",
+   "license": "MIT (Copyright (c) 2017 Joao Almeida, LICENSE.txt upstream)",
+   "repo": "https://github.com/t3mujinpack/t3mujinpack @ 0b421f3e25209ed78253d1724a29cc6255c5e7fe",
+   "sha256": "bdcbda2dfa510a88436c6ac1488b4b9eec73971ec8d8eefec3210b7e1179032b",
+   "url": "https://raw.githubusercontent.com/t3mujinpack/t3mujinpack/0b421f3e25209ed78253d1724a29cc6255c5e7fe/haldcluts/t3mujinpack%20-%20Color%20Negative%20-%20Kodak%20Portra%20400.png"
+  },
   "simId": "portrait-neg-soft",
   "sourceFile": "Presets/Color-Negative/Kodak Portra 400.xmp",
   "tuned": true
@@ -838,6 +992,15 @@
    "Whites2012": -15.0
   },
   "curves": {},
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid; PNG never shipped. Sidecar: glow/split/grain stay beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 (beta.62 wash fix -- Hald is display-referred, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 1728x1728 PNG = 144^3 (R fastest, G, B slowest; verified vs Hald_CLUT_Identity.tif); generated by author via darktable-cli identity->style (haldcluts/create_haldcluts_from_styles.sh), G'MIC-inspired Lab tone-curve style. Published author emulation LUT, not a measured film scan.",
+   "file": "t3mujinpack - Color Negative - Kodak Portra 800.png",
+   "license": "MIT (Copyright (c) 2017 Joao Almeida, LICENSE.txt upstream)",
+   "repo": "https://github.com/t3mujinpack/t3mujinpack @ 0b421f3e25209ed78253d1724a29cc6255c5e7fe",
+   "sha256": "0ee541a67b41fa1cd21a89d957d0705ed2632ed7f57ac499ca710aa649f96ae5",
+   "url": "https://raw.githubusercontent.com/t3mujinpack/t3mujinpack/0b421f3e25209ed78253d1724a29cc6255c5e7fe/haldcluts/t3mujinpack%20-%20Color%20Negative%20-%20Kodak%20Portra%20800.png"
+  },
   "simId": "portrait-neg-fast",
   "sourceFile": "Presets/Color-Negative/Kodak Portra 800.xmp",
   "tuned": false
@@ -896,6 +1059,15 @@
    "Whites2012": 10.0
   },
   "curves": {},
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid; PNG never shipped. Sidecar: glow/split/grain stay beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 (beta.62 wash fix -- Hald is display-referred, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 1728x1728 PNG = 144^3 (R fastest, G, B slowest; verified vs Hald_CLUT_Identity.tif); generated by author via darktable-cli identity->style (haldcluts/create_haldcluts_from_styles.sh), G'MIC-inspired Lab tone-curve style. Published author emulation LUT, not a measured film scan.",
+   "file": "t3mujinpack - Color Negative - Kodak Ultra Max 400.png",
+   "license": "MIT (Copyright (c) 2017 Joao Almeida, LICENSE.txt upstream)",
+   "repo": "https://github.com/t3mujinpack/t3mujinpack @ 0b421f3e25209ed78253d1724a29cc6255c5e7fe",
+   "sha256": "55d49f6a779ffdd2018a74f6a05e3bffee5159559a41c61f79dfef50f8b7eeba",
+   "url": "https://raw.githubusercontent.com/t3mujinpack/t3mujinpack/0b421f3e25209ed78253d1724a29cc6255c5e7fe/haldcluts/t3mujinpack%20-%20Color%20Negative%20-%20Kodak%20Ultra%20Max%20400.png"
+  },
   "simId": "consumer-snapshot",
   "sourceFile": "Presets/Color-Negative/Kodak Ultramax 400.xmp",
   "tuned": false

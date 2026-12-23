@@ -160,6 +160,8 @@ def main() -> int:
     rng = np.random.default_rng(7)
     overall_fail = 0
     for pid, entry in sorted(sources.items()):
+        if pid.startswith("_"):
+            continue
         if args.only and pid != args.only:
             continue
         d = packs_root / pid

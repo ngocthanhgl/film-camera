@@ -6,6 +6,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <sstream>
 
 namespace fc {
 namespace {
@@ -265,6 +266,77 @@ std::shared_ptr<const SimPack> loadSimPackCached(const std::string& dir) {
   auto p = std::make_shared<SimPack>();
   if (!loadSimPack(dir, *p)) return nullptr;
   cache.emplace(dir, p);
+  return p;
+}
+
+// User-imported Fujifilm .cube parse (beta.62), strict: LUT_3D_SIZE must be
+// present, DOMAIN_MIN/MAX (if present) must be 0/1, exactly res^3 data rows
+// of 3 finite floats. Any deviation -> false (baked fallback upstream).
+bool loadImportedCube(const std::string& path, ImportedLut& out) {
+  std::ifstream in(path);
+  if (!in) return false;
+  int res = 0;
+  bool sawSize = false;
+  double domMin = 0.0, domMax = 1.0;
+  std::vector<float> data;
+  std::string line;
+  while (std::getline(in, line)) {
+    // Strip comments (#...) anywhere on the line.
+    const size_t hash = line.find('#');
+    if (hash != std::string::npos) line.erase(hash);
+    std::istringstream ss(line);
+    std::string tok;
+    if (!(ss >> tok)) continue;
+    if (tok == "LUT_3D_SIZE") {
+      if (!(ss >> res) || res != 33) return false;
+      sawSize = true;
+      data.reserve((size_t)res * res * res * 3);
+      continue;
+    }
+    if (tok == "DOMAIN_MIN") {
+      if (!(ss >> domMin)) return false;
+      continue;
+    }
+    if (tok == "DOMAIN_MAX") {
+      if (!(ss >> domMax)) return false;
+      continue;
+    }
+    if (tok.rfind("LUT_", 0) == 0 || tok.rfind("TITLE", 0) == 0) continue;
+    // Data row: three floats (the first token already read).
+    float v[3];
+    if (!sawSize) return false;
+    try {
+      v[0] = std::stof(tok);
+      if (!(ss >> v[1] >> v[2])) return false;
+    } catch (...) {
+      return false;
+    }
+    std::string extra;
+    if (ss >> extra) return false;  // trailing junk on a data row
+    for (float f : v) {
+      if (!std::isfinite(f)) return false;
+    }
+    data.push_back(v[0]);
+    data.push_back(v[1]);
+    data.push_back(v[2]);
+  }
+  if (!sawSize || res != 33) return false;
+  if (domMin != 0.0 || domMax != 1.0) return false;
+  if (data.size() != (size_t)res * res * res * 3) return false;
+  out.res = res;
+  out.data = std::move(data);
+  return true;
+}
+
+std::shared_ptr<const ImportedLut> loadImportedCubeCached(const std::string& path) {
+  static std::mutex cacheMutex;
+  static std::map<std::string, std::shared_ptr<ImportedLut>> cache;
+  std::lock_guard<std::mutex> lk(cacheMutex);
+  auto it = cache.find(path);
+  if (it != cache.end()) return it->second;
+  auto p = std::make_shared<ImportedLut>();
+  if (!loadImportedCube(path, *p)) return nullptr;
+  cache.emplace(path, p);
   return p;
 }
 

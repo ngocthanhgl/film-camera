@@ -29,6 +29,8 @@ inline const Xy kD65{0.3127f, 0.3290f};
 inline const Xy kProPhotoPrim[3] = {{0.7347f, 0.2653f}, {0.1596f, 0.8404f}, {0.0366f, 0.0001f}};
 inline const Xy kSrgbPrim[3] = {{0.64f, 0.33f}, {0.30f, 0.60f}, {0.15f, 0.06f}};
 inline const Xy kP3Prim[3] = {{0.680f, 0.320f}, {0.265f, 0.690f}, {0.150f, 0.060f}};
+// ITU-R BT.2020 primaries (== Fujifilm F-Gamut primaries), D65.
+inline const Xy kRec2020Prim[3] = {{0.708f, 0.292f}, {0.170f, 0.797f}, {0.131f, 0.046f}};
 
 // XYZ(D50) -> linear ProPhoto (native D50 working space).
 inline Mat3 xyzToProPhoto() { return inverse(rgbToXyz(kProPhotoPrim, kD50)); }

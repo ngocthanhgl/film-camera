@@ -8,24 +8,32 @@ Sources (all license-clean, values extracted into bake/sim_sources.json):
   - Cross-check only (not baked): GLTR87 RawTherapee Fuji-inspired pp3
     presets (Unlicense) for Classic Chrome / Velvia character; pp3 curve
     encoding is ambiguous, so its values are consulted, not transcribed.
+  - beta.62: t3mujinpack HaldCLUTs (MIT, Joao Almeida; pinned commit in
+    HALD_PIN below) bake the COLOR CORE of 12 slots (incl. Kodak Gold 200)
+    from published files fetched+sha256-verified at bake time (never
+    shipped). See sim_sources.json "_beta62_sources" for the full research
+    record (official Fuji .cube = user-import only, rejected sources,
+    Gold 200 recipe cross-check).
 Rejected sources (see PROVENANCE.txt emitted per pack + docs/VERIFY.md
 beta.61 entry): official Fuji .cube LUTs (private use), Dehancer/
 FilmConvert exports (no redistribution), CC-BY-SA HaldCLUT collection,
 GPL darktable LUTs (app is GPLv3 so compatible in principle, but MIT/PD
 sources covered every slot -- GPL assets not shipped).
 
-Conversion (documented approximation, per design v2 section 5):
+Conversion (documented approximation, per design v2 section 5; corrected
+beta.62 for the device-reported wash -- see BASE_LIFT_STOPS/fade comments):
   Source presets are DISPLAY-referred (Lightroom sliders/curves). They are
   NOT shipped raw. Each source's values are converted into our parametric
   model (per-channel log-domain tone splines + neutral-pinned 3x3 matrix +
   luminance-banded hue/saturation/luminance twists), which is then sampled
   onto the log2 grid (33^3) -> sim_lut.f16. Runtime Mode B does log2 encode
-  -> one tetra LUT -> parametric post (fade/split/veil/BW/grain/glow are
-  runtime, sidecar-driven). Slider->parameter formulas are documented in
-  build_params() below; everything not in the source XMP (glow base, band
-  shrink factors, grain-size mapping) is a bake-authored constant, flagged
-  as such in scalars.json/PROVENANCE.txt. No Spektrafilm pack data is used
-  anywhere in this pipeline (separate runtime, separate assets).
+  -> one tetra LUT -> parametric post (split/veil/BW/grain/glow are
+  runtime, sidecar-driven; fade defaults 0 since beta.62). Slider->parameter
+  formulas are documented in build_params() below; everything not in the
+  source XMP (glow base, band shrink factors, grain-size mapping) is a
+  bake-authored constant, flagged as such in scalars.json/PROVENANCE.txt.
+  No Spektrafilm pack data is used anywhere in this pipeline (separate
+  runtime, separate assets).
 
 Outputs per slot (assets/packs_sim/<profileId>/):
   sim_lut.f16  33^3 float16 LE, index ((r*33)+g)*33+b, linear ProPhoto out
@@ -46,8 +54,12 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import struct
 import sys
+import tempfile
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -99,6 +111,80 @@ def srgb_decode(enc: np.ndarray) -> np.ndarray:
     return np.where(enc <= 0.04045, enc / 12.92, np.power((enc + 0.055) / 1.055, 2.4))
 
 
+# --- beta.62: real published HaldCLUT core (t3mujinpack, MIT) ---
+# Slots whose sim_sources entry carries a "hald" object bake their COLOR CORE
+# from that published HaldCLUT PNG (display-referred sRGB-encoded in/out,
+# 1728x1728 px = 144^3 grid, pixel order R fastest then G then B -- verified
+# against the repo's Hald_CLUT_Identity.tif, max identity error 0.0036).
+# The PNG is FETCHED at bake time from the pinned commit, sha256-verified
+# against sim_sources.json, and never committed/shipped: only the sampled
+# log-grid derivative (sim_lut.f16) + sidecar ship. Domain conversion
+# (documented): linear grid value -> sRGB encode (clip 0..1) -> trilinear
+# Hald sample -> sRGB decode -> linear LUT node. Sidecar params (glow/fade/
+# split/grain/anchor) remain the beta.61 peva3-derived values.
+HALD_PIN = "0b421f3e25209ed78253d1724a29cc6255c5e7fe"
+
+
+def _hald_cache_dir() -> Path:
+    env = os.environ.get("FILMCAMERA_HALD_CACHE")
+    d = Path(env) if env else Path(tempfile.gettempdir()) / "filmcamera_t3mujin_halds"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def fetch_hald(hald: dict) -> Path:
+    name = hald["file"]
+    dest = _hald_cache_dir() / f"{hashlib.sha256(name.encode()).hexdigest()[:12]}-{name}"
+    want = hald["sha256"].lower()
+
+    def ok(p: Path) -> bool:
+        return p.exists() and hashlib.sha256(p.read_bytes()).hexdigest() == want
+
+    if ok(dest):
+        return dest
+    url = hald["url"]
+    data = urllib.request.urlopen(url, timeout=180).read()
+    got = hashlib.sha256(data).hexdigest()
+    if got != want:
+        raise RuntimeError(f"HaldCLUT sha256 mismatch for {name}: got {got}, want {want} ({url})")
+    tmp = dest.with_suffix(".part")
+    tmp.write_bytes(data)
+    tmp.replace(dest)
+    return dest
+
+
+def load_hald_grid(path: Path) -> np.ndarray:
+    from PIL import Image
+
+    a = np.array(Image.open(path).convert("RGB")).astype(np.float64) / 255.0
+    px = a.reshape(-1, 3)
+    n = int(round(px.shape[0] ** (1.0 / 3.0)))
+    if n ** 3 != px.shape[0]:
+        raise RuntimeError(f"HaldCLUT {path} pixel count {px.shape[0]} is not a cube")
+    # file order: R fastest, then G, then B -> axes (B, G, R)
+    return px.reshape(n, n, n, 3)
+
+
+def sample_hald(grid: np.ndarray, enc_rgb: np.ndarray) -> np.ndarray:
+    """Trilinear sample of a Hald grid (B,G,R axes) at encoded coords (...,3) RGB."""
+    n = grid.shape[0]
+    rgb = np.asarray(enc_rgb, dtype=np.float64).reshape(-1, 3)
+    co = np.clip(rgb, 0.0, 1.0) * (n - 1)
+    base = np.minimum(np.floor(co).astype(int), n - 2)
+    f = co - base
+    r0, g0, b0 = base[:, 0], base[:, 1], base[:, 2]
+    tr, tg, tb = f[:, 0], f[:, 1], f[:, 2]
+    out = np.zeros_like(rgb)
+    for dr in (0, 1):
+        wr = tr if dr else 1 - tr
+        for dg in (0, 1):
+            wg = tg if dg else 1 - tg
+            for db in (0, 1):
+                wb = tb if db else 1 - tb
+                out += (wr * wg * wb)[:, None] * grid[b0 + db, g0 + dg, r0 + dr]
+    return out.reshape(np.asarray(enc_rgb).shape)
+
+
 def smoothstep(a: float, b: float, x: np.ndarray) -> np.ndarray:
     t = np.clip((x - a) / (b - a), 0.0, 1.0)
     return t * t * (3 - 2 * t)
@@ -110,8 +196,14 @@ def slider_spline_knots(A: dict) -> np.ndarray:
     shoulder_slope = float(np.clip(1.0 + A.get("Highlights2012", 0.0) / 150.0, 0.25, 1.10))
     white_off = math.log2(max(0.55, 1.0 + A.get("Whites2012", 0.0) / 100.0 * 0.25))
     toe_slope = float(np.clip(1.0 - A.get("Shadows2012", 0.0) / 300.0, 0.45, 1.30))
-    toe_lift = A.get("Shadows2012", 0.0) / 100.0 * 0.9 + A.get("Blacks2012", 0.0) / 100.0 * 0.45
-    black_floor = -6.8 + A.get("Blacks2012", 0.0) / 100.0 * 2.5
+    # beta.62 wash fix: Shadows2012/Blacks2012 are LR-display-relative lifts;
+    # converting them into an absolute toe lift + raised black floor stacked
+    # a second veil on top of the spline shape (device-verified "dust cover",
+    # beta.61). Neutralized: toe keeps only its slope (shape), no additive
+    # lift, black floor fixed at the grid bottom. Source ToneCurve knots (if
+    # any) still encode their own toe -- that path is untouched here.
+    toe_lift = 0.0
+    black_floor = -6.8
     y = np.empty_like(KNOTS_X)
     for i, x in enumerate(KNOTS_X):
         if x >= 0:
@@ -154,12 +246,18 @@ def curve_spline_knots(entry: dict) -> list[np.ndarray]:
     return out
 
 
-# LR base-render lift (stops): source presets are display-referred on top of
-# Lightroom's base render, which lifts raw midtones ~+1.15 stops vs raw
-# linear (0.18 raw -> ~0.40 display-linear). Converted splines add this lift
-# (then soft-cap), documented conversion constant -- without it Mode B
-# renders ~1+ stop darker than the source preset's intended display result.
-BASE_LIFT_STOPS = 1.15
+# beta.62 wash fix (was +1.15): the beta.61 conversion added a Lightroom
+# base-render lift (+1.15 stops: 0.18 -> ~0.40 linear) INTO the spline knots.
+# That was wrong for this engine: Mode B input is calibrated scene-linear
+# (verified: neutral 18% card renders linY 0.175-0.223), NOT Lightroom's
+# PV2012 display render, so the "lift" double-counted exposure -- measured
+# +1.1 stops on the Classic Chrome packet vs the official Fuji render of the
+# same scene (asphalt enc 168 vs 120), sky blown to 241, the device-reported
+# grey dust cover. Reconciled: TOTAL exposure shift = the single documented
+# engine-side term, anchorEv (source Exposure2012 slider, stops; 0 for Hald
+# slots whose LUT is already display-referred). BASE_LIFT_STOPS is now 0 and
+# retained only as the named constant so the before/after math is auditable.
+BASE_LIFT_STOPS = 0.0
 
 
 def _lift_cap(y: np.ndarray) -> np.ndarray:
@@ -226,8 +324,15 @@ def build_params(entry: dict, pid: str):
 
     sh_sat = A.get("ColorGradeShadowSat", 0.0)
     sh_lum = A.get("ColorGradeShadowLum", 0.0)
-    fade_amount = float(np.clip(sh_sat / 100.0 * 0.35 + max(0.0, sh_lum) / 100.0 * 0.3
-                                + max(0.0, A.get("Blacks2012", 0.0)) / 100.0 * 0.2, 0.0, 0.6))
+    # beta.62 wash fix: fade_amount was derived from ColorGrade shadow
+    # sat/lum + Blacks (0.017..0.101 across slots) and blended every pixel
+    # toward a near-neutral 0.18-luminance grey at runtime -- lifting blacks
+    # to enc 0.09..0.16 (film reference 0.03..0.05) and desaturating: the
+    # "dust cover". ColorGrade shadow sat/lum in LR are RELATIVE adjustments
+    # on an already-rendered image, not an absolute veil. Defaults to 0 now;
+    # the runtime preflash slider can still add fade interactively. Split
+    # tints below keep the ColorGrade character (multipliers ~1, no lift).
+    fade_amount = 0.0
     fade_color = grade_tint(A.get("ColorGradeShadowHue", 0.0), sh_sat) if sh_sat > 0 else [1.0, 1.0, 1.0]
     # fade color as lift target: desaturate toward its luminance for a lift tint
     fl = 0.2126 * fade_color[0] + 0.7152 * fade_color[1] + 0.0722 * fade_color[2]
@@ -261,11 +366,25 @@ def build_params(entry: dict, pid: str):
         "defaultScannerBlurUm": 0.0, "defaultVeil": 0.0,
         "shoulderStart": 0.92,
     }
+    if entry.get("hald"):
+        # beta.62: published HaldCLUT color core overrides the parametric core;
+        # sidecar params above stay peva3-derived (documented hybrid) EXCEPT
+        # anchorEv: the Hald is already display-referred (its midtone lift is
+        # baked into the LUT), so stacking the peva3 Exposure2012 anchor on
+        # top double-counted exposure (wash fix). Hald slots: anchorEv = 0.
+        P["haldGrid"] = load_hald_grid(fetch_hald(entry["hald"]))
+        P["haldFile"] = entry["hald"]["file"]
+        P["anchorEv"] = 0.0
     return P
 
 
 def eval_model(rgb: np.ndarray, P: dict) -> np.ndarray:
     """Parametric model: linear ProPhoto (...,3) -> display-linear out."""
+    if P.get("haldGrid") is not None:
+        # beta.62 Hald core: linear -> sRGB-enc -> Hald trilinear -> sRGB-dec.
+        enc = srgb_encode(np.clip(np.asarray(rgb, dtype=np.float64), 0.0, None))
+        out = sample_hald(P["haldGrid"], enc)
+        return srgb_decode(np.clip(out, 0.0, None)).reshape(np.asarray(rgb).shape)
     v = np.asarray(rgb, dtype=np.float64).reshape(-1, 3)
     stops = np.array(P["channelStops"], dtype=np.float64)
     logs = np.log2(np.maximum(v, 1e-10) / REF) + stops
@@ -361,8 +480,11 @@ def bake_slot(pid: str, entry: dict, out_root: Path):
         "matrix": P["matrix"].tolist(),
         "twistSatMean": float(P["twist_sat"].mean()),
         "sidecar": {k: (v if not isinstance(v, np.ndarray) else v.tolist())
-                    for k, v in P.items() if k not in ("knots_x", "knots_y", "twist_sat", "twist_lum", "twist_hue", "matrix")},
+                    for k, v in P.items() if k not in ("knots_x", "knots_y", "twist_sat", "twist_lum", "twist_hue", "matrix", "haldGrid", "haldFile")},
+        "coreSource": ("t3mujinpack HaldCLUT (beta.62): " + P["haldFile"]) if P.get("haldGrid") is not None else "parametric peva3 model (beta.61)",
     }
+    if entry.get("hald"):
+        scalars["hald"] = entry["hald"]
     if "fallbackNote" in entry:
         scalars["fallbackNote"] = entry["fallbackNote"]
     (d / "scalars.json").write_text(json.dumps(scalars, indent=1, sort_keys=True), encoding="utf-8")
@@ -391,6 +513,16 @@ grain-size mapping are bake-authored constants (no source equivalent);
 authored items are flagged in scalars.json. This pack contains no
 Spektrafilm data and no vendor LUT data.
 
+BETA.62 WASH CORRECTION (device report on beta.61: "grey out put, like a
+dust cover across the image"): quantified before fixing -- neutral-ramp
+midtone enc 0.65 (parametric) vs film reference ~0.48, runtime fade blending
+toward neutral 0.18 grey lifted blacks to enc 0.09..0.16, measured +1.1
+stops and redwall saturation 0.39 vs 0.50 official on the same scene.
+Removed double-counted display-referred terms: fadeAmount = 0, toe_lift = 0
+and fixed black floor (toe slope shape kept), BASE_LIFT_STOPS 1.15 -> 0
+(total exposure shift is now the single engine anchorEv; 0 on Hald slots).
+Tone spline shape and hue/sat twists from the sources are kept.
+
 DELIBERATELY NOT CONSULTED / NOT USED:
   - Official Fujifilm .cube LUTs (private-use only, no redistribution).
   - Dehancer / FilmConvert / Mastin / VSCO / RNI / Capture One commercial
@@ -408,6 +540,28 @@ not affiliated with Fujifilm. Naming/trademark counsel review pending
 """
     if "fallbackNote" in entry:
         prov += f"\nFALLBACK NOTE: {entry['fallbackNote']}\n"
+    if entry.get("hald"):
+        h = entry["hald"]
+        prov += f"""
+BAKED COLOR CORE (beta.62, real published LUT):
+  t3mujinpack HaldCLUT: {h['file']}
+  Repository: https://github.com/t3mujinpack/t3mujinpack @ {HALD_PIN}
+  File: {h['url']}
+  sha256 (verified at bake): {h['sha256']}
+  License: MIT -- Copyright (c) 2017 Joao Almeida (LICENSE.txt upstream);
+  attribution retained here and in docs/VERIFY.md beta.62.
+  What it is: the author's HaldCLUT generated by running darktable-cli on
+  Hald_CLUT_Identity.tif through his darktable Lab tone-curve style
+  (G'MIC film-emulation inspired), per haldcluts/create_haldcluts_from_styles.sh.
+  It is a published author's emulation LUT, NOT a measured film scan.
+  Domain: display-referred, sRGB-encoded in/out, 1728x1728 PNG = 144^3 grid
+  (R fastest, then G, then B; verified vs Hald_CLUT_Identity.tif).
+  Conversion: baked by sampling (linear -> sRGB encode -> trilinear Hald ->
+  sRGB decode -> linear) onto our log2 grid; the PNG itself is fetched at
+  bake time, sha256-verified, and NOT shipped. Sidecar params glow/split/
+  grain remain beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 since the
+  beta.62 wash fix (this LUT is display-referred -- no stacked lift).
+"""
     (d / "PROVENANCE.txt").write_text(prov, encoding="utf-8")
     return P
 
@@ -429,6 +583,8 @@ def grain_defaults(entry: dict, pid: str):
 def emit_kotlin_defaults(sources: dict, repo_root: Path):
     rows = []
     for pid in sources:
+        if pid.startswith("_"):
+            continue
         gs, gsz = grain_defaults(sources[pid], pid)
         rows.append(f'        "{pid}" -> Defaults({gs:.3f}f, {gsz:.3f}f)')
     body = "\n".join(rows)
@@ -465,6 +621,8 @@ def main() -> int:
     sources = json.loads((ROOT / "bake/sim_sources.json").read_text(encoding="utf-8"))
     out_root = Path(args.out)
     for pid, entry in sorted(sources.items()):
+        if pid.startswith("_"):
+            continue
         if args.only and pid != args.only:
             continue
         bake_slot(pid, entry, out_root)

@@ -52,6 +52,9 @@ struct EngineParams {
   int starFilterType = kDefaultStarFilterType;
   /** Dual-engine mode (beta.61): 0 = Spektrafilm (default, legacy path), 1 = Digital Sim. */
   int engineMode = 0;
+  /** User-imported Fujifilm .cube dir (beta.62, app-private; "" = none). Set
+   *  from filesDir by JNI. Only consulted in Digital Sim mode. */
+  std::string importedLutDir;
 };
 
 // Returns 0 ok; -1 pack missing/corrupt; -2 bad args; -4 DNG develop failed; -5 IO failed.

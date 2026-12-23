@@ -93,6 +93,7 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
   params.diffusionWarmth = fin(diffusionWarmth, 0.f);
   params.starFilterType = std::clamp((int)starFilterType, 0, 3);
   params.engineMode = modeClamped;
+  params.importedLutDir = jstr(env, assetsDir) + "/imported_fuji";  // beta.62 user LUTs (app-private)
   auto cb = [&](float f) {
     if (progressMid) {
       env->CallVoidMethod(thiz, progressMid, (jfloat)f);

@@ -113,4 +113,17 @@ struct SimPack {
 bool loadSimPack(const std::string& dir, SimPack& out);
 std::shared_ptr<const SimPack> loadSimPackCached(const std::string& dir);
 
+// User-imported official Fujifilm F-Log2 .cube (beta.62): validated at import
+// time in Kotlin (33 grid, finite values, neutral diagonal monotonic), parsed
+// strictly here too (fail -> caller falls back to the baked pack, never a
+// silent wrong render). File order is .cube standard: R fastest, then G, B.
+// Stored in app-private files/imported_fuji/<TOKEN>.cube -- NEVER in the APK.
+struct ImportedLut {
+  int res = 0;
+  std::vector<float> data;  // res^3 x3, index ((b*res)+g)*res+r
+};
+
+bool loadImportedCube(const std::string& path, ImportedLut& out);
+std::shared_ptr<const ImportedLut> loadImportedCubeCached(const std::string& path);
+
 }  // namespace fc

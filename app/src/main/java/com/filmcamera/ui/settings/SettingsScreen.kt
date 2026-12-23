@@ -21,11 +21,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,6 +82,28 @@ fun SettingsScreen(onBack: () -> Unit, onGridChanged: (GridType) -> Unit = {}) {
     var grid by remember { mutableStateOf(Prefs.grid) }
     var showLicenses by remember { mutableStateOf(false) }
     var showGridPicker by remember { mutableStateOf(false) }
+    // beta.62: user-imported official Fujifilm F-Log2 LUTs (app-private only).
+    var fujiCount by remember { mutableStateOf(com.filmcamera.engine.FujiLutImport.importedTokens(context).size) }
+    var fujiStatus by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val fujiLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val result = runCatching { com.filmcamera.engine.FujiLutImport.importFromUri(context, uri) }
+                fujiCount = com.filmcamera.engine.FujiLutImport.importedTokens(context).size
+                fujiStatus = result.fold(
+                    onSuccess = { r ->
+                        if (r.imported.isEmpty())
+                            "No valid Fujifilm F-Log2 33-point LUTs in that file" +
+                                if (r.rejected.isNotEmpty()) " (rejected: ${r.rejected.take(3).joinToString()})" else ""
+                        else "Imported: ${r.imported.joinToString()}" +
+                            if (r.rejected.isNotEmpty()) " (rejected ${r.rejected.size})" else ""
+                    },
+                    onFailure = { "Import failed: ${it.message ?: "unreadable file"}" },
+                )
+            }
+        }
+    }
     val version = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
     }
@@ -145,6 +171,28 @@ fun SettingsScreen(onBack: () -> Unit, onGridChanged: (GridType) -> Unit = {}) {
                     reduceMotion = reduceMotion, hapticsOn = Prefs.haptics, onTick = { tick() },
                 ) { exportDng = it; Prefs.exportDng = it }
                 IosFooter("Also copies the RAW next to the photo so you can share or calibrate from it")
+            }
+
+            IosGroup("Digital sim", displayFont) {
+                IosChevronRow(
+                    label = "Import Fujifilm LUTs",
+                    value = if (fujiCount > 0) "$fujiCount imported" else "None",
+                ) {
+                    fujiLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                }
+                IosFooter("Official Fujifilm F-Log2 33-point LUT zip (your own download from Fujifilm). Imported LUTs stay on this device (never in the app) and override the baked sims for matching films; without them the baked looks are used.")
+                if (fujiStatus.isNotEmpty()) {
+                    IosSeparator()
+                    IosFooter(fujiStatus)
+                }
+                if (fujiCount > 0) {
+                    IosSeparator()
+                    IosChevronRow(label = "Remove imported Fujifilm LUTs", value = null) {
+                        com.filmcamera.engine.FujiLutImport.clear(context)
+                        fujiCount = 0
+                        fujiStatus = "Imported Fujifilm LUTs removed; baked sims in use"
+                    }
+                }
             }
 
             IosGroup(stringResource(R.string.camera_section), displayFont) {
