@@ -118,8 +118,6 @@ data class DevelopRequest(
      */
     val sceneEvCompensationEv: Float = 0f,
     val outputFile: File,
-    /** 16-bit PNG instead of JPEG (§10). */
-    val png16: Boolean = false,
 )
 
 data class DevelopResult(

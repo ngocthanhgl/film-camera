@@ -34,9 +34,6 @@ object Prefs {
         var gamut: Int  // 0=sRGB, 1=Display P3
             get() = runCatching { sp.getInt("gamut", 0) }.getOrDefault(0).coerceIn(0, 1)
             set(v) = sp.edit().putInt("gamut", v.coerceIn(0, 1)).apply()
-        var outputPng16: Boolean
-            get() = runCatching { sp.getBoolean("output_png16", false) }.getOrDefault(false)
-            set(v) = sp.edit().putBoolean("output_png16", v).apply()
         // Dual-engine mode (beta.61), session-independent: never cleared by clearSessionState.
         var engineMode: com.filmcamera.engine.EngineMode
             get() = runCatching {
@@ -99,9 +96,6 @@ object Prefs {
     var gamut: Int
         get() = prefsCached.gamut
         set(v) { prefsCached.gamut = v }
-    var outputPng16: Boolean
-        get() = prefsCached.outputPng16
-        set(v) { prefsCached.outputPng16 = v }
     var engineMode: com.filmcamera.engine.EngineMode
         get() = prefsCached.engineMode
         set(v) { prefsCached.engineMode = v }

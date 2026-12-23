@@ -30,7 +30,7 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
     jstring dngPath, jstring outputPath,
     jstring profileId, jstring paperProfileId,
     jfloat filmEv, jfloat appliedAeBiasEv, jfloat kDevice,
-    jint gamut, jboolean png16, jstring assetsDir, jint rotationDegrees, jfloat sceneEv,
+    jint gamut, jstring assetsDir, jint rotationDegrees, jfloat sceneEv,
     jfloat halationScale, jfloat grainScale, jfloat bloomScale, jfloat caScale,
     jboolean autoPrintExposure, jfloat printExposureCompensationEv,
     jfloat scatterScale, jfloat halationSize, jfloat boostScale, jfloat grainSize,
@@ -43,7 +43,6 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
     jint starFilterType, jint engineMode) {
   (void)paperProfileId;  // pack selection is by film profile dir; paper encoded in pack choice
   if (!dngPath || !outputPath || !profileId || !assetsDir) return -2;
-  // png16 handled in engine encode tail (film path; neutral ignores).
   const int modeClamped = std::clamp((int)engineMode, 0, 1);
   std::string packDir = jstr(env, assetsDir) + (modeClamped == 1 ? "/packs_sim/" : "/packs/") + jstr(env, profileId);
   // Progress callback via thiz.onNativeProgress(float) — best effort.
@@ -82,7 +81,6 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
   params.printGammaB = fin(printGammaB, 1.f);
   params.lensBlurUm = fin(lensBlurUm, 0.f);
   params.scannerBlurUm = fin(scannerBlurUm, 6.f);
-  params.png16 = png16 != JNI_FALSE;
   params.viewGlare = fin(viewGlare, fc::kDefaultViewGlare);
   params.preflashExposure = fin(preflashExposure, 0.f);
   params.preflashM = fin(preflashM, 0.f);

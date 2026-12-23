@@ -9,8 +9,7 @@ add_library(filmcamera_engine SHARED
     dng.cpp
     color.cpp
     spatial.cpp
-    grain.cpp
-    png_encode.cpp)
+    grain.cpp)
 
 find_library(log-lib log)
 target_link_libraries(filmcamera_engine ${log-lib} z)

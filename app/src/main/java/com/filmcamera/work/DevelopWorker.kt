@@ -100,7 +100,6 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         // Re-develop updates the current photo in place through this URI; capture
         // jobs and legacy records leave it blank and insert a new photo.
         val targetUri = inputData.getString(KEY_TARGET_URI)?.takeIf { it.isNotBlank() }
-        val png16 = inputData.getBoolean(KEY_PNG16, false)
         val engineMode = com.filmcamera.engine.EngineMode.entries
             .getOrElse(inputData.getInt(KEY_ENGINE_MODE, 0).coerceIn(0, 1)) { com.filmcamera.engine.EngineMode.SPEKTRAFILM }
         val jobKey = inputData.getString(KEY_JOB_KEY) ?: "$dngPath|$frame|${System.nanoTime()}"
@@ -162,7 +161,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                         starFilterType = starFilterType,
                         paperProfileId = paperProfileId,
                         targetUri = targetUri ?: "",
-                        png16 = png16,
+                        png16 = false,  // legacy FailedJob field kept for JSON compat; JPEG-only since beta.62
                         engineMode = engineMode.name,
                     ),
                 )
@@ -246,7 +245,6 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                                 appliedAeBiasEv = appliedBias,
                                 sceneEvCompensationEv = sceneEv,
                                 outputFile = tmpRgb,
-                                png16 = png16,
                             )
                         )
                     }
@@ -262,7 +260,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 val frameFromFile = Regex("frame_(\\d+)\\.dng$").find(dngPath)?.groupValues?.get(1)?.toIntOrNull()
                 val frameNo = if (isRedevelop) frame else (frameFromFile ?: frame)
                 val base = "FC_${film.label.replace(" ", "")}_" + "%04d".format(java.util.Locale.US, frameNo)
-                val displayName = if (png16) "$base.png" else "$base.jpg"
+                val displayName = "$base.jpg"
                 val sidecar = runCatching { org.json.JSONObject(File(dngPath.replace(".dng", ".json")).readText()) }.getOrNull()
 
                 // Beta.38: metering outcome breadcrumb (sidecars are internal-only
@@ -301,8 +299,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                             .takeIf { it.isFinite() && it > 0f && it < 100f } ?: 1f,
                         evCompensationEv = sceneEv,
                         replaceUri = if (isRedevelop && targetUri != null) Uri.parse(targetUri) else null,
-                        preEncoded = true,  // native engine writes final encoded file (JPEG 4:4:4 or PNG16); neutral compare never reaches here
-                        png16 = png16,
+                        preEncoded = true,  // native engine writes final encoded JPEG; neutral compare never reaches here
                     )
                 }
                 Prefs.init(applicationContext)
@@ -406,7 +403,6 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         const val KEY_ENGINE_MODE = "engine_mode"
         const val KEY_PAPER_PROFILE = "paper_profile"
         const val KEY_TARGET_URI = "target_uri"
-        const val KEY_PNG16 = "png16"
         const val KEY_JOB_KEY = "job_key"
         const val KEY_EXPORT_INFO = "export_info"
         const val NOTIFICATION_ID = 1001
@@ -431,7 +427,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 ?.removePrefix("frame:")
                 ?.toIntOrNull()
 
-        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = -1f, grainScale: Float = -1f, bloomScale: Float = 0f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = -1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = -1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = -1f, printGammaR: Float = -1f, printGammaG: Float = -1f, printGammaB: Float = -1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = -1f, viewGlare: Float = DEFAULT_VIEW_GLARE, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, starFilterType: Int = DEFAULT_STAR_FILTER_TYPE, paperProfileId: String = "", targetUri: String? = null, png16: Boolean = false, engineMode: Int = 0) {
+        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = -1f, grainScale: Float = -1f, bloomScale: Float = 0f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = -1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = -1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = -1f, printGammaR: Float = -1f, printGammaG: Float = -1f, printGammaB: Float = -1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = -1f, viewGlare: Float = DEFAULT_VIEW_GLARE, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, starFilterType: Int = DEFAULT_STAR_FILTER_TYPE, paperProfileId: String = "", targetUri: String? = null, engineMode: Int = 0) {
             // Per-film halation default (weak-AH stocks 0.5, strong stocks 1.0);
             // sentinel -1 = use the selected film's default. Explicit values pass through.
             val halationScaleEff = if (halationScale < 0f) film.halationScaleDefault else halationScale
@@ -497,7 +493,6 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 KEY_STAR_FILTER_TYPE to starFilterType.coerceIn(0, 3),
                 KEY_PAPER_PROFILE to paperProfileId,
                 KEY_TARGET_URI to (targetUri ?: ""),
-                KEY_PNG16 to png16,
                 KEY_JOB_KEY to jobKey,
             )
             val req = OneTimeWorkRequestBuilder<DevelopWorker>()

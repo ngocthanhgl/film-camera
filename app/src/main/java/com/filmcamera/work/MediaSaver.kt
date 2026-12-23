@@ -192,9 +192,8 @@ object MediaSaver {
         jpegQuality: Int = 95,
         replaceUri: Uri? = null,
         // True when rgbFile is already a final JPEG (native libjpeg-turbo
-        // 4:4:4 encode, beta.51 C4b): stage-copy it instead of FCIMG1+Skia.
+        // encode, beta.51 C4b): stage-copy it instead of FCIMG1+Skia.
         preEncoded: Boolean = false,
-        png16: Boolean = false,
     ): Uri {
         // Encode + tag in a real temp file, THEN copy into MediaStore. The previous
         // implementation tagged the JPEG through a ContentResolver "rw" file descriptor
@@ -202,7 +201,7 @@ object MediaSaver {
         // fd every saved photo ended up with NO EXIF at all — which broke Roll grouping
         // (film label lives in ImageDescription), the viewer's metadata card and any
         // external tooling. File-based ExifInterface.saveAttributes() is reliable.
-        val staged = File(context.cacheDir, "exif_${System.nanoTime()}.${if (png16) "png" else "jpg"}")
+        val staged = File(context.cacheDir, "exif_${System.nanoTime()}.jpg")
         val outW: Int
         val outH: Int
         try {
@@ -275,7 +274,7 @@ object MediaSaver {
 
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-                put(MediaStore.Images.Media.MIME_TYPE, if (png16) "image/png" else "image/jpeg")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
                 put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_DCIM + "/FilmCamera")
                 put(MediaStore.Images.Media.DATE_TAKEN, epochMs)
                 if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Images.Media.IS_PENDING, 1)
