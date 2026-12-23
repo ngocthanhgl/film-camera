@@ -609,18 +609,19 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
     }
     return 1.0f;
   }
-  // Depth-preserving curve: mid-tones (p10..p90) keep slope 1.0 so the frame
-  // does NOT go flat/artificial; only the deep toe is opened mildly and the
-  // shoulder above p90 is mapped onto the stock's own bright roll-off anchors.
+  // Toe-anchored lift (beta.63 T1, sim-validated on 0120/0005): only the toe
+  // construction (k=0..4, quantiles p0.5/p2/p5/p10/p25) changes vs beta.58 S1.
+  // ky[k] = kx[k] + frac[k]*g with frac = [0, .10, .25, .60, .90]: the deepest
+  // shadows keep their placed depth (first-release mood) while the indoor
+  // lift progressively engages toward p25/mid-tones. ky[5..7] still take the
+  // full g; g<=0 branch unchanged (all shift by g). Fractions ascend with kx,
+  // so order is preserved (monotone fixups below remain a safety net only).
   if (g > 0.0) {
-    ky[3] = kx[3] + g;
-    ky[2] = ky[3] + 0.85 * (kx[2] - kx[3]);
-    ky[1] = ky[3] + 0.95 * (kx[1] - kx[3]);
-    ky[0] = ky[3] + 1.05 * (kx[0] - kx[3]);
+    static constexpr double kToeFrac[5] = {0.0, 0.10, 0.25, 0.60, 0.90};
+    for (int k = 0; k <= 4; ++k) ky[k] = kx[k] + kToeFrac[k] * g;
   } else {
-    for (int k = 0; k <= 3; ++k) ky[k] = kx[k] + g;
+    for (int k = 0; k <= 4; ++k) ky[k] = kx[k] + g;
   }
-  ky[4] = kx[4] + g;
   ky[5] = y50t;
   ky[6] = kx[6] + g;
   ky[7] = kx[7] + g;
@@ -1361,13 +1362,16 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
 
   if (!pack.positive) {
     // Fused SegC (beta.34): LUT-B -> print exposure/filtration/preflash ->
-    // paper curves -> LUT-C -> B/W correction -> veil -> shadow R-lift in ONE
-    // per-pixel loop (was 6 full-image passes). Every stage keeps its exact
-    // float ops in the original order (pow/log10, tetra sampling, B/W clip
-    // math, veil add, then R-lift on the post-veil pixel), so results match
-    // the multi-pass version bit-for-bit modulo the paper table (≤1 level
-    // class, self-checked at pack load). Halation/scanner spatial stages
-    // remain outside, as before.
+    // paper curves -> LUT-C -> B/W correction -> veil in ONE per-pixel loop
+    // (was 6 full-image passes). Every stage keeps its exact float ops in the
+    // original order (pow/log10, tetra sampling, B/W clip math, veil add), so
+    // results match the multi-pass version bit-for-bit modulo the paper table
+    // (≤1 level class, self-checked at pack load). Halation/scanner spatial
+    // stages remain outside, as before. (The beta.33 post-pack shadow mask
+    // was stripped in beta.57's fidelity pass and is gone for good,
+    // beta.63: our layer is RAW-domain only -- no post-pack colour touches
+    // beyond reference stages: B/W correction (pack scalars), scanner veil,
+    // scanner optics, gamut/CCTF output transform.)
     float loB[3] = {pack.f[2], pack.f[3], pack.f[4]};
     float hiB[3] = {pack.f[5], pack.f[6], pack.f[7]};
     float loC[3] = {pack.f[8], pack.f[9], pack.f[10]};
