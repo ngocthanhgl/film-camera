@@ -278,6 +278,362 @@ void applyHalation(Image3& img, float pixelSizeUm, const Pack& p, float halation
   }
 }
 
+// --- Scene-HDR placement (restored beta.58 S1 from beta.41, adapted) ---
+// Adaptations vs beta.41: calib print mul is the RUNTIME RELATIVE mul
+// (pf(sceneEv)/pf(0)*2^printComp, never absolute pf(0)); comp-free
+// quantiles (beta.46 logic in applySceneHdrBalance below); S1 shoulder
+// pins/caps/slope-cap. filmEv stays frozen at 0 in the ramp (ADJ-1).
+
+// Shape-preserving cubic Hermite (PCHIP) evaluation, used by the automatic
+// scene HDR curve below (monotone anchors in log2 luminance).
+double pchipEval(const double* x, const double* y, const double* m, int n, double t) {
+  if (t <= x[0]) return t + (y[0] - x[0]);  // continuous through deepest blacks
+  if (t >= x[n - 1]) return y[n - 1];
+  int lo = 0, hi = n - 1;
+  while (hi - lo > 1) {
+    int mid = (lo + hi) / 2;
+    if (x[mid] <= t) lo = mid; else hi = mid;
+  }
+  const double h = x[lo + 1] - x[lo];
+  const double s = (t - x[lo]) / h;
+  const double s2 = s * s, s3 = s2 * s;
+  return (2.0 * s3 - 3.0 * s2 + 1.0) * y[lo] +
+         (s3 - 2.0 * s2 + s) * h * m[lo] +
+         (-2.0 * s3 + 3.0 * s2) * y[lo + 1] +
+         (s3 - s2) * h * m[lo + 1];
+}
+
+void pchipSlopes(const double* x, const double* y, double* m, int n) {
+  double h[10], d[10];
+  for (int i = 0; i < n - 1; ++i) {
+    h[i] = x[i + 1] - x[i];
+    d[i] = (y[i + 1] - y[i]) / h[i];
+  }
+  m[0] = m[n - 1] = 0.0;
+  for (int i = 1; i < n - 1; ++i) {
+    if (d[i - 1] * d[i] <= 0.0) {
+      m[i] = 0.0;
+    } else {
+      const double w1 = 2.0 * h[i] + h[i - 1], w2 = h[i] + 2.0 * h[i - 1];
+      m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
+    }
+  }
+  auto endSlope = [](double h0, double h1, double d0, double d1) {
+    double s = ((2.0 * h0 + h1) * d0 - h0 * d1) / (h0 + h1);
+    if (s * d0 <= 0.0) return 0.0;
+    if (d0 * d1 <= 0.0 && std::fabs(s) > 3.0 * std::fabs(d0)) s = 3.0 * d0;
+    return s;
+  };
+  m[0] = endSlope(h[0], h[1], d[0], d[1]);
+  m[n - 1] = endSlope(h[n - 2], h[n - 3], d[n - 2], d[n - 3]);
+}
+
+// ---------------------------------------------------------------------------
+// Scene-referred automatic HDR balance (normal negative develops with Auto
+// print exposure ON). Deliberately placed BEFORE the film simulation: it only
+// remaps scene luminance (each pixel's linear ProPhoto RGB is scaled by one
+// luminance ratio, so chroma is untouched) and the film pack then supplies all
+// colour/contrast character. Target look: open, lifted shadows/ground and a
+// long highlight roll-off with no paper-white sky plateau, while low-key/night
+// frames stay dark instead of becoming daylight. (Tone targets only - no
+// reference image's colour is used anywhere; validation is on app RAW DNGs.)
+//
+// Calibration is per pack, not hard-coded: a neutral gray ramp is pushed
+// through this pack's own film+print response (LUT-A -> film curves_0 -> LUT-B
+// -> baseline print factor at EV 0 -> paper curves -> LUT-C -> B/W correction,
+// at the reference develop exposure filmEv=+1) and inverted. That yields the
+// pre-filmEv scene values which place the mid-tone at the lab-print target
+// (median -> 0.22 linear). Highlight anchors follow THIS STOCK'S OWN paper
+// white, but stay BRIGHT (filmic whites, not a dull grey ceiling) and are
+// reached with a soft shoulder rather than by compressing the upper mid-tones:
+//   p98  -> 1.25 stops below white, output clamped to 0.68..0.82 linear
+//   p99.5 -> 0.75 stops below white, output clamped to 0.76..0.87 linear
+//   glint tail -> paper white (glints keep a white-hot core)
+// Different stocks keep different roll-off levels and shoulder shapes, and
+// halation/bloom stays entirely pack-defined.
+// The frame's own log2-luminance percentiles then place its median at S50
+// (identity for an already-balanced frame) while p10..p90 KEEP slope 1.0, so
+// mid-tone contrast and depth are preserved (the earlier global compression
+// looked artificial/flat). Only the deep toe is opened mildly (p5 x0.85,
+// p2 x0.95) and the shoulder above p90 is mapped onto the per-stock bright
+// anchors below. Lift is capped at +2.6 EV and reduced up to 60% on low-key
+// frames (un-HDR print's brightest 0.5% below 0.22 linear).
+//
+// Because this runs before filmEv, the user's re-develop rescue EV and the
+// manual Print exposure trim still act afterwards exactly as before.
+//
+// Returns the star-filter white scale: the print luminance of the rolled-off
+// glint ceiling relative to the usual 0.889 paper white, so glint detection
+// still fires on rolled-off highlights instead of silently never triggering.
+
+struct SceneHdrCalib {
+  std::vector<double> x, y;  // log2 pre-filmEv neutral scene gray -> print Y
+  double s50 = 0, s98 = 0, s995 = 0, stail = 0, whiteY = 0;
+  bool ok = false;
+  double yAt(double logScene) const {
+    if (x.empty()) return 0.0;
+    if (logScene <= x[0]) return y[0];
+    for (size_t i = 1; i < x.size(); ++i) {
+      if (x[i] >= logScene) {
+        const double t = std::clamp((logScene - x[i - 1]) / (x[i] - x[i - 1] + 1e-12), 0.0, 1.0);
+        return y[i - 1] + t * (y[i] - y[i - 1]);
+      }
+    }
+    return y.back();
+  }
+  double sceneForY(double target) const {
+    if (target <= y[0]) return x[0];
+    for (size_t i = 1; i < y.size(); ++i) {
+      if (y[i] >= target) {
+        const double y0 = std::max(y[i - 1], 1e-9), y1 = std::max(y[i], 1e-9);
+        const double t = std::clamp((std::log2(target) - std::log2(y0)) /
+                                    (std::log2(y1) - std::log2(y0) + 1e-12), 0.0, 1.0);
+        return x[i - 1] + t * (x[i] - x[i - 1]);
+      }
+    }
+    return x.back();
+  }
+};
+
+SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float calibEv, float calibMul) {
+  SceneHdrCalib c;
+  constexpr int N = 1024;
+  Image3 ramp(N, 1);
+  c.x.resize(N);
+  c.y.resize(N);
+  for (int i = 0; i < N; ++i) {
+    const double ls = -14.0 + 17.0 * (double)i / (double)(N - 1);
+    c.x[i] = ls;
+    const float v = (float)std::exp2(ls) * std::pow(2.f, calibEv);  // calibEv frozen at baseline 0 (ADJ-1): runtime filmEv acts only via post-placement filmScale, so rescue EV moves p50
+    ramp.px[3 * i] = v;
+    ramp.px[3 * i + 1] = v;
+    ramp.px[3 * i + 2] = v;
+  }
+  for (float& v : ramp.px) v = std::log10(std::max(v, 1e-10f));
+  float loA[3] = {pack.f[0], pack.f[0], pack.f[0]};
+  float hiA[3] = {pack.f[1], pack.f[1], pack.f[1]};
+  sampleLut(ramp, pack.lutA, (int)pack.resA, loA, hiA);
+  if (pack.filmingFactor != 1.0f)
+    for (float& v : ramp.px) v *= pack.filmingFactor;
+  for (float& v : ramp.px) v = std::log10(std::max(v, 0.f) + 1e-10f);
+  // DIR couplers (pointwise form; diffusion_size == 0 on Gold 200 and the blur
+  // is irrelevant for a neutral calibration ramp). Same donor->receiver matrix
+  // and final-vs-DIR-precorrected curve split as the real film stage: density
+  // for the correction uses filmCurves, then logE -= M*sil before filmCurves0.
+  if (pack.f[23] > 0.5f && dirAmount > 0.f) {
+    const std::vector<float> logF = ramp.px;
+    Image3 dFinal = ramp;
+    interpCurvesInPlace(dFinal, pack.filmCurves, nullptr, &pack.filmTab);
+    const float da = std::clamp(dirAmount, 0.f, 1.f);
+    for (int i = 0; i < N; ++i) {
+      const size_t j = (size_t)i * 3;
+      float sil[3] = {dFinal.px[j], dFinal.px[j + 1], dFinal.px[j + 2]};  // negative path
+      for (int m = 0; m < 3; ++m) {
+        float corr = 0.f;
+        for (int k = 0; k < 3; ++k) corr += sil[k] * (pack.f[14 + k * 3 + m] * da);
+        ramp.px[j + m] = logF[j + m] - corr;
+      }
+    }
+  }
+  interpCurvesInPlace(ramp, pack.filmCurves0, nullptr, &pack.film0Tab);
+  float loB[3] = {pack.f[2], pack.f[3], pack.f[4]};
+  float hiB[3] = {pack.f[5], pack.f[6], pack.f[7]};
+  sampleLut(ramp, pack.lutB, (int)pack.resBC, loB, hiB);
+  const float mul = calibMul;  // beta.58 S1: runtime RELATIVE print mul (pf(sceneEv)/pf(0)*2^printComp), never absolute pf(0)
+  for (float& v : ramp.px) {
+    const float raw = std::pow(10.f, v) * mul;
+    v = std::log10(std::max(raw, 0.f) + 1e-10f);
+  }
+  interpCurvesInPlace(ramp, pack.paperCurves, nullptr, &pack.paperTab);
+  float loC[3] = {pack.f[8], pack.f[9], pack.f[10]};
+  float hiC[3] = {pack.f[11], pack.f[12], pack.f[13]};
+  sampleLut(ramp, pack.lutC, (int)pack.resBC, loC, hiC);
+  Mat3 pp2xyz = proPhotoToXyz();
+  const float wy0 = pp2xyz[1][0], wy1 = pp2xyz[1][1], wy2 = pp2xyz[1][2];
+  for (int i = 0; i < N; ++i) {
+    double Y = wy0 * ramp.px[3 * i] + wy1 * ramp.px[3 * i + 1] + wy2 * ramp.px[3 * i + 2];
+    if (pack.f[72] > 0.5f) Y = std::clamp(pack.f[73] * (float)Y + pack.f[74], 0.f, 1.f);
+    c.y[i] = Y;
+  }
+  c.s50 = std::exp2(c.sceneForY(0.22));
+  // Per-stock shoulder anchors (stops below this pack's own paper white),
+  // clamped to a usable band; see the design comment above.
+  c.whiteY = c.y.back();
+  const double sWhite = std::exp2(c.sceneForY(c.whiteY * 0.999));
+  auto band = [&](double stops, double lo, double hi) {
+    return std::clamp(c.yAt(std::log2(sWhite) - stops), lo, hi);
+  };
+  const double y98 = band(1.25, 0.68, 0.82);
+  const double y995 = std::max(band(0.75, 0.76, 0.87), y98 + 0.02);
+  c.s98 = std::exp2(c.sceneForY(y98));
+  c.s995 = std::exp2(c.sceneForY(y995));
+  c.stail = std::exp2(c.sceneForY(c.whiteY));  // glints keep a white-hot core
+  c.ok = std::isfinite(c.s50) && std::isfinite(c.s98) && c.s50 > 0.0 && c.s98 > c.s50 && c.stail > c.s98;
+  return c;
+}
+
+// postScale (beta.34 fusion): the caller's filmScale (2^filmEv) is folded into
+// the placement apply loop with identical float rounding (intermediate float
+// store per channel, then float multiply), saving one full-image pass.
+// *appliedPost reports whether postScale was consumed here (false on the
+// early-return paths, where the caller applies filmScale itself as before).
+float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float postScale = 1.f, bool* appliedPost = nullptr, float sceneEv = 0.f, float calibMul = 1.f) {
+  if (appliedPost) *appliedPost = false;
+  if (img.w < 8 || img.h < 8) return 1.0f;
+  // ADJ-1: calib EV frozen at the DEFAULT_DEVELOP_EV baseline (0.0f), separate
+  // from runtime filmEv (applied post-placement via filmScale in developFilm),
+  // so re-develop rescue EV (+1/+2) actually moves p50 instead of being cancelled.
+  const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount, 0.0f, calibMul);
+  if (!calib.ok) return 1.0f;
+  const size_t npix = (size_t)img.w * img.h;
+  const int step = (int)std::max(1.0, std::ceil(std::sqrt((double)npix / 262144.0)));
+  std::vector<float> lum;
+  lum.reserve((size_t)((img.w + step - 1) / step) * (size_t)((img.h + step - 1) / step));
+  for (int y = 0; y < img.h; y += step) {
+    for (int x = 0; x < img.w; x += step) {
+      const size_t i = ((size_t)y * img.w + x) * 3;
+      const float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+      if (Y > 1e-5f) lum.push_back(Y);  // skip pure-black sensor borders
+    }
+  }
+  if (lum.size() < 64) return 1.0f;
+  std::sort(lum.begin(), lum.end());
+  auto quantile = [&](double p) {
+    const double pos = p * 0.01 * (double)(lum.size() - 1);
+    const size_t lo = (size_t)std::floor(pos);
+    const size_t hi = std::min(lo + 1, lum.size() - 1);
+    const double f = pos - (double)lo;
+    return (double)lum[lo] * (1.0 - f) + (double)lum[hi] * f;
+  };
+  static constexpr double kQ[10] = {0.5, 2.0, 5.0, 10.0, 25.0, 50.0, 75.0, 90.0, 98.0, 99.5};
+  double kx[11], ky[11], km[11];
+  double v50 = 0.0;
+  for (int k = 0; k < 10; ++k) {
+    const double v = std::max(quantile(kQ[k]), 1e-7);
+    kx[k] = std::log2(v);
+    if (k == 5) v50 = v;
+  }
+  // Comp-free quantiles (beta.46 logic ported in beta.58): the wheel comp is
+  // already baked into the RAW exposure; placement measures the comp-free
+  // scene (kx shifted by -sceneEv, lift/lowkey on v50cf) and the apply loop
+  // re-scales by 2^compFree, so the wheel still reaches the film unchanged
+  // and acts only via the relative print factor. No-op at wheel 0.
+  const double compFree = (double)sceneEv;
+  const double v50cf = v50 * std::exp2(-compFree);
+  if (compFree != 0.0) for (int k = 0; k < 10; ++k) kx[k] -= compFree;
+  auto sstep = [](double a, double b, double v) {
+    const double t = std::clamp((v - a) / (b - a), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+  };
+  const double liftNeed = std::log2(calib.s50 / v50cf);
+  // Low-key is scene-relative to this pack's anchor: a frame only counts as
+  // night when it needs more than 4 EV of lift to reach S50 (beta.26 fix,
+  // cherry-picked onto the beta.17 base after simulation on FC_Gold200_0118:
+  // the old un-HDR-print test (brightest 0.5% printing below 0.22 linear)
+  // judged dim indoor Gold 200 frames as night and cut their lift by up to
+  // 60% — at -4 EV equivalent it gave g=+1.04 instead of the needed +2.6,
+  // rendering p50 at 0.105 encoded instead of ~0.35. That was the 'Gold 200
+  // comes out dark, needs lots of light / EV crank-up' defect.)
+  const double lowkey = std::clamp((std::log2(calib.s50 / 16.0) - std::log2(std::max(v50cf, 1e-9))) / 2.0, 0.0, 1.0);
+  double g = 0.0;
+  if (liftNeed > 0.0) {
+    g = std::min(liftNeed, 2.6) * (1.0 - 0.6 * lowkey) * sstep(0.06, 0.35, liftNeed);
+  } else if (liftNeed < -0.30) {
+    g = std::max(liftNeed, -1.0) * 0.45 * sstep(0.30, 0.70, -liftNeed);
+  }
+  // Headroom lift cap (H=0.45): a lift must leave the p98 anchor at least H
+  // stops of headroom above the shifted p98 quantile; dim frames (wide
+  // p50->p98 spread, or tiny headCap beyond reach) are unaffected.
+  if (g > 0.0 && (kx[8] - kx[5]) < 3.2) {
+    const double headCap = std::max(0.0, std::log2(calib.s98) - kx[8] + 0.45);
+    if (g > headCap) g = headCap;
+  }
+  const double y50t = kx[5] + g;
+  const double cap98 = std::max(std::log2(calib.s98), y50t + 0.10);
+  const double hiSlope = std::clamp((cap98 - y50t) / std::max(kx[8] - kx[5], 0.6), 0.22, 1.0);
+  // Identity only when the mid-tones are already placed AND the highlights do
+  // not overshoot the roll-off anchor. Highlight compression applies whenever
+  // p98 overshoots, even for zero/negative mid-tone trim (Portra 400/160,
+  // Ultramax otherwise kept a clipped 0.95-encoded plateau).
+  if (std::fabs(g) < 0.02 && hiSlope > 0.995) {
+    if (postScale != 1.f) {  // identity placement: still consume the fused filmScale
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        const size_t rowElems = (size_t)img.w * 3;
+        for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] *= postScale;
+      });
+      if (appliedPost) *appliedPost = true;
+    }
+    return 1.0f;
+  }
+  // Depth-preserving curve: mid-tones (p10..p90) keep slope 1.0 so the frame
+  // does NOT go flat/artificial; only the deep toe is opened mildly and the
+  // shoulder above p90 is mapped onto the stock's own bright roll-off anchors.
+  if (g > 0.0) {
+    ky[3] = kx[3] + g;
+    ky[2] = ky[3] + 0.85 * (kx[2] - kx[3]);
+    ky[1] = ky[3] + 0.95 * (kx[1] - kx[3]);
+    ky[0] = ky[3] + 1.05 * (kx[0] - kx[3]);
+  } else {
+    for (int k = 0; k <= 3; ++k) ky[k] = kx[k] + g;
+  }
+  ky[4] = kx[4] + g;
+  ky[5] = y50t;
+  ky[6] = kx[6] + g;
+  ky[7] = kx[7] + g;
+  const double S98 = std::log2(calib.s98), S995 = std::log2(calib.s995), Stail = std::log2(calib.stail);
+  // S1 shoulder (beta.58, sim-validated): pin p98/p99.5 to 0.45 stops BELOW
+  // the calib anchors (never up to them), slope-cap ky9 <= ky8+0.15 (the
+  // sky-blob fix: p99.5 cannot run away from p98), caps ky75/ky90 at
+  // S98-0.90/-0.75. Order before monotone fixups: ky90 cap (S98-0.75) sits
+  // 0.30 below pin98 (S98-0.45), so no inversion is introduced.
+  const double pin98 = S98 - 0.45, pin995 = S995 - 0.45;
+  ky[8] = std::min(kx[8] + g, pin98);
+  ky[9] = std::min(kx[9] + g, pin995);
+  ky[9] = std::min(ky[9], ky[8] + 0.15);
+  ky[6] = std::min(ky[6], S98 - 0.90);
+  ky[7] = std::min(ky[7], S98 - 0.75);
+  for (int k = 1; k < 10; ++k) {
+    if (kx[k] <= kx[k - 1] + 0.02) kx[k] = kx[k - 1] + 0.02;
+  }
+  for (int k = 8; k >= 0; --k) {  // safety net only; normally already monotone
+    if (ky[k] > ky[k + 1] - 0.01) ky[k] = ky[k + 1] - 0.01;
+  }
+  kx[10] = kx[9] + 3.0;
+  ky[10] = std::max(Stail, ky[9] + 0.05);
+  pchipSlopes(kx, ky, km, 11);
+  const float whiteScale = std::clamp((float)(calib.yAt(ky[10]) / 0.889), 0.45f, 1.0f);
+  if (std::getenv("FC_DEBUG")) {
+    std::fprintf(stderr, "[fc] scene HDR p50=%.5f S50=%.5f S98=%.5f g=%.2f hi=%.2f lowkey=%.2f white=%.2f\n",
+                 v50, calib.s50, calib.s98, g, hiSlope, lowkey, whiteScale);
+  }
+  parallelBlocks(img.h, [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y) {
+      for (int x = 0; x < img.w; ++x) {
+        const size_t i = ((size_t)y * img.w + x) * 3;
+        const double Y = 0.288 * img.px[i] + 0.712 * img.px[i + 1] + 0.0001 * img.px[i + 2];
+        if (Y <= 1e-7) {  // fused filmScale still applies (old separate pass did)
+          img.px[i] *= postScale;
+          img.px[i + 1] *= postScale;
+          img.px[i + 2] *= postScale;
+          continue;
+        }
+        const double t = std::log2(Y) - compFree;
+        const double Yt = std::exp2(pchipEval(kx, ky, km, 11, t)) * std::exp2(compFree);
+        const double sc = Yt / Y;
+        // Intermediate float store per channel preserves the old two-pass
+        // rounding exactly (placement float, then filmScale float multiply).
+        float v0 = (float)(img.px[i] * sc);
+        float v1 = (float)(img.px[i + 1] * sc);
+        float v2 = (float)(img.px[i + 2] * sc);
+        img.px[i] = v0 * postScale;
+        img.px[i + 1] = v1 * postScale;
+        img.px[i + 2] = v2 * postScale;
+      }
+    }
+  });
+  if (appliedPost) *appliedPost = true;
+  return whiteScale;
+}
 float printFactorAt(const Pack& p, float ev) {
   if (p.printFactors.size() != 17) return 1.f;
   float t = std::clamp((ev + 4.f) * 2.f, 0.f, 16.f);  // index in 0.5EV steps
@@ -406,10 +762,18 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   const float filmScale = std::pow(2.f, prm.filmEv);
   float starWhiteScale = 1.0f;
   bool filmScaleApplied = false;
-  // HDR placement + local exposure REMOVED (owner, beta.56+): no percentile
-  // lift/shadow crank - the film stage receives the metered scene as-shot
-  // (aeScale restore + filmEv only), so depth/shadows stay as exposed.
-  (void)0;
+  // Scene-HDR placement RESTORED (beta.58 S1, adapted from beta.41):
+  // negatives + Auto print exposure only (slides/manual/neutral untouched),
+  // after aeScale restore, before filmScale (fused into the apply loop).
+  if (!neutral && !pack.positive && prm.autoPrintExposure) {
+    const float pf0Cal = printFactorAt(pack, 0.f);
+    const float calibMul = (printFactorAt(pack, prm.sceneEv) / (pf0Cal > 0.f ? pf0Cal : 1.f)) *
+                           std::pow(2.f, prm.printExposureCompensationEv);
+    const auto tHdr0 = std::chrono::steady_clock::now();
+    starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount, filmScale, &filmScaleApplied, prm.sceneEv, calibMul);
+    msHdr = msSince(tHdr0);
+    stageMean("scene HDR balance", img);
+  }
   if (!filmScaleApplied && filmScale != 1.0f) {
     parallelBlocks(img.h, [&](int y0, int y1) {
       const size_t rowElems = (size_t)img.w * 3;
