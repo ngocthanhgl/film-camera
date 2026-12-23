@@ -679,12 +679,18 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   // 0.25->0.60 of g across one segment - measured secant slope 4.2x,
   // PCHIP derivative up to 4.9x, amplifying sensor/demosaic micro-noise in
   // that band ~5x (owner report: clean RAW, noisy shadows with auto print
-  // on; clean-but-dark with it off). Cap every secant at 1.25x anchored on
-  // ky[5] (placement target untouched): below the anchor raise ky toward
-  // uniform lift, above lower ky toward more highlight compression. No-op
-  // whenever quantiles are spread (daylight frames measured <=1.37x).
+  // on; clean-but-dark with it off). Cap every secant at 1.0x anchored on
+  // ky[5] (placement target untouched): the placement curve must never
+  // amplify noise beyond a uniform lift (1.25x still added +25% in the
+  // band where the film straight-line sits; total-chain replica: film+
+  // paper gamma itself peaks ~2.5-3.0 log-log in the lower mids - that
+  // part is reference physics, Tier-1 verified, not ours to flatten).
+  // Below the anchor tight clusters collapse to uniform lift (frac->1);
+  // wide-spread frames keep their toe (segments naturally <1). Above the
+  // anchor ky lowers toward more highlight compression. No-op whenever
+  // quantiles are spread (daylight frames measured <=1.37x uncapped).
   {
-    constexpr double kMaxSlope = 1.25;
+    constexpr double kMaxSlope = 1.0;
     for (int k = 4; k >= 0; --k) {
       const double bound = ky[k + 1] - kMaxSlope * (kx[k + 1] - kx[k]);
       if (ky[k] < bound) ky[k] = bound;
@@ -697,7 +703,7 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   kx[10] = kx[9] + 3.0;
   ky[10] = std::max(Stail, ky[9] + 0.05);
   {  // tail segment (p99.5 -> white anchor) obeys the same cap
-    const double bound = ky[9] + 1.25 * (kx[10] - kx[9]);
+    const double bound = ky[9] + 1.0 * (kx[10] - kx[9]);
     if (ky[10] > bound) ky[10] = std::max(bound, ky[9] + 0.05);
   }
   pchipSlopes(kx, ky, km, 11);
