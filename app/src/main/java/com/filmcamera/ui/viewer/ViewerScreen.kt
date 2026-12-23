@@ -937,7 +937,7 @@ private fun RedevelopSheet(
     var grainScale by remember {
         mutableStateOf(saved?.grainScale ?: if (effectiveMode == EngineMode.DIGITAL_SIM) simDefsInit.grainScale else selected.grainScaleDefault)
     }
-    var bloomScale by remember { mutableStateOf(saved?.bloomScale ?: if (effectiveMode == EngineMode.DIGITAL_SIM) 0f else 1f) }  // beta.70: Mode A autoshot default bloom on (owner: no bloom/light spread); Mode B unchanged
+    var bloomScale by remember { mutableStateOf(saved?.bloomScale ?: 0f) }
     var caScale by remember { mutableStateOf(saved?.caScale ?: 0f) }
     // Wave 1-3 controls (defaults = stock behaviour):
     var printExpEv by remember { mutableStateOf(saved?.printExposureCompensationEv ?: 0f) }
