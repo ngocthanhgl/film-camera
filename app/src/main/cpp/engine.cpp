@@ -1015,17 +1015,100 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         }
     });
     progress(0.25f);
-    // Glow masks (linear HDR pre-log): bright-knee mask, core+tail gaussians.
-    // amt = glowBase*halationScale + bloom*0.35 (+ diffusion strength as glow,
-    // beta.39 latent-field mapping); diffusionSize scales sigma, warmth tints
-    // R/B, family selects the knee multiplier.
+    // Fuji-scale red halation (beta.67) + neutral bloom/diffusion glow.
+    // Halation: energy-conserving per-channel blend toward a wide red-dominant
+    // blur, out_c = (1-a_c)*src_c + a_c*blur_c(src_c) with
+    // a = (0.045, 0.0135, 0) * halationScale, sigma = 210um * halationSize
+    // (0.6% of long side). NO bright-knee mask: uniform areas are unchanged
+    // (blur == src there), bright edges bleed red -- the Fuji look the old
+    // knee-masked neutral glow never produced (0.0 codes red excess on the
+    // beach sim; this term: +12 codes peak, rex>5px 0.9% at scale 1).
+    // Blur via the quarter-res machinery (Mode A pattern): 4x area-averaged
+    // downsample -> gaussian at sigma/4 -> bilinear upsample; identical
+    // physical kernel to the sim's direct gaussian (6.14px @1024). Small
+    // images/small sigma fall back to full-res gaussianFilter.
+    // Neutral bloom+diffusion keeps the previous knee-masked core+tail term
+    // SEPARATE (amt = bloom*0.35 + diffusionStrength*0.35, 25um sigma,
+    // halationScale no longer folded in; diffusionSize/warmth/family as
+    // before), added after halation. Sidecar glowBase is now UNUSED by
+    // halation (retained in format); glowKnee/glowSigmaUm/glowTailW still
+    // drive the neutral term.
     {
       const auto tGlow0 = std::chrono::steady_clock::now();
-      const float amtGlow = sim.glowBase * prm.halationScale + prm.bloomScale * 0.35f + prm.diffusionStrength * 0.35f;
+      const float haR = 0.045f * prm.halationScale;
+      const float haG = 0.0135f * prm.halationScale;
+      const float sigmaHpx = 210.f * prm.halationSize / pixelSizeUm;
+      if ((haR > 0.f || haG > 0.f) && sigmaHpx > 0.05f) {
+        if (sigmaHpx >= 5.f && img.w >= 64 && img.h >= 64) {
+          const int sw = (img.w + 3) / 4, sh = (img.h + 3) / 4;
+          Image3 smallQ(sw, sh), smallBlurQ(sw, sh);
+          parallelBlocks(sh, [&](int y0, int y1) {
+            for (int sy = y0; sy < y1; ++sy) {
+              const int by0 = sy * 4, by1 = std::min(img.h, by0 + 4);
+              for (int sx = 0; sx < sw; ++sx) {
+                const int bx0 = sx * 4, bx1 = std::min(img.w, bx0 + 4);
+                float acc[3] = {0.f, 0.f, 0.f};
+                for (int yy = by0; yy < by1; ++yy)
+                  for (int xx = bx0; xx < bx1; ++xx) {
+                    const size_t ii = ((size_t)yy * img.w + xx) * 3;
+                    acc[0] += img.px[ii]; acc[1] += img.px[ii + 1]; acc[2] += img.px[ii + 2];
+                  }
+                const float inv = 1.f / (float)((by1 - by0) * (bx1 - bx0));
+                const size_t oo = ((size_t)sy * sw + sx) * 3;
+                smallQ.px[oo] = acc[0] * inv; smallQ.px[oo + 1] = acc[1] * inv; smallQ.px[oo + 2] = acc[2] * inv;
+              }
+            }
+          });
+          float sigS[3] = {sigmaHpx * 0.25f, sigmaHpx * 0.25f, sigmaHpx * 0.25f};
+          gaussianFilter(smallQ, smallBlurQ, sigS);
+          parallelBlocks(img.h, [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+              const float gy = std::clamp((y + 0.5f) * 0.25f - 0.5f, 0.f, (float)(sh - 1));
+              const int iy0 = (int)std::floor(gy);
+              const int iy1 = std::min(iy0 + 1, sh - 1);
+              const float fy = gy - (float)iy0;
+              for (int x = 0; x < img.w; ++x) {
+                const float gx = std::clamp((x + 0.5f) * 0.25f - 0.5f, 0.f, (float)(sw - 1));
+                const int ix0 = (int)std::floor(gx);
+                const int ix1 = std::min(ix0 + 1, sw - 1);
+                const float fx = gx - (float)ix0;
+                const size_t i00 = ((size_t)iy0 * sw + ix0) * 3, i10 = ((size_t)iy0 * sw + ix1) * 3;
+                const size_t i01 = ((size_t)iy1 * sw + ix0) * 3, i11 = ((size_t)iy1 * sw + ix1) * 3;
+                const size_t i = ((size_t)y * img.w + x) * 3;
+                const float s0 = img.px[i], s1 = img.px[i + 1], s2 = img.px[i + 2];
+                float b0 = 0.f, b1 = 0.f;
+                for (int c = 0; c < 2; ++c) {
+                  const float v = (smallBlurQ.px[i00 + c] * (1 - fx) + smallBlurQ.px[i10 + c] * fx) * (1 - fy) +
+                                  (smallBlurQ.px[i01 + c] * (1 - fx) + smallBlurQ.px[i11 + c] * fx) * fy;
+                  if (c == 0) b0 = v; else b1 = v;
+                }
+                img.px[i] = (1.f - haR) * s0 + haR * b0;
+                img.px[i + 1] = (1.f - haG) * s1 + haG * b1;
+                img.px[i + 2] = s2;
+              }
+            }
+          });
+        } else {
+          Image3 blurred(img.w, img.h);
+          float sig[3] = {sigmaHpx, sigmaHpx, sigmaHpx};
+          gaussianFilter(img, blurred, sig);
+          parallelBlocks(img.h, [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y)
+              for (int x = 0; x < img.w; ++x) {
+                const size_t i = ((size_t)y * img.w + x) * 3;
+                img.px[i] = (1.f - haR) * img.px[i] + haR * blurred.px[i];
+                img.px[i + 1] = (1.f - haG) * img.px[i + 1] + haG * blurred.px[i + 1];
+              }
+          });
+        }
+      }
+      // Neutral bloom + diffusion (knee-masked core+tail, as before minus the
+      // halation term; sigma no longer scaled by halationSize).
+      const float amtGlow = prm.bloomScale * 0.35f + prm.diffusionStrength * 0.35f;
       if (amtGlow > 0.f) {
         static const float kKneeMul[4] = {1.0f, 1.15f, 0.85f, 1.3f};
         const float kneeY = sim.glowKnee * kKneeMul[std::clamp(prm.diffusionFamily, 0, 3)];
-        const float sigmaGlow = sim.glowSigmaUm * prm.halationSize * prm.diffusionSize / pixelSizeUm;
+        const float sigmaGlow = sim.glowSigmaUm * prm.diffusionSize / pixelSizeUm;
         if (sigmaGlow > 0.05f) {
           Image3 masked(img.w, img.h), coreB(img.w, img.h), tailB(img.w, img.h);
           parallelBlocks(img.h, [&](int y0, int y1) {
