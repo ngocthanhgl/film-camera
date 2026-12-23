@@ -1520,29 +1520,113 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     applyHalation(img, pixelSizeUm, pack, prm.halationScale, prm.scatterScale, prm.halationSize, prm.boostScale);
     msHalation = msSince(tHal0);
   }
-  // Highlight bloom (re-develop option, off by default): soft-knee bright pass,
-  // strongly blurred, added back scaled — glow around highlights on top of halation.
+  // Highlight bloom (re-develop option): soft-knee bright pass, blurred and
+  // added back scaled - light from bright sources spreads into nearby dark
+  // areas on top of pack halation. beta.70 rework (owner on 0019/0020:
+  // autoshot had no bloom at all - default was 0; with Auto print OFF the
+  // fixed 0.75 knee in placed-raw units was rarely crossed either):
+  //  - knee is percentile-relative (sampled p99.5 of max-lum -> band
+  //    0.30..0.75 x p99.5) so the frame's own highlights trigger it at any
+  //    placement (absolute 0.75..1.25 fallback for degenerate samples);
+  //  - two scales: 24um core full-res + 160um halo quarter-res (reach
+  //    ~55px on a 4000px frame), weights 0.6/0.4, total add unchanged at
+  //    bloomScale*0.35.
   if (prm.bloomScale > 0.f) {
+    float p995 = 0.f;
+    {
+      const size_t npixB = (size_t)img.w * (size_t)img.h;
+      const int stepB = (int)std::max(1.0, std::ceil(std::sqrt((double)npixB / 262144.0)));
+      std::vector<float> samp;
+      samp.reserve((size_t)((img.w + stepB - 1) / stepB) * (size_t)((img.h + stepB - 1) / stepB));
+      for (int y = 0; y < img.h; y += stepB)
+        for (int x = 0; x < img.w; x += stepB) {
+          const size_t i = ((size_t)y * img.w + x) * 3;
+          samp.push_back(std::max({img.px[i], img.px[i + 1], img.px[i + 2]}));
+        }
+      if (samp.size() >= 64) {
+        std::sort(samp.begin(), samp.end());
+        p995 = samp[(size_t)(0.995 * (double)(samp.size() - 1))];
+      }
+    }
+    const float kneeLo = p995 > 1e-4f ? 0.30f * p995 : 0.75f;
+    const float kneeHi = p995 > 1e-4f ? std::max(0.75f * p995, kneeLo + 1e-4f) : 1.25f;
     Image3 bright(img.w, img.h);
     parallelBlocks(img.h, [&](int y0, int y1) {
       const size_t rowElems = (size_t)img.w * 3;
       for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; i += 3) {
         float lum = std::max({img.px[i], img.px[i + 1], img.px[i + 2]});
-        float wgt = std::clamp((lum - 0.75f) / 0.5f, 0.f, 1.f);
+        float wgt = std::clamp((lum - kneeLo) / (kneeHi - kneeLo), 0.f, 1.f);
         wgt = wgt * wgt * (3.f - 2.f * wgt);
         bright.px[i] = img.px[i] * wgt;
         bright.px[i + 1] = img.px[i + 1] * wgt;
         bright.px[i + 2] = img.px[i + 2] * wgt;
       }
     });
-    Image3 blurred(img.w, img.h);
-    float sigBloom[3] = {24.f / pixelSizeUm, 24.f / pixelSizeUm, 24.f / pixelSizeUm};
-    gaussianFilter(bright, blurred, sigBloom);
-    parallelBlocks(img.h, [&](int y0, int y1) {
-      const size_t rowElems = (size_t)img.w * 3;
-      const float add = prm.bloomScale * 0.35f;
-      for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] += add * blurred.px[i];
-    });
+    const float addCore = prm.bloomScale * 0.35f * 0.6f;
+    const float addHalo = prm.bloomScale * 0.35f * 0.4f;
+    {  // core 24um full-res
+      Image3 blurred(img.w, img.h);
+      float sigBloom[3] = {24.f / pixelSizeUm, 24.f / pixelSizeUm, 24.f / pixelSizeUm};
+      gaussianFilter(bright, blurred, sigBloom);
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        const size_t rowElems = (size_t)img.w * 3;
+        for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] += addCore * blurred.px[i];
+      });
+    }
+    const float sigmaHaloPx = 160.f / pixelSizeUm;
+    if (sigmaHaloPx >= 5.f && img.w >= 64 && img.h >= 64) {  // halo 160um quarter-res
+      const int sw = (img.w + 3) / 4, sh = (img.h + 3) / 4;
+      Image3 smallQ(sw, sh), smallBlurQ(sw, sh);
+      parallelBlocks(sh, [&](int y0, int y1) {
+        for (int sy = y0; sy < y1; ++sy) {
+          const int by0 = sy * 4, by1 = std::min(img.h, by0 + 4);
+          for (int sx = 0; sx < sw; ++sx) {
+            const int bx0 = sx * 4, bx1 = std::min(img.w, bx0 + 4);
+            float acc[3] = {0.f, 0.f, 0.f};
+            for (int yy = by0; yy < by1; ++yy)
+              for (int xx = bx0; xx < bx1; ++xx) {
+                const size_t ii = ((size_t)yy * img.w + xx) * 3;
+                acc[0] += bright.px[ii]; acc[1] += bright.px[ii + 1]; acc[2] += bright.px[ii + 2];
+              }
+            const float inv = 1.f / (float)((by1 - by0) * (bx1 - bx0));
+            const size_t oo = ((size_t)sy * sw + sx) * 3;
+            smallQ.px[oo] = acc[0] * inv; smallQ.px[oo + 1] = acc[1] * inv; smallQ.px[oo + 2] = acc[2] * inv;
+          }
+        }
+      });
+      float sigS[3] = {sigmaHaloPx * 0.25f, sigmaHaloPx * 0.25f, sigmaHaloPx * 0.25f};
+      gaussianFilter(smallQ, smallBlurQ, sigS);
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+          const float gy = std::clamp((y + 0.5f) * 0.25f - 0.5f, 0.f, (float)(sh - 1));
+          const int iy0 = (int)std::floor(gy);
+          const int iy1 = std::min(iy0 + 1, sh - 1);
+          const float fy = gy - (float)iy0;
+          for (int x = 0; x < img.w; x++) {
+            const float gx = std::clamp((x + 0.5f) * 0.25f - 0.5f, 0.f, (float)(sw - 1));
+            const int ix0 = (int)std::floor(gx);
+            const int ix1 = std::min(ix0 + 1, sw - 1);
+            const float fx = gx - (float)ix0;
+            const size_t i00 = ((size_t)iy0 * sw + ix0) * 3, i10 = ((size_t)iy0 * sw + ix1) * 3;
+            const size_t i01 = ((size_t)iy1 * sw + ix0) * 3, i11 = ((size_t)iy1 * sw + ix1) * 3;
+            const size_t i = ((size_t)y * img.w + x) * 3;
+            for (int c = 0; c < 3; ++c) {
+              const float v = (smallBlurQ.px[i00 + c] * (1 - fx) + smallBlurQ.px[i10 + c] * fx) * (1 - fy) +
+                              (smallBlurQ.px[i01 + c] * (1 - fx) + smallBlurQ.px[i11 + c] * fx) * fy;
+              img.px[i + c] += addHalo * v;
+            }
+          }
+        }
+      });
+    } else {  // small image/sigma: full-res halo fallback
+      Image3 blurred(img.w, img.h);
+      float sigHalo[3] = {sigmaHaloPx, sigmaHaloPx, sigmaHaloPx};
+      gaussianFilter(bright, blurred, sigHalo);
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        const size_t rowElems = (size_t)img.w * 3;
+        for (size_t i = (size_t)y0 * rowElems; i < (size_t)y1 * rowElems; ++i) img.px[i] += addHalo * blurred.px[i];
+      });
+    }
   }
   // B/W filming exposure correction (Path P scalar from bake; 1.0 for negatives).
   // Reference order in filming.expose: halation -> x correction -> log10.

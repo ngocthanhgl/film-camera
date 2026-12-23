@@ -513,6 +513,7 @@ class MainActivity : ComponentActivity() {
                                 starFilterType = com.filmcamera.engine.DEFAULT_STAR_FILTER_TYPE,  // automatic star filter on normal shots
                                 engineMode = Prefs.engineMode.ordinal,
                                 autoPrintExposure = Prefs.engineMode != com.filmcamera.engine.EngineMode.DIGITAL_SIM,  // B capture default: placement-lite OFF (opt-in via sheet)
+                                bloomScale = if (Prefs.engineMode == com.filmcamera.engine.EngineMode.DIGITAL_SIM) 0f else 1f,  // beta.70: Mode A highlight bloom on by default (sheet slider 0..2); Mode B unchanged
                             )
                         } catch (e: CancellationException) {
                             throw e
