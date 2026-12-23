@@ -1041,7 +1041,7 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees, boo
       if (gateSig >= 0.0085f && !measureNoise) {
         // Pooled green (S,O) for Gr/Gb symmetry when raster profile present.
         float Sp = Sg, Op = Og;
-        const float kG[3] = {2.0f, 1.6f, 1.3f};
+        const float kG[3] = {2.6f, 2.0f, 1.6f};  // x1.3 (beta.70): placement lift + chain gamma (~2.5x log-log in lower mids) amplify pre-film residual %noise; device A/B pending
         for (int sy = 0; sy < 2; ++sy)
           for (int sx = 0; sx < 2; ++sx) {
             const int raster = sy * 2 + sx;
@@ -1482,7 +1482,7 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees, boo
   // to the old two-pass version).
   Image3 blurred(cw, ch);
   {
-    const float chromaSig = denoisedApplied ? 0.45f : 0.7f;
+    const float chromaSig = denoisedApplied ? 0.9f : 1.1f;  // beta.70: was 0.45/0.7 - chroma speckle survived to print amplified (floor B hf 6.0 codes on 0020); Y-preserving combine keeps luma detail
     float sig[3] = {chromaSig, chromaSig, chromaSig};
     gaussianFilter(rgb, blurred, sig);
   }
