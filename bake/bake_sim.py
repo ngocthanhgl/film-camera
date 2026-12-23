@@ -14,6 +14,11 @@ Sources (all license-clean, values extracted into bake/sim_sources.json):
     shipped). See sim_sources.json "_beta62_sources" for the full research
     record (official Fuji .cube = user-import only, rejected sources,
     Gold 200 recipe cross-check).
+  - beta.65: Hald sampling is DOMAIN-CORRECT (ProPhoto->sRGB matrix chain in
+    eval_model; the beta.62 componentwise encode twisted saturated blues
+    mauve on negative styles -- sunny_dng evidence, root cause in VERIFY).
+    Slide slots re-baked through the same correct conversion (their R
+    channel was clipping to 0 under the old routing).
 Rejected sources (see PROVENANCE.txt emitted per pack + docs/VERIFY.md
 beta.61 entry): official Fuji .cube LUTs (private use), Dehancer/
 FilmConvert exports (no redistribution), CC-BY-SA HaldCLUT collection,
@@ -409,13 +414,60 @@ def probe_white_ev(P: dict) -> float:
     return 9.0
 
 
+def _prim_to_xyz(prims, white):
+    Pm = np.zeros((3, 3))
+    for i, (x, y) in enumerate(prims):
+        Pm[0, i] = x / y; Pm[1, i] = 1.0; Pm[2, i] = (1 - x - y) / y
+    W = np.array([white[0] / white[1], 1.0, (1 - white[0] - white[1]) / white[1]])
+    S = np.linalg.solve(Pm, W)
+    return Pm @ np.diag(S)
+
+
+_D50 = (0.3457, 0.3585)
+_D65 = (0.312713, 0.329000)
+_PRO_PRIMS = [(0.7347, 0.2653), (0.1596, 0.8404), (0.0366, 0.0001)]
+_SRGB_PRIMS = [(0.64, 0.33), (0.30, 0.60), (0.15, 0.06)]
+_BFD = np.array([[0.8951, 0.2664, -0.1614], [-0.7502, 1.7135, 0.0367], [0.0389, -0.0685, 1.0296]])
+_M_PRO = _prim_to_xyz(_PRO_PRIMS, _D50)
+_M_SRGB = _prim_to_xyz(_SRGB_PRIMS, _D65)
+
+
+def _adapt_d50_d65():
+    def xw(w):
+        return np.array([w[0] / w[1], 1.0, (1 - w[0] - w[1]) / w[1]])
+    s = _BFD @ xw(_D50)
+    d = _BFD @ xw(_D65)
+    return np.linalg.inv(_BFD) @ np.diag(d / s) @ _BFD
+
+
+# Linear ProPhoto (D50) <-> linear sRGB (D65), Bradford adaptation -- the same
+# matrices the engine uses (color.h proPhotoToSrgb / inverse).
+M_PRO_TO_SRGB_LIN = np.linalg.inv(_M_SRGB) @ _adapt_d50_d65() @ _M_PRO
+M_SRGB_TO_PRO_LIN = np.linalg.inv(M_PRO_TO_SRGB_LIN)
+
+
 def eval_model(rgb: np.ndarray, P: dict) -> np.ndarray:
     """Parametric model: linear ProPhoto (...,3) -> display-linear out."""
     if P.get("haldGrid") is not None:
-        # beta.62 Hald core: linear -> sRGB-enc -> Hald trilinear -> sRGB-dec.
-        enc = srgb_encode(np.clip(np.asarray(rgb, dtype=np.float64), 0.0, None))
-        out = sample_hald(P["haldGrid"], enc)
-        return srgb_decode(np.clip(out, 0.0, None)).reshape(np.asarray(rgb).shape)
+        # beta.65 DOMAIN-CORRECT Hald conversion (fixes the negative-HALD blue
+        # twist). ROOT CAUSE (measured, sunny_dng evidence): the beta.62 bake
+        # sRGB-encoded the ProPhoto-linear node componentwise and fed that to
+        # the Hald, inflating R for saturated blues (sky enc R 0.157 true vs
+        # 0.238 componentwise) -> mauve R>=G skies on negative styles; the
+        # Hald's own direct response is hue-correct. Correct chain per node:
+        #   ProPhoto lin -> matrix -> sRGB lin (HARD CLIP per channel to the
+        #   sRGB cube -- the Hald domain; out-of-gamut ProPhoto colors clip to
+        #   the cube face, documented choice over soft-clip renorm) ->
+        #   sRGB encode -> Hald trilinear (native domain) -> sRGB decode ->
+        #   sRGB lin -> matrix -> ProPhoto lin (node output, clipped >= 0).
+        arr = np.asarray(rgb, dtype=np.float64)
+        flat = arr.reshape(-1, 3)
+        lin_srgb = np.clip(flat @ M_PRO_TO_SRGB_LIN.T, 0.0, None)
+        enc = srgb_encode(lin_srgb)
+        out_enc = sample_hald(P["haldGrid"], enc)
+        out_srgb = srgb_decode(np.clip(out_enc, 0.0, None))
+        out_pro = np.clip(out_srgb @ M_SRGB_TO_PRO_LIN.T, 0.0, None)
+        return out_pro.reshape(arr.shape)
     v = np.asarray(rgb, dtype=np.float64).reshape(-1, 3)
     stops = np.array(P["channelStops"], dtype=np.float64)
     logs = np.log2(np.maximum(v, 1e-10) / REF) + stops
@@ -518,7 +570,7 @@ def bake_slot(pid: str, entry: dict, out_root: Path):
         "twistSatMean": float(P["twist_sat"].mean()),
         "sidecar": {k: (v if not isinstance(v, np.ndarray) else v.tolist())
                     for k, v in P.items() if k not in ("knots_x", "knots_y", "twist_sat", "twist_lum", "twist_hue", "matrix", "haldGrid", "haldFile")},
-        "coreSource": ("t3mujinpack HaldCLUT (beta.62): " + P["haldFile"]) if P.get("haldGrid") is not None else "parametric peva3 model (beta.61)",
+        "coreSource": ("t3mujinpack HaldCLUT domain-correct conversion (beta.65): " + P["haldFile"]) if P.get("haldGrid") is not None else "parametric peva3 model (beta.61)",
     }
     if entry.get("hald"):
         scalars["hald"] = entry["hald"]
@@ -605,9 +657,11 @@ BAKED COLOR CORE (beta.62, real published LUT):
   It is a published author's emulation LUT, NOT a measured film scan.
   Domain: display-referred, sRGB-encoded in/out, 1728x1728 PNG = 144^3 grid
   (R fastest, then G, then B; verified vs Hald_CLUT_Identity.tif).
-  Conversion: baked by sampling (linear -> sRGB encode -> trilinear Hald ->
-  sRGB decode -> linear) onto our log2 grid; the PNG itself is fetched at
-  bake time, sha256-verified, and NOT shipped. Sidecar params glow/split/
+  Conversion (beta.65 domain-correct): per log-grid node (linear ProPhoto):
+  matrix -> linear sRGB (HARD CLIP per channel to the sRGB cube, documented
+  gamut choice) -> sRGB encode -> trilinear Hald (native domain) -> sRGB
+  decode -> linear sRGB -> matrix -> linear ProPhoto node output. The PNG
+  itself is fetched at bake time, sha256-verified, and NOT shipped. Sidecar params glow/split/
   grain remain beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 since the
   beta.62 wash fix (this LUT is display-referred -- no stacked lift).
 """

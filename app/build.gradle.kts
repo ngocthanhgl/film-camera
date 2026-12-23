@@ -26,8 +26,8 @@ android {
         // minSdk 26: above viewfinder min (23); revisit at first build. targetSdk: VERIFY FGS rules (§12).
         minSdk = 26
         targetSdk = 36
-        versionCode = 81
-        versionName = "1.0.11-beta.64"
+        versionCode = 82
+        versionName = "1.0.11-beta.65"
     }
     signingConfigs {
         if (hasReleaseSigning) {
