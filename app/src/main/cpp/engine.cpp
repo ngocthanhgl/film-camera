@@ -674,8 +674,32 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   for (int k = 8; k >= 0; --k) {  // safety net only; normally already monotone
     if (ky[k] > ky[k + 1] - 0.01) ky[k] = ky[k + 1] - 0.01;
   }
+  // Slope cap (shadow-noise fix): shadow quantiles cluster tight in real
+  // frames (0088: p5->p10 spans 0.25 EV) while the toe fractions jump
+  // 0.25->0.60 of g across one segment - measured secant slope 4.2x,
+  // PCHIP derivative up to 4.9x, amplifying sensor/demosaic micro-noise in
+  // that band ~5x (owner report: clean RAW, noisy shadows with auto print
+  // on; clean-but-dark with it off). Cap every secant at 1.25x anchored on
+  // ky[5] (placement target untouched): below the anchor raise ky toward
+  // uniform lift, above lower ky toward more highlight compression. No-op
+  // whenever quantiles are spread (daylight frames measured <=1.37x).
+  {
+    constexpr double kMaxSlope = 1.25;
+    for (int k = 4; k >= 0; --k) {
+      const double bound = ky[k + 1] - kMaxSlope * (kx[k + 1] - kx[k]);
+      if (ky[k] < bound) ky[k] = bound;
+    }
+    for (int k = 6; k < 10; ++k) {
+      const double bound = ky[k - 1] + kMaxSlope * (kx[k] - kx[k - 1]);
+      if (ky[k] > bound) ky[k] = bound;
+    }
+  }
   kx[10] = kx[9] + 3.0;
   ky[10] = std::max(Stail, ky[9] + 0.05);
+  {  // tail segment (p99.5 -> white anchor) obeys the same cap
+    const double bound = ky[9] + 1.25 * (kx[10] - kx[9]);
+    if (ky[10] > bound) ky[10] = std::max(bound, ky[9] + 0.05);
+  }
   pchipSlopes(kx, ky, km, 11);
   const float whiteScale = std::clamp((float)(calib.yAt(ky[10]) / 0.889), 0.45f, 1.0f);
   if (std::getenv("FC_DEBUG")) {
