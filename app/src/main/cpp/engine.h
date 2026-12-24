@@ -60,6 +60,9 @@ struct EngineParams {
    *  of the Fuji WB shift menu, G=1): 1 = as-shot neutral. */
   float wbShiftR = 1.f;
   float wbShiftB = 1.f;
+  /** Clarity steps offset (beta.82 T7, Mode B Stage 5): stepsEff = clamp(
+   *  packSteps + claritySteps, -5, 5). Decoupled from unsharpScale. */
+  float claritySteps = 0.f;
   /** Capture DR gain compensation (T2): +n EV linear gain applied in the
    *  Mode B exposure loop when the frame was captured at −n EV DR
    *  underexposure (0 for imported/normal files, curve-only). */

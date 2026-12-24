@@ -887,6 +887,8 @@ data class RedevelopTweaks(
     val diffusionWarmth: Float = 0f,
     /** Fuji DR mode (beta.82 T2, Digital only): 0=DR100/off, 200, 400, -1=DR Auto. */
     val drMode: Int = 0,
+    /** Clarity steps offset (beta.82 T7, Digital only; decoupled from unsharpScale). */
+    val claritySteps: Float = 0f,
     val starFilterType: Int = DEFAULT_STAR_FILTER_TYPE,
     val paperProfileId: String = "",
     /** Dual-engine mode (beta.61): sheet effective mode at develop time. */
@@ -935,6 +937,7 @@ private fun RedevelopSheet(
     var ev by remember { mutableStateOf(saved?.ev ?: 0f) }
     var gamutIndex by remember { mutableStateOf((saved?.gamut ?: Prefs.gamut).coerceIn(0, 1)) }
     var drMode by remember { mutableStateOf(saved?.drMode ?: Prefs.drMode) }  // beta.82 T2
+    var claritySteps by remember { mutableStateOf(saved?.claritySteps ?: ((saved?.unsharpScale ?: 1f) - 1f) * 5f) }  // beta.82 T7 (legacy states derive from coupled unsharp)
     var rotationIndex by remember { mutableStateOf(saved?.rotationIndex ?: 0) } // 0 = Auto (from capture), else 0/90/180/270
     var halationScale by remember { mutableStateOf(engPick(saved?.halationScale, selected.halationScaleDefault)) }
     var grainScale by remember {
@@ -1073,7 +1076,10 @@ private fun RedevelopSheet(
     val opticsChanges = mutableListOf<String>()
     if (lensBlurUm != 0f) opticsChanges += "Lens blur ${lensBlurUm.toInt()} µm"
     if (scannerBlurUm != 0f) opticsChanges += "Scanner blur ${scannerBlurUm.toInt()} µm"
-    if (unsharpScale != 1f) opticsChanges += "${if (effectiveMode == EngineMode.DIGITAL_SIM) "Clarity" else "Unsharp"} ${"%.1f".format(unsharpScale)}×"
+    if (effectiveMode == EngineMode.DIGITAL_SIM) {
+        if (claritySteps != 0f) opticsChanges += "Clarity ${"%+.1f".format(claritySteps)}"
+        if (unsharpScale != 1f) opticsChanges += "Sharpening ${"%.1f".format(unsharpScale)}×"
+    } else if (unsharpScale != 1f) opticsChanges += "Unsharp ${"%.1f".format(unsharpScale)}×"
     if (effectiveMode == EngineMode.SPEKTRAFILM && !bwCorrection) opticsChanges += "B/W correction off"
     val diffusionChanged = diffusionStrength != 0f || diffusionFamily != 0 || diffusionSize != 1f || diffusionWarmth != 0f
     fun summarize(changes: List<String>): String =
@@ -1386,8 +1392,15 @@ private fun RedevelopSheet(
                             RedevelopLabelRow("Scanner blur", "${scannerBlurUm.toInt()} µm")
                             RedevelopRangeSlider(scannerBlurUm, 0f, 40f, 40, { scannerBlurUm = it }, accent, Prefs.haptics, "Scanner blur ${scannerBlurUm.toInt()} micrometers")
                             RedevelopGroupLabel("Sharpening")
-                            RedevelopLabelRow(if (effectiveMode == EngineMode.DIGITAL_SIM) "Clarity" else "Unsharp mask", "%.1f×".format(unsharpScale))
-                            RedevelopScaleSlider(unsharpScale, { unsharpScale = it }, accent, Prefs.haptics, "Unsharp mask ${"%.1f".format(unsharpScale)} times")
+                            if (effectiveMode == EngineMode.DIGITAL_SIM) {
+                                RedevelopLabelRow("Clarity", "%+.1f".format(claritySteps))
+                                RedevelopRangeSlider(claritySteps, -5f, 5f, 50, { claritySteps = it }, accent, Prefs.haptics, "Clarity ${"%+.1f".format(claritySteps)}")
+                                RedevelopLabelRow("Sharpening", "%.1f×".format(unsharpScale))
+                                RedevelopScaleSlider(unsharpScale, { unsharpScale = it }, accent, Prefs.haptics, "Sharpening ${"%.1f".format(unsharpScale)} times")
+                            } else {
+                                RedevelopLabelRow("Unsharp mask", "%.1f×".format(unsharpScale))
+                                RedevelopScaleSlider(unsharpScale, { unsharpScale = it }, accent, Prefs.haptics, "Unsharp mask ${"%.1f".format(unsharpScale)} times")
+                            }
                             // Dynamic per mode (beta.76): B/W correction is Physics-only (verified Digital packs have bwEnabled=0).
                             if (effectiveMode == EngineMode.SPEKTRAFILM) {
                                 RedevelopToggleRow("Scanner B/W correction", bwCorrection, accent, "Scanner B/W correction") { bwCorrection = it }
@@ -1454,6 +1467,7 @@ private fun RedevelopSheet(
                                             starFilterType = starFilterType,
                                             engineMode = effectiveMode.name,
                                             drMode = drMode,
+                                            claritySteps = claritySteps,
                                         ),
                                     )
                                     onDevelop(
@@ -1494,6 +1508,7 @@ private fun RedevelopSheet(
                                             paperProfileId = paperPid,
                                             engineMode = effectiveMode,
                                             drMode = drMode,
+                                            claritySteps = claritySteps,
                                         ),
                                     )
                                 }

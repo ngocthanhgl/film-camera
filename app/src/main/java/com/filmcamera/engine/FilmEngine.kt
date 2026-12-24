@@ -107,6 +107,8 @@ data class EngineParams(
     /** Fuji WB shift R-B axis multipliers (beta.82 T2, G=1): */
     val wbShiftR: Float = 1f,
     val wbShiftB: Float = 1f,
+    /** Clarity steps offset (beta.82 T7; decoupled from unsharpScale). */
+    val claritySteps: Float = 0f,
 )
 
 data class DevelopRequest(

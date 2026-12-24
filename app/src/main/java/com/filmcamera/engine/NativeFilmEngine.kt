@@ -78,6 +78,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
         drGainEv: Float,
         wbShiftR: Float,
         wbShiftB: Float,
+        claritySteps: Float,
     ): Int
 
     private fun ensurePack(profileId: String, mode: EngineMode = EngineMode.SPEKTRAFILM): File? {
@@ -190,6 +191,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
                 fin(request.params.drGainEv, 0f).coerceIn(0f, 2f),
                 fin(request.params.wbShiftR, 1f).coerceIn(0.25f, 4f),
                 fin(request.params.wbShiftB, 1f).coerceIn(0.25f, 4f),
+                fin(request.params.claritySteps, 0f).coerceIn(-5f, 5f),
             )
         }
         if (rc == -1) throw EngineNotBakedException("pack missing/corrupt for $packId (rc=$rc)")
@@ -220,7 +222,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
                 1f, 1f, 1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0, 1f, 0f,
                 STAR_FILTER_OFF,
                 EngineMode.SPEKTRAFILM.ordinal,
-                0, 0f, 1f, 1f,
+                0, 0f, 1f, 1f, 0f,
             )
             }
         } catch (e: Throwable) {

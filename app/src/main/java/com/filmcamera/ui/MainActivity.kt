@@ -632,6 +632,7 @@ class MainActivity : ComponentActivity() {
                         engineMode = tweaks.engineMode.ordinal,
                         drMode = tweaks.drMode,
                         drGainEv = capturedDrGainEv,
+                        claritySteps = tweaks.claritySteps,
                     )
                     // Stay in Viewer on the current photo: the worker overwrites it in
                     // place and the Viewer shows progress + refreshes on success.
@@ -730,6 +731,7 @@ class MainActivity : ComponentActivity() {
                                             paperProfileId = failed.paperProfileId,
                                             drMode = Prefs.drMode,
                                             drGainEv = runCatching { org.json.JSONObject(java.io.File(failed.dngPath.replace(".dng", ".json")).readText()).optDouble("drGainEv", 0.0).toFloat() }.getOrDefault(0f),
+                                            claritySteps = failed.claritySteps,
                                             targetUri = failed.targetUri.takeIf { it.isNotBlank() },
                                             engineMode = runCatching {
                                                 com.filmcamera.engine.EngineMode.valueOf(failed.engineMode)

@@ -106,6 +106,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val drGainEv = inputData.getFloat(KEY_DR_GAIN, 0f)
         val wbShiftR = inputData.getFloat(KEY_WB_R, 1f)
         val wbShiftB = inputData.getFloat(KEY_WB_B, 1f)
+        val claritySteps = inputData.getFloat(KEY_CLARITY_STEPS, 0f)
         val jobKey = inputData.getString(KEY_JOB_KEY) ?: "$dngPath|$frame|${System.nanoTime()}"
         // A re-develop NEVER deletes its source RAW: the Keep-RAW toggle is a
         // capture-time choice for NEW shots, and deleting the only copy as a
@@ -249,6 +250,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                                     drGainEv = drGainEv,
                                     wbShiftR = wbShiftR,
                                     wbShiftB = wbShiftB,
+                                    claritySteps = claritySteps,
                                 ),
                                 appliedAeBiasEv = appliedBias,
                                 sceneEvCompensationEv = sceneEv,
@@ -413,6 +415,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         const val KEY_DR_GAIN = "dr_gain_ev"
         const val KEY_WB_R = "wb_shift_r"
         const val KEY_WB_B = "wb_shift_b"
+        const val KEY_CLARITY_STEPS = "clarity_steps"
         const val KEY_PAPER_PROFILE = "paper_profile"
         const val KEY_TARGET_URI = "target_uri"
         const val KEY_JOB_KEY = "job_key"
@@ -439,7 +442,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 ?.removePrefix("frame:")
                 ?.toIntOrNull()
 
-        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = -1f, grainScale: Float = -1f, bloomScale: Float = 0f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = -1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = -1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = -1f, printGammaR: Float = -1f, printGammaG: Float = -1f, printGammaB: Float = -1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = -1f, viewGlare: Float = DEFAULT_VIEW_GLARE, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, starFilterType: Int = DEFAULT_STAR_FILTER_TYPE, paperProfileId: String = "", targetUri: String? = null, engineMode: Int = 0, drMode: Int = 0, drGainEv: Float = 0f, wbShiftR: Float = 1f, wbShiftB: Float = 1f) {
+        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = -1f, grainScale: Float = -1f, bloomScale: Float = 0f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = -1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = -1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = -1f, printGammaR: Float = -1f, printGammaG: Float = -1f, printGammaB: Float = -1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = -1f, viewGlare: Float = DEFAULT_VIEW_GLARE, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, starFilterType: Int = DEFAULT_STAR_FILTER_TYPE, paperProfileId: String = "", targetUri: String? = null, engineMode: Int = 0, drMode: Int = 0, drGainEv: Float = 0f, wbShiftR: Float = 1f, wbShiftB: Float = 1f, claritySteps: Float = 0f) {
             // Per-film halation default (weak-AH stocks 0.5, strong stocks 1.0);
             // sentinel -1 = use the selected film's default. Explicit values pass through.
             val halationScaleEff = if (halationScale < 0f) film.halationScaleDefault else halationScale
@@ -496,6 +499,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 KEY_DR_GAIN to drGainEv,
                 KEY_WB_R to wbShiftR,
                 KEY_WB_B to wbShiftB,
+                KEY_CLARITY_STEPS to claritySteps,
                 KEY_VIEW_GLARE to viewGlare,
                 KEY_PREFLASH to preflashExposure,
                 KEY_PREFLASH_M to preflashM,

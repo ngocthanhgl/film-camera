@@ -18,6 +18,8 @@ int main(int argc, char** argv) {
   p.grainScale = (float)atof(argv[4]);
   p.grainSize = (float)atof(argv[5]);
   p.halationScale = argc > 9 ? (float)atof(argv[9]) : 1.f;
+  p.claritySteps = argc > 10 ? (float)atof(argv[10]) : 0.f;
+  p.unsharpScale = argc > 11 ? (float)atof(argv[11]) : 1.f;
   p.drMode = argc > 6 ? atoi(argv[6]) : 0;
   p.wbShiftR = argc > 7 ? (float)atof(argv[7]) : 1.f;
   p.wbShiftB = argc > 8 ? (float)atof(argv[8]) : 1.f;

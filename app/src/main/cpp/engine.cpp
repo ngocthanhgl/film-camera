@@ -1315,7 +1315,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       const bool dispActive = (fxDepth > 0.f || chromeDepth > 0.f || colorStepB != 0.f);
       // Stage 5 clarity: pack steps (target-bakedClarity, capped +2) + slider.
       const float packStepsC = std::clamp(sim.packClaritySteps - bakedCle, -5.f, 2.f);
-      const float stepsEff = std::clamp(packStepsC + (prm.unsharpScale - 1.f) * 5.f, -5.f, 5.f);
+      const float stepsEff = std::clamp(packStepsC + prm.claritySteps, -5.f, 5.f);  // beta.82 T7: decoupled from unsharpScale
       const float clarityK = 0.12f * stepsEff;
       auto sstepB = [](float a, float b, float v) {
         float t = std::clamp((v - a) / (b - a), 0.f, 1.f);
@@ -1568,12 +1568,28 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         img.px.swap(blurred.px);
       }
     }
-    // beta.64: post-LUT 1px unsharp preserved at pack amount (scale 1); the
-    // unsharpScale slider is repurposed to Clarity steps in the fused loop.
-    if (sim.unsharpAmount > 0.f && sim.unsharpSigmaPx > 0.f) {
-      Image3 sharp(img.w, img.h);
-      unsharpMask(img, sharp, sim.unsharpSigmaPx, sim.unsharpAmount * 0.5f);  // beta.82: halved (owner: less sharpening, smaller halos; measured ~15% dark-side overshoot at full amount)
-      img.px.swap(sharp.px);
+    // beta.82 T7: luminance-only unsharp (delta-Y distributed to RGB), amount
+    // = pack * 0.5 (beta.82 halved) * unsharpScale slider (now direct, no
+    // longer coupled to Clarity steps). Scale<=0 skips via unsharpMask guard.
+    if (sim.unsharpAmount > 0.f && sim.unsharpSigmaPx > 0.f && prm.unsharpScale > 0.f) {
+      Image3 gray(img.w, img.h), sharpG(img.w, img.h);
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y)
+          for (int x = 0; x < img.w; ++x) {
+            const size_t i = ((size_t)y * img.w + x) * 3;
+            const float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+            gray.px[i] = Y; gray.px[i + 1] = Y; gray.px[i + 2] = Y;
+          }
+      });
+      unsharpMask(gray, sharpG, sim.unsharpSigmaPx, sim.unsharpAmount * 0.5f * prm.unsharpScale);
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y)
+          for (int x = 0; x < img.w; ++x) {
+            const size_t i = ((size_t)y * img.w + x) * 3;
+            const float d = sharpG.px[i] - gray.px[i];
+            img.px[i] += d; img.px[i + 1] += d; img.px[i + 2] += d;
+          }
+      });
     }
     // Digital grain (post-tone, POST-unsharp (beta.82: Fuji grain overlays after sharpening, never sharpened itself)) with Stage 6c top-up (beta.64):
     // sensor noise surviving NR already contributes noiseOutSigma, so the

@@ -261,6 +261,7 @@ object Prefs {
         val dirAmount: Float = 1f,
         val dirSpread: Float = 1f,
         val unsharpScale: Float = 1f,
+        val claritySteps: Float = 0f,
         val bwCorrection: Boolean = true,
         val printGamma: Float = 1f,
         val printGammaR: Float = 1f,
@@ -307,6 +308,7 @@ object Prefs {
         val dirAmount: Float = 1f,
         val dirSpread: Float = 1f,
         val unsharpScale: Float = 1f,
+        val claritySteps: Float = 0f,
         val bwCorrection: Boolean = true,
         val printGamma: Float = 1f,
         val printGammaR: Float = 1f,
@@ -329,6 +331,8 @@ object Prefs {
         val engineMode: String = "SPEKTRAFILM",
         /** Fuji DR mode chosen for this photo (beta.82 T2): 0/200/400/-1 auto. */
         val drMode: Int = 0,
+        /** Clarity steps offset (beta.82 T7; legacy states derive from unsharpScale). */
+        val claritySteps: Float = 0f,
     )
 
     private const val REDEVELOP_STATE_PREFIX = "redevelop_state:"
@@ -358,6 +362,7 @@ object Prefs {
             put("starFilterType", s.starFilterType.coerceIn(0, 3))
             put("engineMode", s.engineMode)
             put("drMode", s.drMode)
+            put("claritySteps", s.claritySteps.toDouble())
         }
         prefs(context).edit().putString(REDEVELOP_STATE_PREFIX + photoUri, o.toString()).commit()
     }
@@ -408,6 +413,8 @@ object Prefs {
             starFilterType = o.optInt("starFilterType", DEFAULT_STAR_FILTER_TYPE).coerceIn(0, 3),
             engineMode = o.optString("engineMode", "SPEKTRAFILM"),
             drMode = o.optInt("drMode", 0),
+            claritySteps = if (o.has("claritySteps")) o.optDouble("claritySteps", 0.0).toFloat()
+                else (o.optDouble("unsharpScale", 1.0).toFloat() - 1f) * 5f,
         )
     }
 
@@ -452,6 +459,7 @@ object Prefs {
                 dirAmount = o.optDouble("dirAmount", 1.0).toFloat(),
                 dirSpread = o.optDouble("dirSpread", 1.0).toFloat(),
                 unsharpScale = o.optDouble("unsharpScale", 1.0).toFloat(),
+                claritySteps = if (o.has("claritySteps")) o.optDouble("claritySteps", 0.0).toFloat() else (o.optDouble("unsharpScale", 1.0).toFloat() - 1f) * 5f,
                 bwCorrection = o.optBoolean("bwCorrection", true),
                 printGamma = o.optDouble("printGamma", 1.0).toFloat(),
                 printGammaR = o.optDouble("printGammaR", 1.0).toFloat(),
@@ -503,7 +511,7 @@ object Prefs {
                 put("scatterScale", job.scatterScale.toDouble()); put("halationSize", job.halationSize.toDouble())
                 put("boostScale", job.boostScale.toDouble()); put("grainSize", job.grainSize.toFloat().toDouble())
                 put("dirAmount", job.dirAmount.toDouble()); put("dirSpread", job.dirSpread.toDouble())
-                put("unsharpScale", job.unsharpScale.toDouble()); put("bwCorrection", job.bwCorrection)
+                put("unsharpScale", job.unsharpScale.toDouble()); put("claritySteps", job.claritySteps.toDouble()); put("bwCorrection", job.bwCorrection)
                 put("printGamma", job.printGamma.toDouble()); put("printGammaR", job.printGammaR.toDouble())
                 put("printGammaG", job.printGammaG.toDouble()); put("printGammaB", job.printGammaB.toDouble())
                 put("lensBlurUm", job.lensBlurUm.toDouble()); put("scannerBlurUm", job.scannerBlurUm.toDouble())
