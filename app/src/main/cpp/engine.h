@@ -52,6 +52,14 @@ struct EngineParams {
   int starFilterType = kDefaultStarFilterType;
   /** Dual-engine mode (beta.61): 0 = Spektrafilm (default, legacy path), 1 = Digital Sim. */
   int engineMode = 0;
+  /** Digital DR mode (beta.82, bastibe slots only): 0 = off (Stage-1 pack DR
+   *  delta only), 100/200/400 = Fuji DR highlight compression curve, -1 = D-Range
+   *  Priority auto (percentile-chosen). */
+  int drMode = 0;
+  /** Camera WB shift multipliers applied pre-LUT in Mode B (beta.82; R-B axis
+   *  of the Fuji WB shift menu, G=1): 1 = as-shot neutral. */
+  float wbShiftR = 1.f;
+  float wbShiftB = 1.f;
   /** User-imported Fujifilm .cube dir (beta.62, app-private; "" = none). Set
    *  from filesDir by JNI. Only consulted in Digital Sim mode. */
   std::string importedLutDir;

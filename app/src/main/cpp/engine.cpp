@@ -992,7 +992,10 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     }
     // Placement-lite opt-in (autoPrint in B; default OFF via plumbing):
     // comp-free median lift toward refLum, clamped [-0.3, +0.7] EV.
-    if (prm.autoPrintExposure) {
+    // beta.82: bastibe measured-LUT cores ALWAYS placement-lite (their LUTs
+    // were trained on camera-metered renders; the toggle gates peva slots
+    // only). Bastibe clamp widened to Fuji metering range [-1.0, +2.0] EV.
+    if (prm.autoPrintExposure || sim.coreType == 1) {
       const size_t npixB = (size_t)img.w * (size_t)img.h;
       const int stepB = (int)std::max(1.0, std::ceil(std::sqrt((double)npixB / 262144.0)));
       std::vector<float> lumB;
@@ -1011,7 +1014,9 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         const double fr = pos - (double)lo;
         const double v50 = (double)lumB[lo] * (1.0 - fr) + (double)lumB[hi] * fr;
         const double v50cf = v50 * std::exp2(-(double)prm.sceneEv);
-        const double gLite = std::clamp(std::log2((double)sim.refLum / std::max(v50cf, 1e-9)), -0.3, 0.7);
+        const double liteLo = sim.coreType == 1 ? -1.0 : -0.3;
+        const double liteHi = sim.coreType == 1 ? 2.0 : 0.7;
+        const double gLite = std::clamp(std::log2((double)sim.refLum / std::max(v50cf, 1e-9)), liteLo, liteHi);
         if (std::fabs(gLite) > 1e-4) {
           const float sLite = (float)std::exp2(gLite);
           parallelBlocks(img.h, [&](int y0, int y1) {
@@ -1030,15 +1035,18 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
                                        (impPtr ? 0.f : sim.anchorEv));
     const float filtM = std::pow(10.f, -prm.filtrationM * 0.006f);
     const float filtY = std::pow(10.f, -prm.filtrationY * 0.006f);
+    // beta.82 WB shift (Fuji R-B axis, G=1 reference): pre-LUT gains.
+    const float wbR = std::isfinite(prm.wbShiftR) ? std::clamp(prm.wbShiftR, 0.25f, 4.f) : 1.f;
+    const float wbB = std::isfinite(prm.wbShiftB) ? std::clamp(prm.wbShiftB, 0.25f, 4.f) : 1.f;
     const float preTint[3] = {1.f, std::pow(10.f, -prm.preflashM * 0.006f), std::pow(10.f, -prm.preflashY * 0.006f)};
     const float preAmt = std::max(prm.preflashExposure, 0.f);
     parallelBlocks(img.h, [&](int y0, int y1) {
       for (int y = y0; y < y1; ++y)
         for (int x = 0; x < img.w; ++x) {
           size_t i = ((size_t)y * img.w + x) * 3;
-          img.px[i] *= bScale;
+          img.px[i] *= bScale * wbR;
           img.px[i + 1] *= bScale * filtM;
-          img.px[i + 2] *= bScale * filtY;
+          img.px[i + 2] *= bScale * filtY * wbB;
           if (preAmt > 0.f) {
             img.px[i] += preAmt * preTint[0];
             img.px[i + 1] += preAmt * preTint[1];
@@ -1046,6 +1054,99 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
           }
         }
     });
+    // beta.82 Fuji DR100/200/400 highlight compression (bastibe cores only;
+    // peva slots keep Stage-1 DR delta). Bastibe-measured anchors (tone-
+    // equalizer style equivalents vs Fuji OOC JPEGs): lift EV by scene EV
+    // bands [-8..-4]:+1.0, -3:+0.75, -2:+0.5, -1:+0.25, >=0:0 for DR200
+    // (DR400 doubles), smoothstep-interpolated, quarter-res blurred lift map
+    // (eigf-like smoothing). drMode -1 = D-Range Priority auto by comp-free
+    // median need (>1.2 EV -> DR400, >0.5 -> DR200, else DR100). Curve-only
+    // emulation: the capture-side underexposure of real DR is not reproduced
+    // (input RAW is fixed) - bastibe's published styles do the same.
+    if (sim.coreType == 1 && prm.drMode != 0) {
+      int drEff = prm.drMode;
+      if (drEff < 0) {
+        const size_t npixD = (size_t)img.w * (size_t)img.h;
+        const int stepD = (int)std::max(1.0, std::ceil(std::sqrt((double)npixD / 262144.0)));
+        std::vector<float> lumD;
+        lumD.reserve((size_t)((img.w + stepD - 1) / stepD) * (size_t)((img.h + stepD - 1) / stepD));
+        for (int y = 0; y < img.h; y += stepD)
+          for (int x = 0; x < img.w; x += stepD) {
+            const size_t i = ((size_t)y * img.w + x) * 3;
+            const float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+            if (Y > 1e-5f) lumD.push_back(Y);
+          }
+        drEff = 100;
+        if (lumD.size() >= 64) {
+          std::sort(lumD.begin(), lumD.end());
+          const double v50 = (double)lumD[lumD.size() / 2] * std::exp2(-(double)prm.sceneEv);
+          const double need = std::log2((double)sim.refLum / std::max(v50, 1e-9));
+          drEff = need > 1.2 ? 400 : (need > 0.5 ? 200 : 100);
+        }
+      }
+      if (drEff == 200 || drEff == 400) {
+        const float drMul = drEff == 400 ? 2.f : 1.f;
+        auto drLift = [&](float ev) -> float {
+          static const float aEv[6] = {-8.f, -4.f, -3.f, -2.f, -1.f, 0.f};
+          static const float aLift[6] = {1.f, 1.f, 0.75f, 0.5f, 0.25f, 0.f};
+          if (ev >= 0.f) return 0.f;
+          if (ev <= -8.f) return aLift[0] * drMul;
+          for (int k = 0; k < 5; ++k) {
+            if (ev < aEv[k + 1]) {
+              float t = (ev - aEv[k]) / (aEv[k + 1] - aEv[k]);
+              t = t * t * (3.f - 2.f * t);
+              return (aLift[k] + (aLift[k + 1] - aLift[k]) * t) * drMul;
+            }
+          }
+          return 0.f;
+        };
+        const int qwD = std::max(1, (img.w + 3) / 4), qhD = std::max(1, (img.h + 3) / 4);
+        std::vector<float> qLift((size_t)qwD * qhD, 0.f);
+        parallelBlocks(qhD, [&](int y0, int y1) {
+          for (int qy = y0; qy < y1; ++qy) {
+            for (int qx = 0; qx < qwD; ++qx) {
+              float s = 0.f;
+              int cnt = 0;
+              for (int dy = 0; dy < 4; ++dy) {
+                const int y = qy * 4 + dy;
+                if (y >= img.h) break;
+                for (int dx = 0; dx < 4; ++dx) {
+                  const int x = qx * 4 + dx;
+                  if (x >= img.w) break;
+                  const size_t i = ((size_t)y * img.w + x) * 3;
+                  s += 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+                  ++cnt;
+                }
+              }
+              const float ev = std::log2(std::max((s / (float)std::max(cnt, 1)) / sim.refLum, 1e-10f));
+              qLift[(size_t)qy * qwD + qx] = drLift(ev);
+            }
+          }
+        });
+        for (int p = 0; p < 3; ++p) qLift = boxBlurQ(qLift, qwD, qhD, 2);
+        parallelBlocks(img.h, [&](int y0, int y1) {
+          for (int y = y0; y < y1; ++y) {
+            const float gy = std::clamp((y + 0.5f) * 0.25f - 0.5f, 0.f, (float)(qhD - 1));
+            const int iy0 = (int)std::floor(gy);
+            const int iy1 = std::min(iy0 + 1, qhD - 1);
+            const float fy = gy - (float)iy0;
+            for (int x = 0; x < img.w; ++x) {
+              const float gx = std::clamp((x + 0.5f) * 0.25f - 0.5f, 0.f, (float)(qwD - 1));
+              const int ix0 = (int)std::floor(gx);
+              const int ix1 = std::min(ix0 + 1, qwD - 1);
+              const float fx = gx - (float)ix0;
+              const float lift = (qLift[(size_t)iy0 * qwD + ix0] * (1 - fx) + qLift[(size_t)iy0 * qwD + ix1] * fx) * (1 - fy) +
+                                 (qLift[(size_t)iy1 * qwD + ix0] * (1 - fx) + qLift[(size_t)iy1 * qwD + ix1] * fx) * fy;
+              if (lift != 0.f) {
+                const float sc = std::exp2(lift);
+                const size_t i = ((size_t)y * img.w + x) * 3;
+                img.px[i] *= sc; img.px[i + 1] *= sc; img.px[i + 2] *= sc;
+              }
+            }
+          }
+        });
+      }
+    }
     progress(0.25f);
     // Fuji-scale red halation (beta.67, tuned beta.68) + neutral bloom/diffusion.
     // Halation: energy-conserving per-channel blend toward a wide red-dominant

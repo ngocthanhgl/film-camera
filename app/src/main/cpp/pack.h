@@ -96,7 +96,9 @@ std::shared_ptr<const Pack> loadPackCached(const std::string& dir);
 //  beta.64 Stage 0a inventory (runtime applies target-baked deltas ONLY):
 //  30 bakedH, 31 bakedS, 32 bakedDR (EV), 33 bakedClarity, 34 fxDepth,
 //  35 chromeDepth, 36 colorStep, 37 bloomAmt, 38 whiteEv (probe; 9 = unavailable),
-//  39 targetH, 40 targetS, 41 targetDREv, 42 packClaritySteps, 43..95 spare (0).
+//  39 targetH, 40 targetS, 41 targetDREv, 42 packClaritySteps,
+//  43 coreType (beta.82: 0 = peva/t3mujinpack core, 1 = bastibe measured LUT
+//  core - drives Fuji-camera placement/DR behaviour in Mode B), 44..95 spare (0).
 // Sidecar version stays 1: f[30..95] were reserved-zero in beta.61/62 packs and
 // the loader already required the full 96-float block.
 struct SimPack {
@@ -119,6 +121,7 @@ struct SimPack {
   float fxDepth = 0.f, chromeDepth = 0.f, colorStep = 0.f, bloomAmt = 0.f;
   float whiteEv = 9.f;  // 9 = probe unavailable
   float targetH = 0.f, targetS = 0.f, targetDREv = 0.f, packClaritySteps = 0.f;
+  int coreType = 0;  // beta.82: 1 = bastibe measured LUT core (Fuji placement/DR), 0 = peva/t3mujinpack
   std::string hash;
 };
 

@@ -253,6 +253,7 @@ bool loadSimPack(const std::string& dir, SimPack& s) {
   s.fxDepth = f[34]; s.chromeDepth = f[35]; s.colorStep = f[36]; s.bloomAmt = f[37];
   s.whiteEv = f[38];
   s.targetH = f[39]; s.targetS = f[40]; s.targetDREv = f[41]; s.packClaritySteps = f[42];
+  s.coreType = (f[43] > 0.5f) ? 1 : 0;  // beta.82 bastibe measured-LUT core flag
   if (!loadF16(dir + "/sim_lut.f16", res, s.lut)) return false;
   {
     std::vector<uint8_t> hb;

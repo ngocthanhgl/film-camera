@@ -398,6 +398,7 @@ def build_params(entry: dict, pid: str):
         # top double-counted exposure (wash fix). Hald slots: anchorEv = 0.
         P["haldGrid"] = load_hald_grid(fetch_hald(entry["hald"]))
         P["haldFile"] = entry["hald"]["file"]
+        P["coreType"] = 1 if str(entry["hald"].get("license", "")).startswith("GPL") else 0  # beta.82 bastibe measured LUT
         P["anchorEv"] = 0.0
     # Stage 0a inventory (beta.64): baked values already inside this pack's LUT
     # + Fuji-recipe targets. Runtime applies (target-baked) deltas ONLY.
@@ -830,6 +831,7 @@ def sidecar_f32(P: dict) -> bytes:
     f[34], f[35], f[36], f[37] = P["fxDepth"], P["chromeDepth"], P["colorStep"], P["bloomAmt"]
     f[38] = P["whiteEv"]
     f[39], f[40], f[41], f[42] = P["targetH"], P["targetS"], P["targetDREv"], P["packClaritySteps"]
+    f[43] = float(P.get("coreType", 0))  # beta.82: 1 = bastibe measured LUT core
     return f.astype("<f4").tobytes()
 
 
