@@ -917,6 +917,18 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees, boo
     }
   }
 
+  // Clip mask (beta.82 T6): sensor-saturated sites in the normalized plane
+  // (pre-shading gains, pre-WB), captured before highlight reconstruction
+  // rewrites clipped values. Drives post-matrix highlight desaturation.
+  std::vector<uint8_t> clipMask(plane.size());
+  parallelBlocks(ch, [&](int y0, int y1) {
+    for (int y = y0; y < y1; ++y)
+      for (int x = 0; x < cw; ++x) {
+        const size_t i = (size_t)y * cw + x;
+        clipMask[i] = plane[i] >= 0.999f ? 1 : 0;
+      }
+  });
+
   // --- Noise-profile mosaic denoise (beta.51 C3, before lens shading) ---
   // Runs on the normalized plane (profile-defined domain), after CFA phase
   // correction so subplane colours are true. Gated: no valid profile or
@@ -1455,25 +1467,6 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees, boo
     });
   }
 
-  // --- Clip-aware highlight desaturation (restored beta.25 fix, lost in the
-  // beta.29 reset): channels that clipped at the sensor (or were pushed past
-  // white by WB gains, e.g. R x2.77 on vivo neutrals) hue-shift magenta
-  // because one channel pins while others keep rising. Above 90% of white,
-  // blend toward luminance (luma preserved) so clipped areas trend neutral
-  // instead of pink. No effect below the threshold. ---
-  parallelBlocks(rgb.h, [&](int y0, int y1) {
-    const float wy_[3] = {0.28807107f, 0.71184331f, 0.00008565f};
-    for (int y = y0; y < y1; ++y)
-      for (int x = 0; x < rgb.w; ++x) {
-        size_t i = ((size_t)y * rgb.w + x) * 3;
-        const float m = std::max({rgb.px[i], rgb.px[i + 1], rgb.px[i + 2]});
-        if (m <= 0.90f) continue;
-        const float k = std::clamp((m - 0.90f) / 0.10f, 0.f, 1.f) * 0.85f;  // beta.70: was 0.65 - blown monitor whites still measured R-B 17 codes (0019/0020 pinkNW census); clipped hue is sensor-false, trend neutral harder
-        const float Y = wy_[0] * rgb.px[i] + wy_[1] * rgb.px[i + 1] + wy_[2] * rgb.px[i + 2];
-        for (int c = 0; c < 3; ++c) rgb.px[i + c] = rgb.px[i + c] * (1.f - k) + Y * k;
-      }
-  });
-
   // --- Light chroma denoise, blur half (documented v1 deviation from
   // noise-profile denoise §7.7) ---
   // Beta.34: only the Gaussian blur runs here; the Y-preserving combine
@@ -1564,6 +1557,30 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees, boo
         ctx->img->px[i] = o[0]; ctx->img->px[i + 1] = o[1]; ctx->img->px[i + 2] = o[2];
       }
   }, &cctx);
+
+  // --- Clip-aware highlight desaturation (beta.82 T6 rework): driven by the
+  // sensor clip mask (real per-site saturation, pre-WB/pre-shading), luma
+  // computed in ProPhoto space post-matrix. Was: camera-RGB max>0.90 trigger
+  // with ProPhoto weights applied pre-matrix (wrong space; fired on merely
+  // bright saturated colours that never clipped).
+  parallelBlocks(rgb.h, [&](int y0, int y1) {
+    const float wy_[3] = {0.28807107f, 0.71184331f, 0.00008565f};
+    for (int y = y0; y < y1; ++y)
+      for (int x = 0; x < rgb.w; ++x) {
+        int hit = 0;
+        for (int dy = -1; dy <= 1; ++dy)
+          for (int dx = -1; dx <= 1; ++dx) {
+            const int sx = std::clamp(x + dx, 0, cw - 1), sy = std::clamp(y + dy, 0, ch - 1);
+            hit += clipMask[(size_t)sy * cw + sx];
+          }
+        const float frac = (float)hit / 9.f;
+        if (frac <= 0.f) continue;
+        const float k = std::clamp(frac * 1.4f, 0.f, 1.f) * 0.85f;
+        size_t i = ((size_t)y * rgb.w + x) * 3;
+        const float Y = wy_[0] * rgb.px[i] + wy_[1] * rgb.px[i + 1] + wy_[2] * rgb.px[i + 2];
+        for (int c = 0; c < 3; ++c) rgb.px[i + c] = rgb.px[i + c] * (1.f - k) + Y * k;
+      }
+  });
 
   // DefaultCrop intentionally NOT applied: owner decision — full sensor readout,
   // do not crop anything (2026-12-13). ActiveArea (readout bounds) above still applies.
