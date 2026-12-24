@@ -69,7 +69,7 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFFE8A87CL,
         path = FilmPath.NEGATIVE_PRINT,
-        simVerified = true,  // beta.73: density transform, measured-patch verified
+        // beta.82: removed from Digital lineup (owner: keep Classic Chrome + Velvia only; rest cherry-picked from bastibe)
     ),
     GOLD_200(
         profileId = "kodak_gold_200",
@@ -140,6 +140,7 @@ enum class Film(
         iso = 100,
         accentArgb = 0xFF66BB6AL,
         path = FilmPath.POSITIVE_SCAN,
+        simVerified = true,  // beta.82: bastibe velvia measured LUT core (beta.81); Digital lineup kept slot
     ),
     KODACHROME_64(
         profileId = "kodak_kodachrome_64",
@@ -169,7 +170,7 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFF4A90D9L,
         path = FilmPath.NEGATIVE_PRINT,
-        simVerified = true,  // beta.77: pevaPipe gentle, artifact-gate verified on owner DNGs
+        // beta.82: removed from Digital lineup (owner: keep Classic Chrome + Velvia only; rest cherry-picked from bastibe)
     ),
     ULTRAMAX_400(
         profileId = "kodak_ultramax_400",

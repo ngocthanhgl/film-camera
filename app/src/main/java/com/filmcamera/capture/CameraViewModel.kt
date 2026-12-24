@@ -90,10 +90,10 @@ class CameraViewModel : ViewModel() {
             // older builds (0.5..4) must never reach copy() and crash-loop startup.
             restoredZoom = Prefs.sessionZoom.takeIf { it.isFinite() }?.coerceIn(1f, 2f)
             // beta.73: in Digital Sim, a restored non-verified stock coerces to
-            // Portra 400 (picker there lists verified stocks only).
+            // Classic Chrome (beta.82: lineup trimmed to Classic Chrome + Velvia).
             val restoredFilm = savedFilm ?: Film.PORTRA_400
             val filmSel = if (Prefs.engineMode == com.filmcamera.engine.EngineMode.DIGITAL_SIM &&
-                !restoredFilm.simVerified) Film.PORTRA_400 else restoredFilm
+                !restoredFilm.simVerified) Film.CLASSIC_CHROME else restoredFilm
             _uiState.update { st ->
                 st.copy(
                     film = filmSel,
