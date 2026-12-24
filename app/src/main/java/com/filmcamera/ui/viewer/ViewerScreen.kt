@@ -1048,11 +1048,11 @@ private fun RedevelopSheet(
     if (grainScale != selected.grainScaleDefault) filmChanges += "Grain ${"%.1f".format(grainScale)}×"
     if (bloomScale != 0f) filmChanges += "Bloom ${"%.1f".format(bloomScale)}×"
     if (caScale != 0f) filmChanges += "CA ${"%.1f".format(caScale)}×"
-    if (scatterScale != selected.scatterScaleDefault) filmChanges += "Scatter ${"%.1f".format(scatterScale)}×"
+    if (effectiveMode == EngineMode.SPEKTRAFILM && scatterScale != selected.scatterScaleDefault) filmChanges += "Scatter ${"%.1f".format(scatterScale)}×"
     if (halationSize != 1f) filmChanges += "Halation size ${"%.2f".format(halationSize)}×"
-    if (boostScale != 1f) filmChanges += "Highlight boost ${"%.1f".format(boostScale)}×"
-    if (dirAmount != 1f) filmChanges += "DIR ${"%.2f".format(dirAmount)}×"
-    if (dirSpread != 1f) filmChanges += "DIR spread ${"%.2f".format(dirSpread)}×"
+    if (boostScale != 1f) filmChanges += "${if (effectiveMode == EngineMode.DIGITAL_SIM) "Highlight tone" else "Highlight boost"} ${"%.1f".format(boostScale)}×"
+    if (dirAmount != 1f) filmChanges += "${if (effectiveMode == EngineMode.DIGITAL_SIM) "LUT amount" else "DIR"} ${"%.2f".format(dirAmount)}×"
+    if (dirSpread != 1f) filmChanges += "${if (effectiveMode == EngineMode.DIGITAL_SIM) "Color Chrome" else "DIR spread"} ${"%.2f".format(dirSpread)}×"
     if (grainSize != selected.grainSizeDefault) filmChanges += "Grain size ${"%.2f".format(grainSize)}×"
     val printChanges = mutableListOf<String>()
     if (printExpEv > 0.01f || printExpEv < -0.01f) printChanges += "Print EV ${if (printExpEv > 0) "+" else ""}${"%.1f".format(printExpEv)}"
@@ -1070,8 +1070,8 @@ private fun RedevelopSheet(
     val opticsChanges = mutableListOf<String>()
     if (lensBlurUm != 0f) opticsChanges += "Lens blur ${lensBlurUm.toInt()} µm"
     if (scannerBlurUm != 0f) opticsChanges += "Scanner blur ${scannerBlurUm.toInt()} µm"
-    if (unsharpScale != 1f) opticsChanges += "Unsharp ${"%.1f".format(unsharpScale)}×"
-    if (!bwCorrection) opticsChanges += "B/W correction off"
+    if (unsharpScale != 1f) opticsChanges += "${if (effectiveMode == EngineMode.DIGITAL_SIM) "Clarity" else "Unsharp"} ${"%.1f".format(unsharpScale)}×"
+    if (effectiveMode == EngineMode.SPEKTRAFILM && !bwCorrection) opticsChanges += "B/W correction off"
     val diffusionChanged = diffusionStrength != 0f || diffusionFamily != 0 || diffusionSize != 1f || diffusionWarmth != 0f
     fun summarize(changes: List<String>): String =
         if (changes.isEmpty()) "Stock defaults" else changes.joinToString(" · ")
@@ -1271,13 +1271,16 @@ private fun RedevelopSheet(
                             RedevelopLabelRow("Chromatic aberration", "%.1f×".format(caScale))
                             RedevelopScaleSlider(caScale, { caScale = it }, accent, Prefs.haptics, "Chromatic aberration ${"%.1f".format(caScale)} times")
                             RedevelopGroupLabel("Chemistry")
-                            RedevelopLabelRow("Scatter", "%.1f×".format(scatterScale))
-                            RedevelopScaleSlider(scatterScale, { scatterScale = it }, accent, Prefs.haptics, "Scatter ${"%.1f".format(scatterScale)} times")
+                            // Dynamic per mode (beta.76): Scatter is Physics-only (Digital glow tail uses it internally at fixed weight).
+                            if (effectiveMode == EngineMode.SPEKTRAFILM) {
+                                RedevelopLabelRow("Scatter", "%.1f×".format(scatterScale))
+                                RedevelopScaleSlider(scatterScale, { scatterScale = it }, accent, Prefs.haptics, "Scatter ${"%.1f".format(scatterScale)} times")
+                            }
                             RedevelopLabelRow("Halation size", "%.2f×".format(halationSize))
                             RedevelopRangeSlider(halationSize, 0.25f, 3f, 55, { halationSize = it }, accent, Prefs.haptics, "Halation size ${"%.2f".format(halationSize)}")
                             RedevelopLabelRow(if (effectiveMode == EngineMode.DIGITAL_SIM) "Highlight tone" else "Highlight boost", "%.1f×".format(boostScale))
                             RedevelopScaleSlider(boostScale, { boostScale = it }, accent, Prefs.haptics, "Highlight boost ${"%.1f".format(boostScale)} times")
-                            RedevelopLabelRow("DIR couplers", "%.2f×".format(dirAmount))
+                            RedevelopLabelRow(if (effectiveMode == EngineMode.DIGITAL_SIM) "LUT amount" else "DIR couplers", "%.2f×".format(dirAmount))
                             RedevelopRangeSlider(dirAmount, 0f, 1f, 20, { dirAmount = it }, accent, Prefs.haptics, "DIR couplers ${"%.2f".format(dirAmount)}")
                             RedevelopLabelRow(if (effectiveMode == EngineMode.DIGITAL_SIM) "Color Chrome" else "DIR spread", "%.2f×".format(dirSpread))
                             RedevelopRangeSlider(dirSpread, 0.25f, 3f, 55, { dirSpread = it }, accent, Prefs.haptics, "DIR spread ${"%.2f".format(dirSpread)}")
@@ -1370,7 +1373,10 @@ private fun RedevelopSheet(
                             RedevelopGroupLabel("Sharpening")
                             RedevelopLabelRow(if (effectiveMode == EngineMode.DIGITAL_SIM) "Clarity" else "Unsharp mask", "%.1f×".format(unsharpScale))
                             RedevelopScaleSlider(unsharpScale, { unsharpScale = it }, accent, Prefs.haptics, "Unsharp mask ${"%.1f".format(unsharpScale)} times")
-                            RedevelopToggleRow("Scanner B/W correction", bwCorrection, accent, "Scanner B/W correction") { bwCorrection = it }
+                            // Dynamic per mode (beta.76): B/W correction is Physics-only (verified Digital packs have bwEnabled=0).
+                            if (effectiveMode == EngineMode.SPEKTRAFILM) {
+                                RedevelopToggleRow("Scanner B/W correction", bwCorrection, accent, "Scanner B/W correction") { bwCorrection = it }
+                            }
                         }
                         Spacer(Modifier.height(10.dp))
 
