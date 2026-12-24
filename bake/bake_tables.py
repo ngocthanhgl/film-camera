@@ -348,6 +348,16 @@ def main() -> int:
     _p.io.scan_film = args.positive
     _p = _digest(_p)
     h, g = _p.film_render.halation, _p.film_render.grain
+    # post-beta.83 local (owner directive): Kodak Gold 200 halation strengths
+    # overridden to the v2 triangulated coefficients -- ENS 500T measured
+    # coeff_R 0.139 x filmlabpro Gold/500T published intensity ratio
+    # (0.10/0.08) = 0.174, gains (1, 0.20, 0.05) from the filmlabpro Gold
+    # tint -- so Mode A and Mode B Gold defaults (halationScale 1.0) carry
+    # the same halation amount. Deviates from the pinned spektrafilm
+    # weak-AH preset (0.08/0.02/0.0) by owner instruction; every other
+    # stock unchanged. Sigma/bounces stay preset. See docs/VERIFY.md.
+    if args.film == "kodak_gold_200":
+        h.halation_strength = (0.174, 0.0348, 0.0087)
     scalars = {
         "note": "Runtime-applied scalars (NOT baked). B/W corrections ON (our DECISION, spec §8.4/§8.1-P); boost uses frame max.",
         "density_curve_gamma": float(_p.film_render.density_curve_gamma),
