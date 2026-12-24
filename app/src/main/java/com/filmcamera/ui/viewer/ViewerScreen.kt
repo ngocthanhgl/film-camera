@@ -285,8 +285,8 @@ fun ViewerScreen(
         showingNeutral = false
         compareEngaged = false
     }
-        val engageNeutral: () -> Unit = {
-            if (showInfo) return@engageNeutral
+    val engageNeutral: () -> Unit = {
+            if (!showInfo) {
                     compareEngaged = true
             if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.Confirm)
             Prefs.compareHintShown = true
@@ -321,6 +321,7 @@ fun ViewerScreen(
                     out.delete()
                     File(out.absolutePath + ".debug.json").delete()
                 }
+            }
             }
     }
 
