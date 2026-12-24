@@ -443,10 +443,15 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 ?.toIntOrNull()
 
         fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = -1f, grainScale: Float = -1f, bloomScale: Float = 0f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = -1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = -1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = -1f, printGammaR: Float = -1f, printGammaG: Float = -1f, printGammaB: Float = -1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = -1f, viewGlare: Float = DEFAULT_VIEW_GLARE, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, starFilterType: Int = DEFAULT_STAR_FILTER_TYPE, paperProfileId: String = "", targetUri: String? = null, engineMode: Int = 0, drMode: Int = 0, drGainEv: Float = 0f, wbShiftR: Float = 1f, wbShiftB: Float = 1f, claritySteps: Float = 0f) {
-            // Per-film halation default (weak-AH stocks 0.5, strong stocks 1.0);
-            // sentinel -1 = use the selected film's default. Explicit values pass through.
-            val halationScaleEff = if (halationScale < 0f) film.halationScaleDefault else halationScale
+            // Per-film halation default; sentinel -1 = film default, resolved
+            // mode-aware (post-beta.83 local): Physics uses
+            // film.halationScaleDefault (Gold 200 = 2.0, owner autoshot
+            // directive); Digital uses 1.0, or 0 for films whose default is
+            // 0 (bastibe cores, T5). Explicit values pass through.
             val simModeEff = engineMode == 1
+            val halationScaleEff = if (halationScale >= 0f) halationScale
+                else if (simModeEff) (if (film.halationScaleDefault == 0f) 0f else 1f)
+                else film.halationScaleDefault
             val grainScaleEff = if (grainScale < 0f) {
                 if (simModeEff) com.filmcamera.domain.DigitalSimDefaults.forFilm(film).grainScale else film.grainScaleDefault
             } else grainScale

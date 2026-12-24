@@ -91,6 +91,14 @@ enum class Film(
         // owner directive: online extraction as reference, Mode A explicitly
         // NOT the reference; shipped grid vs PoLUT cascade dE00 mean 0.19).
         simVerified = true,
+        // post-beta.83 local (owner: autoshot-first app, JPEG used as-is):
+        // Mode A default halation scale 2.0x the calibrated pack coefficient
+        // (0.174) -- at 1.0x the renormalized Mode A form measured ~half
+        // Mode B v2's encoded edge effect (Raw1 max +59 vs +125 codes),
+        // reading weak for a no-edit workflow. Mode B default stays 1.0x
+        // (v2 engine coefficient; worker/sheet resolve Digital sentinel
+        // mode-aware). Slider still per-photo adjustable; see VERIFY.md.
+        halationScaleDefault = 2.0f,
     ),
     FUJI_C200(
         profileId = "fujifilm_c200",
