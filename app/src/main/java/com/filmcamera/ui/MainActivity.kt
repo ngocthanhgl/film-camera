@@ -498,6 +498,10 @@ class MainActivity : ComponentActivity() {
                                     com.filmcamera.domain.CameraLens.TELE -> 85
                                     else -> 23
                                 },
+                                // HDR bracket toggle (post-beta.85 local, default off):
+                                // 3-frame -2/0/+2 EV burst merged to one DNG.
+                                bracketEv = if (runCatching { Prefs.hdrBracket }.getOrDefault(false)) listOf(-2f, 0f, 2f) else null,
+                                captureBracket = viewModel::captureBracket,
                             )
                             // Keep the counter in step with the file actually written
                             // (DngCapture may have advanced past an occupied frame).

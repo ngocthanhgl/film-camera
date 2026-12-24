@@ -487,6 +487,40 @@ class CameraViewModel : ViewModel() {
         return controller?.captureRaw(file) ?: RawCaptureOutcome(false)
     }
 
+    /**
+     * HDR bracket (post-beta.85 local): capture [files] at [evOffsets] EV
+     * sequentially through the single-frame path (stillCompExtraSteps added
+     * to still AE comp only; preview untouched, metering per frame).
+     * Actual gains are derived from RESULT exposure products relative to
+     * the 0 EV frame, falling back to requested offsets when absent.
+     */
+    suspend fun captureBracket(files: List<File>, evOffsets: List<Float>): BracketCaptureOutcome {
+        val refIdx = evOffsets.indexOf(0f).let { if (it < 0) 0 else it }
+        val outcomes = mutableListOf<RawCaptureOutcome>()
+        try {
+            for ((i, ev) in evOffsets.withIndex()) {
+                if (i >= files.size) break
+                controller?.stillCompExtraSteps = controller?.compStepsForEv(ev) ?: 0
+                outcomes += captureRaw(files[i])
+            }
+        } finally {
+            controller?.stillCompExtraSteps = 0
+        }
+        val ref = outcomes.getOrNull(refIdx) ?: RawCaptureOutcome(false)
+        val refProd = ref.exposureProduct
+        val gains = evOffsets.mapIndexed { i, ev ->
+            val p = outcomes.getOrNull(i)?.exposureProduct ?: 0.0
+            if (p > 0 && refProd > 0) (Math.log(p / refProd) / Math.log(2.0)).toFloat() else ev
+        }
+        val firstOk = outcomes.firstOrNull { it.ok }
+        return BracketCaptureOutcome(
+            ok = ref.ok || firstOk != null,
+            ref = if (ref.ok) ref else (firstOk ?: ref),
+            gainEv = gains,
+            outcomes = outcomes,
+        )
+    }
+
     fun currentZoomRatio(): Float = (lensZoomBase * _uiState.value.zoom).coerceAtLeast(0.1f)
 
     override fun onCleared() {

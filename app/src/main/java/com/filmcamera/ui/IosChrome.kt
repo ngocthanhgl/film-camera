@@ -107,6 +107,7 @@ object AppIcons {
     val Aperture = com.filmcamera.R.drawable.ic_lucide_aperture
     val Zap = com.filmcamera.R.drawable.ic_lucide_zap
     val Grid = com.filmcamera.R.drawable.ic_lucide_layout_grid
+    val Layers = com.filmcamera.R.drawable.ic_lucide_layers
 }
 
 /** One Lucide glyph, tinted. Size comes from [modifier] (default 22dp). */

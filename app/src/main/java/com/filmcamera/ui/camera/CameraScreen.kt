@@ -605,9 +605,9 @@ private fun BottomDock(
     // capsule + EV chip + settings always fit the row (never clipped).
     val screenWdp = LocalConfiguration.current.screenWidthDp.dp
     val lensCount = lenses.size.coerceAtLeast(1)
-    val lensSegW = ((screenWdp - 40.dp - 56.dp - 24.dp - 8.dp - 64.dp) / lensCount)
+    val lensSegW = ((screenWdp - 40.dp - 56.dp - 68.dp - 24.dp - 8.dp - 64.dp) / lensCount)
         .coerceIn(36.dp, 52.dp)
-    val evChipW = (screenWdp - 40.dp - (lensSegW * lensCount + 8.dp) - 56.dp - 24.dp)
+    val evChipW = (screenWdp - 40.dp - (lensSegW * lensCount + 8.dp) - 56.dp - 56.dp - 36.dp)
         .coerceAtLeast(40.dp)
 
     // Hoisted descriptions — stringResource must not be called inside a semantics lambda.
@@ -617,9 +617,11 @@ private fun BottomDock(
     val rollDesc = stringResource(R.string.roll_title)
     val evDesc = stringResource(R.string.ev_control)
     val lensDesc = stringResource(R.string.lens_control)
+    val hdrDesc = "HDR bracket merge"
 
     // beta.73: Digital Sim lists only verified real-film stocks (Gold/Portra).
     val digitalSim = remember { Prefs.engineMode } == EngineMode.DIGITAL_SIM
+    var hdrOn by remember { mutableStateOf(runCatching { Prefs.hdrBracket }.getOrDefault(false)) }
     val films = Film.visibleFilms(digitalSim)
     val pagerState = rememberPagerState(initialPage = films.indexOf(film).coerceAtLeast(0)) { films.size }
 
@@ -679,6 +681,17 @@ private fun BottomDock(
                 hapticsOn = hapticsOn,
                 onLensSelected = onLensSelected,
                 description = lensDesc,
+            )
+            GlassIconButton(
+                onClick = {
+                    hdrOn = !hdrOn
+                    Prefs.hdrBracket = hdrOn
+                    if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                },
+                icon = DockIcon.HDR_BRACKET,
+                description = hdrDesc,
+                tint = if (hdrOn) accent else Color.White,
+                buttonSize = 56.dp,
             )
             GlassIconButton(
                 onClick = onOpenSettings,
@@ -842,7 +855,7 @@ private fun BottomDock(
 }
 
 /** Glass circular button — #1C1C1E @85%, 1dp white @12% border, thin rounded outline icon. */
-enum class DockIcon { INFO, SETTINGS, FLASH, GRID }
+enum class DockIcon { INFO, SETTINGS, FLASH, GRID, HDR_BRACKET }
 
 /** Glass circular button — Lucide pack icon (see AppIcons in IosChrome). */
 @Composable
@@ -870,6 +883,7 @@ private fun GlassIconButton(
                 DockIcon.SETTINGS -> com.filmcamera.ui.AppIcons.Settings
                 DockIcon.FLASH -> com.filmcamera.ui.AppIcons.Zap
                 DockIcon.GRID -> com.filmcamera.ui.AppIcons.Grid
+                DockIcon.HDR_BRACKET -> com.filmcamera.ui.AppIcons.Layers
             },
             tint = tint,
             modifier = Modifier.size(22.dp),

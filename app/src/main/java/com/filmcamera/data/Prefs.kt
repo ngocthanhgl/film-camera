@@ -50,6 +50,11 @@ object Prefs {
         var exportDng: Boolean
             get() = runCatching { sp.getBoolean("export_dng", false) }.getOrDefault(false)
             set(v) = sp.edit().putBoolean("export_dng", v).apply()
+        // HDR bracket capture (post-beta.85 local): 3-frame -2/0/+2 EV burst
+        // merged to one DNG before develop. Off (default) = single frame.
+        var hdrBracket: Boolean
+            get() = runCatching { sp.getBoolean("hdr_bracket", false) }.getOrDefault(false)
+            set(v) = sp.edit().putBoolean("hdr_bracket", v).apply()
         var grid: String
             get() = runCatching { sp.getString("grid", "OFF") }.getOrNull() ?: "OFF"
             set(v) = sp.edit().putString("grid", v).apply()
@@ -112,6 +117,9 @@ object Prefs {
     var exportDng: Boolean
         get() = prefsCached.exportDng
         set(v) { prefsCached.exportDng = v }
+    var hdrBracket: Boolean
+        get() = prefsCached.hdrBracket
+        set(v) { prefsCached.hdrBracket = v }
     var grid: String
         get() = prefsCached.grid
         set(v) { prefsCached.grid = v }

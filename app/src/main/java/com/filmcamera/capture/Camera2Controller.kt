@@ -64,6 +64,20 @@ data class RawCaptureOutcome(
     val noiseSensitivity: Int = 0,
     /** beta.82 T2: DR capture gain recorded for develop (+n EV), 0 = none. */
     val drGainEv: Float = 0f,
+    /** Still RESULT exposure product (exposureTimeNs x sensitivity); 0 if absent.
+     *  HDR bracket merge uses ratios of these as actual frame gains. */
+    val exposureProduct: Double = 0.0,
+)
+
+/** HDR bracket capture result (post-beta.85 local): per-frame outcomes were
+ *  captured at [gainEv] relative to the reference (0 EV) frame; [ref] is the
+ *  reference frame's outcome (sidecar/develop inputs ride on it). */
+data class BracketCaptureOutcome(
+    val ok: Boolean,
+    val ref: RawCaptureOutcome,
+    val gainEv: List<Float>,
+    /** Per-frame outcomes aligned with the requested frame list. */
+    val outcomes: List<RawCaptureOutcome> = emptyList(),
 )
 
 /** Metering frame facts (beta.35): sensor exposure of the meter frame + RAW stats. */
@@ -186,6 +200,10 @@ class Camera2Controller(
     /** beta.64 (Mode B only): whiteEv-derived metering highlight target
      *  (sensor fraction); 0 = legacy rawMeterTarget. */
     @Volatile var meterWhiteTarget: Float = 0f
+    /** HDR bracket (post-beta.85 local): extra AE-comp steps added to still
+     *  builders only (preview untouched); set per bracket frame by the
+     *  ViewModel, 0 = legacy single-frame behavior verbatim. */
+    @Volatile var stillCompExtraSteps: Int = 0
 
     private fun drStepsNow(): Int {
         if (drBiasEv == 0f) return 0
@@ -197,6 +215,12 @@ class Camera2Controller(
     private fun baseCompSteps(): Int {
         val info = current ?: return evSteps
         return (evSteps + drStepsNow()).coerceIn(info.aeRange.first, info.aeRange.last)
+    }
+
+    /** EV offset -> AE comp steps for HDR bracketing (sensor step size). */
+    fun compStepsForEv(ev: Float): Int {
+        val step = (current?.aeStep ?: 0.1f).coerceAtLeast(0.01f)
+        return (ev / step).roundToInt()
     }
     @Volatile var zoomRatio: Float = 1f
         private set
@@ -736,6 +760,19 @@ class Camera2Controller(
                 runCatching { img?.close() }
             }
         }, handler)
+        fun applyOis(r: CaptureRequest.Builder) {
+            // OIS was never enabled before (post-beta.85 local): enable for
+            // stills when the sensor supports it (preview untouched). Per-frame
+            // blur drops; inter-frame OIS drift is translation-aligned by the
+            // HDR merge. Silent no-op when unsupported.
+            runCatching {
+                val modes = manager.getCameraCharacteristics(info.cameraId)
+                    .get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+                if (modes?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) == true) {
+                    r.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+                }
+            }
+        }
         fun buildLegacyStill(): CaptureRequest.Builder {
             val r = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
             previewSurface?.let { r.addTarget(it) }
@@ -743,7 +780,8 @@ class Camera2Controller(
             r.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             r.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
             r.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-            r.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, baseCompSteps())
+            r.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, baseCompSteps() + stillCompExtraSteps)
+            applyOis(r)
             applyFocusRegions(r)
             r.set(CaptureRequest.FLASH_MODE,
                 if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
@@ -763,7 +801,8 @@ class Camera2Controller(
             r.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             r.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
             r.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-            r.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, pp.compSteps)
+            r.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, pp.compSteps + stillCompExtraSteps)
+            applyOis(r)
             // AF/AE/AWB regions from the snapshot (same set legacy applies).
             focusSnap?.let { rect ->
                 val arr = arrayOf(rect)
@@ -845,6 +884,11 @@ class Camera2Controller(
         } else 0f
         var noiseProfile: List<Pair<Double, Double>> = emptyList()
         var noiseSensitivity = 0
+        val exposureProduct = runCatching {
+            val tS = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+            val isoS = result.get(CaptureResult.SENSOR_SENSITIVITY)
+            if (tS != null && isoS != null && tS > 0 && isoS > 0) tS.toDouble() * isoS.toDouble() else 0.0
+        }.getOrDefault(0.0)
         return try {
             withContext(Dispatchers.IO) {
                 val chars = manager.getCameraCharacteristics(info.cameraId)
@@ -875,6 +919,7 @@ class Camera2Controller(
                 true, exactBiasEv.coerceIn(-4f, 4f), manualUsed,
                 meteringFail, meteringP999, meteringBiasPlan,
                 noiseProfile, noiseSensitivity, drCaptureGainEv,
+                exposureProduct = exposureProduct,
             )
         } catch (e: Exception) {
             Log.w("Camera2Controller", "DNG write failed", e)

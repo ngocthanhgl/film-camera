@@ -65,6 +65,10 @@ object DngCapture {
         lens: String = "MAIN",
         zoomRatio: Float = 1f,
         lensMm: Int = 0,
+        /** HDR bracket (post-beta.85 local): EV offsets per frame (e.g.
+         *  [-2,0,2]); null = legacy single-frame capture. */
+        bracketEv: List<Float>? = null,
+        captureBracket: (suspend (List<File>, List<Float>) -> BracketCaptureOutcome)? = null,
     ): RawCapture {
         // App-private DNG store: files/dng/<filmId>/frame_####.dng (+ sidecar).
         // Never overwrite an existing frame: the prefs counter has produced the same number
@@ -90,11 +94,57 @@ object DngCapture {
         val sidecar = File(dir, nameFor(".json"))
         val lsm = File(dir, nameFor(".lsm"))
         runCatching { lsm.delete() }
-        val outcome = try {
-            capture(dng)
-        } catch (e: Exception) {
-            dng.delete(); sidecar.delete(); lsm.delete()
-            throw e
+        var hdrGains: List<Float> = emptyList()
+        val outcome: RawCaptureOutcome = if (bracketEv != null && captureBracket != null) {
+            // HDR bracket path (post-beta.85 local): capture burst frames to
+            // temp files, merge into the reserved frame file (template =
+            // chosen reference frame), delete temps. Any failure degrades
+            // to the reference frame alone, then to a legacy single capture.
+            val bFiles = bracketEv.indices.map { i ->
+                File(dir, "frame_" + "%04d".format(frame) + "_b$i.dng").apply { if (exists()) delete() }
+            }
+            val bRes = runCatching { captureBracket(bFiles, bracketEv) }.getOrNull()
+            val okIdx = bRes?.let { r ->
+                r.outcomes.indices.filter { r.outcomes[it].ok && bFiles[it].exists() && bFiles[it].length() > 0 }
+            } ?: emptyList()
+            if (bRes != null && bRes.ok && okIdx.isNotEmpty()) {
+                val wantRef = bracketEv.indexOf(0f).let { if (it < 0) 0 else it }
+                val chosenPos = okIdx.indexOf(wantRef).let { if (it < 0) 0 else it }
+                val chosen = okIdx[chosenPos]
+                val gains = okIdx.map { bRes.gainEv[it] - bRes.gainEv[chosen] }
+                try {
+                    val bytes = okIdx.map { bFiles[it].readBytes() }
+                    dng.outputStream().use { out -> HdrMerge.merge(bytes, gains, chosenPos, out) }
+                    hdrGains = gains
+                } catch (e: Exception) {
+                    bFiles[chosen].copyTo(dng, overwrite = true)
+                }
+                val refLsm = File(dir, bFiles[chosen].nameWithoutExtension + ".lsm")
+                if (refLsm.exists()) runCatching { refLsm.copyTo(lsm, overwrite = true) }
+                bFiles.forEach {
+                    it.delete()
+                    File(dir, it.nameWithoutExtension + ".lsm").delete()
+                }
+                bRes.outcomes[chosen]
+            } else {
+                bFiles.forEach {
+                    it.delete()
+                    File(dir, it.nameWithoutExtension + ".lsm").delete()
+                }
+                try {
+                    capture(dng)
+                } catch (e: Exception) {
+                    dng.delete(); sidecar.delete(); lsm.delete()
+                    throw e
+                }
+            }
+        } else {
+            try {
+                capture(dng)
+            } catch (e: Exception) {
+                dng.delete(); sidecar.delete(); lsm.delete()
+                throw e
+            }
         }
         if (!outcome.ok) {
             // Never leave a partial/orphaned DNG occupying the frame number.
@@ -111,7 +161,7 @@ object DngCapture {
                  "zoomRatio":$zoomRatio,"lensMm":$lensMm,"sensorRotation":$sensorRotation,
                  "lensShading":${if (lsm.exists()) 1 else 0},
                  "meteringBiasEv":${outcome.meteringBiasEv},"meteringManual":${if (outcome.manual) 1 else 0},
-                 "meteringFail":"${outcome.meteringFail.replace("\"", "'")}","meteringP999":${outcome.meteringP999},"meteringBiasPlan":${outcome.meteringBiasPlan},"drGainEv":${outcome.drGainEv},
+                 "meteringFail":"${outcome.meteringFail.replace("\"", "'")}","meteringP999":${outcome.meteringP999},"meteringBiasPlan":${outcome.meteringBiasPlan},"drGainEv":${outcome.drGainEv},"hdrBracket":${if (hdrGains.isNotEmpty()) 1 else 0},"hdrGainsEv":[${hdrGains.joinToString(",")}],
                  "noiseProfile":[${outcome.noiseProfile.joinToString(",") { "[${it.first},${it.second}]" }}],"noiseSensitivity":${outcome.noiseSensitivity},
                  "timestampEpochMs":${System.currentTimeMillis()},"rotation":$rotation}
                 """.trimIndent()
