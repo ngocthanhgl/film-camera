@@ -928,6 +928,14 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees, boo
         clipMask[i] = plane[i] >= 0.999f ? 1 : 0;
       }
   });
+  {  // T6 evidence dump (env-gated): header u32le{w,h} + uint8 mask plane
+    if (const char* md = std::getenv("FC_CLIPMASK_DUMP")) {
+      std::ofstream o(md, std::ios::binary);
+      uint32_t hdr[2] = {(uint32_t)cw, (uint32_t)ch};
+      o.write((const char*)hdr, sizeof(hdr));
+      o.write((const char*)clipMask.data(), clipMask.size());
+    }
+  }
 
   // --- Noise-profile mosaic denoise (beta.51 C3, before lens shading) ---
   // Runs on the normalized plane (profile-defined domain), after CFA phase
