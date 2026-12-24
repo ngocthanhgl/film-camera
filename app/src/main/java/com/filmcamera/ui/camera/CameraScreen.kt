@@ -1096,7 +1096,7 @@ private fun EvChip(
     }
 }
 
-/** Focus reticle — iOS-style yellow corner brackets centred exactly on the tap point. */
+/** Focus reticle — rounded corner brackets centred exactly on the tap point (iOS-style yellow when focused). */
 @Composable
 private fun FocusReticle(xFraction: Float, yFraction: Float, focused: Boolean, failed: Boolean) {
     val color = when {
@@ -1118,15 +1118,23 @@ private fun FocusReticle(xFraction: Float, yFraction: Float, focused: Boolean, f
                 .size(72.dp),
         ) {
             val sw = 2.5.dp.toPx()
-            val inset = 14.dp.toPx() // corner length
+            val arm = 19.dp.toPx() // corner arm length along each edge
+            val r = 11.dp.toPx() // corner radius (beta.83: rounded brackets, owner pick A)
             val w = size.width; val h = size.height
-            val corners = listOf(
-                Offset(0f, inset) to Offset(0f, 0f), Offset(0f, 0f) to Offset(inset, 0f),
-                Offset(w - inset, 0f) to Offset(w, 0f), Offset(w, 0f) to Offset(w, inset),
-                Offset(w, h - inset) to Offset(w, h), Offset(w, h) to Offset(w - inset, h),
-                Offset(inset, h) to Offset(0f, h), Offset(0f, h) to Offset(0f, h - inset),
-            )
-            corners.forEach { (a, b) -> drawLine(color, a, b, sw, cap = androidx.compose.ui.graphics.StrokeCap.Round) }
+            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            // four rounded corners: arc + two arms each
+            drawArc(color, 180f, 90f, false, Offset(0f, 0f), androidx.compose.ui.geometry.Size(2 * r, 2 * r), style = stroke)
+            drawLine(color, Offset(0f, r), Offset(0f, arm), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(color, Offset(r, 0f), Offset(arm, 0f), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawArc(color, 270f, 90f, false, Offset(w - 2 * r, 0f), androidx.compose.ui.geometry.Size(2 * r, 2 * r), style = stroke)
+            drawLine(color, Offset(w - r, 0f), Offset(w - arm, 0f), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(color, Offset(w, r), Offset(w, arm), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawArc(color, 0f, 90f, false, Offset(w - 2 * r, h - 2 * r), androidx.compose.ui.geometry.Size(2 * r, 2 * r), style = stroke)
+            drawLine(color, Offset(w, h - r), Offset(w, h - arm), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(color, Offset(w - r, h), Offset(w - arm, h), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawArc(color, 90f, 90f, false, Offset(0f, h - 2 * r), androidx.compose.ui.geometry.Size(2 * r, 2 * r), style = stroke)
+            drawLine(color, Offset(0f, h - r), Offset(0f, h - arm), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(color, Offset(r, h), Offset(arm, h), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
             drawCircle(color, radius = 2.dp.toPx(), center = Offset(w / 2, h / 2))
         }
     }
