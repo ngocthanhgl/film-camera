@@ -40,7 +40,7 @@ fun main() {
     check("bottom area constant", FrameFit.BOTTOM_AREA_DP == FrameFit.CAROUSEL_DP + FrameFit.SHUTTER_ROW_DP + FrameFit.PADDING_DP)
 
     // --- §9 stocks: 18, paths, papers, verified profile ids ---
-    check("eighteen films", Film.entries.size == 18, "${Film.entries}")
+    check("eighteen films", Film.visibleFilms(false).size == 18 && Film.entries.count { it.simOnly } == 4, "${Film.entries}")
     check("ektar profile id", Film.EKTAR_100.profileId == "kodak_ektar_100" && Film.EKTAR_100.paperProfileId == "kodak_portra_endura")
     check("portra800 profile id", Film.PORTRA_800.profileId == "kodak_portra_800" && Film.PORTRA_800.iso == 800)
     check("pro400h profile id", Film.PRO_400H.profileId == "fujifilm_pro_400h" && Film.PRO_400H.paperProfileId == "fujifilm_crystal_archive_typeii")
@@ -67,7 +67,7 @@ fun main() {
     check("film labels unique", Film.entries.map { it.label }.distinct().size == Film.entries.size)
     check("film iso sane", Film.entries.all { it.iso in 1..12800 })
     check("positives have no paper", Film.entries.filter { it.path == FilmPath.POSITIVE_SCAN }.all { it.paperProfileId == null })
-    check("negatives all have papers", Film.entries.filter { it.path == FilmPath.NEGATIVE_PRINT }.all { !it.paperProfileId.isNullOrBlank() })
+    check("negatives all have papers", Film.entries.filter { it.path == FilmPath.NEGATIVE_PRINT && !it.simOnly }.all { !it.paperProfileId.isNullOrBlank() })
 
     // --- §6.3/§7.9 exposure ---
     check("ae bias -0.3", Exposure.AE_BIAS_EV == -0.3f)
