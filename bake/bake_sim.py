@@ -230,7 +230,26 @@ def fetch_hald(hald: dict) -> Path:
     if ok(dest):
         return dest
     url = hald["url"]
-    data = urllib.request.urlopen(url, timeout=180).read()
+    last_err = None
+    for attempt in range(5):
+        try:
+            data = urllib.request.urlopen(url, timeout=180).read()
+            break
+        except urllib.error.HTTPError as e:
+            last_err = e
+            if e.code not in (429, 500, 502, 503) or attempt == 4:
+                raise
+            delay = float(e.headers.get("Retry-After", 0) or 0) or (2.0 ** attempt)
+            print(f"fetch {name}: HTTP {e.code}, retry in {delay:.0f}s")
+            time.sleep(delay)
+        except urllib.error.URLError as e:
+            last_err = e
+            if attempt == 4:
+                raise
+            print(f"fetch {name}: {e}, retry in {2.0 ** attempt:.0f}s")
+            time.sleep(2.0 ** attempt)
+    else:
+        raise last_err
     got = hashlib.sha256(data).hexdigest()
     if got != want:
         raise RuntimeError(f"HaldCLUT sha256 mismatch for {name}: got {got}, want {want} ({url})")
