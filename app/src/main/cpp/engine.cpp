@@ -992,10 +992,11 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     }
     // Placement-lite opt-in (autoPrint in B; default OFF via plumbing):
     // comp-free median lift toward refLum, clamped [-0.3, +0.7] EV.
-    // beta.82: bastibe measured-LUT cores ALWAYS placement-lite (their LUTs
-    // were trained on camera-metered renders; the toggle gates peva slots
-    // only). Bastibe clamp widened to Fuji metering range [-1.0, +2.0] EV.
-    if (prm.autoPrintExposure || sim.coreType == 1) {
+    // beta.82 T4: placement-lite respects the toggle for ALL cores (default
+    // OFF = fixed anchorEv exposure offset, grey-card calibrated at bake).
+    // Clamp [-0.3,+0.7] EV for every core (was bastibe always-on [-1,+2],
+    // which brightened low-key scenes toward the median).
+    if (prm.autoPrintExposure) {
       const size_t npixB = (size_t)img.w * (size_t)img.h;
       const int stepB = (int)std::max(1.0, std::ceil(std::sqrt((double)npixB / 262144.0)));
       std::vector<float> lumB;
@@ -1023,8 +1024,8 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
           const double v75 = (double)lumB[(size_t)(0.75 * (double)(lumB.size() - 1))] * std::exp2(-(double)prm.sceneEv) * std::exp2((double)prm.drGainEv);
           needLite = std::min(needLite, std::log2((double)sim.refLum / std::max(v75, 1e-9)));
         }
-        const double liteLo = sim.coreType == 1 ? -1.0 : -0.3;
-        const double liteHi = sim.coreType == 1 ? 2.0 : 0.7;
+        const double liteLo = -0.3;
+        const double liteHi = 0.7;
         const double gLite = std::clamp(needLite, liteLo, liteHi);
         if (std::fabs(gLite) > 1e-4) {
           const float sLite = (float)std::exp2(gLite);
