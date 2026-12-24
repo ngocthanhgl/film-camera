@@ -1554,24 +1554,6 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // beta.64: the beta.61 DIR-spread chroma-bleed block is REMOVED in B --
     // dirSpread now maps to Color Chrome depth in the fused loop above
     // (depth_eff = packDepth * dirSpread, clamped <= 0.09).
-    // Digital grain (post-tone, pre-unsharp) with Stage 6c top-up (beta.64):
-    // sensor noise surviving NR already contributes noiseOutSigma, so the
-    // added grain is topped up to the target amplitude only:
-    // ampEff = sqrt(max((0.5a)^2, a^2 - noiseOut^2)), a = sim.grainAmount *
-    // grainScale * isoSq. Replaces the legacy residual-0.20 behaviour in B
-    // (Mode A paths untouched). No measurement -> noiseOut=0 -> ampEff=a.
-    {
-      const auto tGr0 = std::chrono::steady_clock::now();
-      const float isoSq = isoGrainFactorSq(lin.iso, lin.noiseVarResidual);
-      const float aAmp = sim.grainAmount * prm.grainScale * isoSq;
-      float gScaleEff = prm.grainScale;
-      if (aAmp > 0.f && noiseOutSigma > 0.f) {
-        const float ampEff = std::sqrt(std::max(0.25f * aAmp * aAmp, aAmp * aAmp - noiseOutSigma * noiseOutSigma));
-        gScaleEff = prm.grainScale * (ampEff / aAmp);
-      }
-      applyDigitalGrain(img, sim, gScaleEff, prm.grainSize, isoSq);
-      msGrain = msSince(tGr0);
-    }
     progress(0.80f);
     // Shared tail: scanner blur + sim unsharp (encode tail below is common).
     if (prm.scannerBlurUm > 0.f) {
@@ -1589,6 +1571,24 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       Image3 sharp(img.w, img.h);
       unsharpMask(img, sharp, sim.unsharpSigmaPx, sim.unsharpAmount);
       img.px.swap(sharp.px);
+    }
+    // Digital grain (post-tone, POST-unsharp (beta.82: Fuji grain overlays after sharpening, never sharpened itself)) with Stage 6c top-up (beta.64):
+    // sensor noise surviving NR already contributes noiseOutSigma, so the
+    // added grain is topped up to the target amplitude only:
+    // ampEff = sqrt(max((0.5a)^2, a^2 - noiseOut^2)), a = sim.grainAmount *
+    // grainScale * isoSq. Replaces the legacy residual-0.20 behaviour in B
+    // (Mode A paths untouched). No measurement -> noiseOut=0 -> ampEff=a.
+    {
+      const auto tGr0 = std::chrono::steady_clock::now();
+      const float isoSq = isoGrainFactorSq(lin.iso, lin.noiseVarResidual);
+      const float aAmp = sim.grainAmount * prm.grainScale * isoSq;
+      float gScaleEff = prm.grainScale;
+      if (aAmp > 0.f && noiseOutSigma > 0.f) {
+        const float ampEff = std::sqrt(std::max(0.25f * aAmp * aAmp, aAmp * aAmp - noiseOutSigma * noiseOutSigma));
+        gScaleEff = prm.grainScale * (ampEff / aAmp);
+      }
+      applyDigitalGrain(img, sim, gScaleEff, prm.grainSize, isoSq);
+      msGrain = msSince(tGr0);
     }
     (void)starWhiteScale;
     stageMean("digital sim", img);

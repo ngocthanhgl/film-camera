@@ -405,6 +405,14 @@ def build_params(entry: dict, pid: str):
     for k in ("bakedH", "bakedS", "bakedDR", "bakedClarity", "fxDepth", "chromeDepth",
               "colorStep", "bloomAmt", "targetH", "targetS", "targetDREv", "packClaritySteps"):
         P[k] = float(entry.get(k, 0.0))
+    if P.get("coreType") == 1:
+        # beta.82: bastibe measured LUT already carries the camera tone curve
+        # (H/S/DR/FX included); peva-era inventory deltas would stack a second
+        # tone shaping on top (measured: provia slot had drDelta=-0.333,
+        # hDelta=+1.0 double-apply). Zero them; Stage 1/2-4 stay inert.
+        for k in ("bakedH", "bakedS", "bakedDR", "bakedClarity", "fxDepth", "chromeDepth",
+                  "colorStep", "bloomAmt", "targetH", "targetS", "targetDREv", "packClaritySteps"):
+            P[k] = 0.0
     P["whiteEv"] = probe_white_ev(P)
     if P.get("density") is not None or P.get("warp10") is not None or P.get("pevaPipe") is not None:
         # beta.73/74: the fitted transform IS the whole look -- zero every
