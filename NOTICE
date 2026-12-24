@@ -18,14 +18,24 @@ sha256-verified by bake/bake_sim.py, never shipped as-is):
 - t3mujinpack HaldCLUTs remain MIT (Copyright (c) 2017 Joao Almeida);
   see their entries in bake/sim_sources.json and docs/VERIFY.md.
 
-- koellmann/film-lab Kodak Gold 200 LUT used in Digital Sim (Mode B)
-  colour core for the Kodak Gold 200 slot:
+- PoLUT Kodak Gold 200 cascade LUT used in Digital Sim (Mode B) colour
+  core for the Kodak Gold 200 slot:
+  https://github.com/TomPoczos/PoLUT
+  @ 8172157b6600394d718ea2091c501805b2108eb5
+  (LUTs/negative-gold-200/Gold200_Classic_Normal.cube, 33^3 Adobe RGB
+  cube; GPL-3.0 per upstream LICENSE, adopted here as GPL-3.0. The
+  cascade data was digitized by PoLUT from Kodak Alaris publication
+  PDFs -- Gold 200 negative curves E-7022, Portra Endura paper curves
+  -- independently of spektrafilm. Cube fetched pinned +
+  sha256-verified at bake time, sampled onto the log grid, never
+  shipped as-is. Supersedes the film-lab Hald core from the previous
+  local commit, which was never pushed and is no longer used.)
+
+- koellmann/film-lab halation model used in Digital Sim (Mode B):
+  thresholds/gains/radius-form of filmlab/effects.py add_halation
+  (luminance threshold 0.70 linear, gains (1.0, 0.28, 0.0), radius as
+  fraction of long edge), MIT code:
   https://github.com/koellmann/film-lab
-  @ 3015fd3b2561d279d46bdadcabc3f2a3f5724188
-  (luts/open/kodak_gold_200.png, 64^3 sRGB HaldCLUT baked by film-lab
-  from the spektrafilm kodak_gold_200 profile printed on
-  kodak_portra_endura; upstream ATTRIBUTION.md declares CC BY-SA 4.0
-  for the LUT, code MIT. CC BY-SA 4.0 is one-way compatible with
-  GPLv3, so the LUT may be incorporated here under GPL-3.0 with this
-  attribution retained. PNG fetched pinned + sha256-verified at bake
-  time, never shipped as-is.)
+  @ 3015fd3b2561d279d46bdadcabc3f2a3f5724188 (filmlab/effects.py,
+  film.py). Intensity recalibrated for RAW-linear inputs (see
+  engine.cpp Mode B halation block).

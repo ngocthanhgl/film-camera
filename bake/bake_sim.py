@@ -293,6 +293,36 @@ def sample_hald(grid: np.ndarray, enc_rgb: np.ndarray) -> np.ndarray:
     return out.reshape(np.asarray(enc_rgb).shape)
 
 
+# --- post-beta.83 local: PoLUT .cube color core (GPL-3.0) ---
+# Slots whose entry carries "polutCube" bake their COLOR CORE from a PoLUT
+# cascade .cube (scene-linear Adobe RGB encoded in/out, gamma 2.19921875;
+# datasheet-digitized negative+paper cascade), mirror of the Hald branch:
+# fetched pinned + sha256-verified at bake, sampled onto the log2 grid,
+# never shipped. Domain conversion per node: linear ProPhoto -> linear
+# Adobe RGB (clip >=0; Adobe encode clamps at linear 1.0 = the cube domain
+# ceiling) -> Adobe encode -> trilinear cube -> Adobe decode -> linear
+# ProPhoto. coreType stays 0 (scene-referred cascade, NOT the bastibe
+# darktable-training domain: no sigmoid pre-chain).
+def load_cube_grid(path: Path) -> np.ndarray:
+    size = None
+    rows = []
+    for ln in Path(path).read_text().splitlines():
+        t = ln.strip()
+        if t.startswith("LUT_3D_SIZE"):
+            size = int(t.split()[1])
+        elif t and not t.startswith("#") and not t.startswith(("TITLE", "DOMAIN_MIN", "DOMAIN_MAX")):
+            v = [float(x) for x in t.split()]
+            if len(v) == 3:
+                rows.append(v)
+    if size is None or len(rows) != size ** 3:
+        raise RuntimeError(f".cube {path}: expected LUT_3D_SIZE^3 rows, got size={size} rows={len(rows)}")
+    a = np.asarray(rows, dtype=np.float64)
+    if not np.isfinite(a).all():
+        raise RuntimeError(f".cube {path}: non-finite values")
+    # file order: R fastest, then G, then B -> axes (B, G, R), as load_hald_grid
+    return a.reshape(size, size, size, 3)
+
+
 def smoothstep(a: float, b: float, x: np.ndarray) -> np.ndarray:
     t = np.clip((x - a) / (b - a), 0.0, 1.0)
     return t * t * (3 - 2 * t)
@@ -503,6 +533,20 @@ def build_params(entry: dict, pid: str):
         P["haldFile"] = entry["hald"]["file"]
         P["coreType"] = 1 if str(entry["hald"].get("license", "")).startswith("GPL") else 0  # beta.82 bastibe measured LUT
         P["anchorEv"] = 0.0
+    elif entry.get("polutCube"):
+        # post-beta.83 local: PoLUT datasheet-cascade .cube core (GPL-3.0),
+        # mirror of the Hald branch above. coreType stays 0 deliberately:
+        # the cube is a scene-referred cascade (like Hald cores), not a
+        # bastibe darktable-domain LUT -- no sigmoid pre-chain, no T5
+        # sidecar zeroing beyond the entry's own inventory fields.
+        P["polutGrid"] = load_cube_grid(fetch_hald(entry["polutCube"]))
+        P["polutFile"] = entry["polutCube"]["file"]
+        P["coreType"] = 0
+        P["anchorEv"] = 0.0
+        # The cascade LUT is the complete look (film + paper); the peva
+        # split-tone would stack a second color grade on top (cf. density
+        # branch). fadeAmount already 0 via attrs for this slot.
+        P["splitAmount"] = 0.0
     # Stage 0a inventory (beta.64): baked values already inside this pack's LUT
     # + Fuji-recipe targets. Runtime applies (target-baked) deltas ONLY.
     for k in ("bakedH", "bakedS", "bakedDR", "bakedClarity", "fxDepth", "chromeDepth",
@@ -601,6 +645,21 @@ _REC2020_PRIMS = [(0.708, 0.292), (0.170, 0.797), (0.131, 0.046)]
 _M_REC2020 = _prim_to_xyz(_REC2020_PRIMS, _D65)
 M_PRO_TO_REC2020_LIN = np.linalg.inv(_M_REC2020) @ _adapt_d50_d65() @ _M_PRO
 M_REC2020_TO_SRGB_LIN = np.linalg.inv(_M_SRGB) @ _M_REC2020
+# Post-beta.83 local: PoLUT .cube working space (linear Adobe RGB 1998, D65;
+# gamma 2.19921875 = PoLUT aenc/adec constants in generate_film_looks.py).
+_ADOBE_PRIMS = [(0.64, 0.33), (0.21, 0.71), (0.15, 0.06)]
+_M_ADOBE = _prim_to_xyz(_ADOBE_PRIMS, _D65)
+M_PRO_TO_ADOBE_LIN = np.linalg.inv(_M_ADOBE) @ _adapt_d50_d65() @ _M_PRO
+M_ADOBE_TO_PRO_LIN = np.linalg.inv(M_PRO_TO_ADOBE_LIN)
+_ADOBE_GAMMA = 2.19921875
+
+
+def adobe_encode(lin):
+    return np.clip(lin, 0.0, 1.0) ** (1.0 / _ADOBE_GAMMA)
+
+
+def adobe_decode(enc):
+    return np.maximum(enc, 0.0) ** _ADOBE_GAMMA
 
 
 # --- beta.73 density-domain verified transform (Gold 200 / Portra 400) ---
@@ -868,6 +927,20 @@ def eval_model(rgb: np.ndarray, P: dict) -> np.ndarray:
         return _warp10_eval(rgb, P["warp10"])
     if P.get("density") is not None:
         return _density_eval(rgb, P["density"])
+    if P.get("polutGrid") is not None:
+        # PoLUT cascade domain (post-beta.83 local): linear ProPhoto ->
+        # linear Adobe RGB (hard clip >=0; Adobe encode clamps at linear
+        # 1.0, the cube domain ceiling ~grey+2.47EV) -> Adobe gamma encode
+        # -> trilinear cube (native domain) -> Adobe decode -> linear
+        # Adobe -> linear ProPhoto (clipped >=0).
+        arr = np.asarray(rgb, dtype=np.float64)
+        flat = arr.reshape(-1, 3)
+        lin_adobe = np.clip(flat @ M_PRO_TO_ADOBE_LIN.T, 0.0, None)
+        enc = adobe_encode(lin_adobe)
+        out_enc = sample_hald(P["polutGrid"], enc)
+        out_adobe = adobe_decode(np.clip(out_enc, 0.0, None))
+        out_pro = np.clip(out_adobe @ M_ADOBE_TO_PRO_LIN.T, 0.0, None)
+        return out_pro.reshape(arr.shape)
     if P.get("haldGrid") is not None:
         # beta.65 DOMAIN-CORRECT Hald conversion (fixes the negative-HALD blue
         # twist). ROOT CAUSE (measured, sunny_dng evidence): the beta.62 bake
@@ -1013,11 +1086,13 @@ def bake_slot(pid: str, entry: dict, out_root: Path):
         "matrix": P["matrix"].tolist(),
         "twistSatMean": float(P["twist_sat"].mean()),
         "sidecar": {k: (v if not isinstance(v, np.ndarray) else v.tolist())
-                    for k, v in P.items() if k not in ("knots_x", "knots_y", "twist_sat", "twist_lum", "twist_hue", "matrix", "haldGrid", "haldFile")},
-        "coreSource": "pevaPipe gentle pipeline beta.77 (fixed peva3 parametric core + FE/WB/sat pipeline knobs; artifact-gate verified on owner DNGs, see sim_sources _beta77_peva)" if P.get("pevaPipe") is not None else ("warp10 OKLCh transform beta.74 (FE + g5/ Fourier warp; placement-invariant fit to sculpture reference + Gold patches, see sim_sources _beta74_warp10)" if P.get("warp10") is not None else ("density-domain verified transform beta.73 (FE + log-matrix/spline + OKLab; fitted to measured print patches, see sim_sources _beta73_density)" if P.get("density") is not None else (("t3mujinpack HaldCLUT domain-correct conversion (beta.65): " + P["haldFile"]) if P.get("haldGrid") is not None else "parametric peva3 model (beta.61)"))),
+                    for k, v in P.items() if k not in ("knots_x", "knots_y", "twist_sat", "twist_lum", "twist_hue", "matrix", "haldGrid", "haldFile", "polutGrid", "polutFile")},
+        "coreSource": "pevaPipe gentle pipeline beta.77 (fixed peva3 parametric core + FE/WB/sat pipeline knobs; artifact-gate verified on owner DNGs, see sim_sources _beta77_peva)" if P.get("pevaPipe") is not None else ("warp10 OKLCh transform beta.74 (FE + g5/ Fourier warp; placement-invariant fit to sculpture reference + Gold patches, see sim_sources _beta74_warp10)" if P.get("warp10") is not None else ("density-domain verified transform beta.73 (FE + log-matrix/spline + OKLab; fitted to measured print patches, see sim_sources _beta73_density)" if P.get("density") is not None else (("t3mujinpack HaldCLUT domain-correct conversion (beta.65): " + P["haldFile"]) if P.get("haldGrid") is not None else (("PoLUT cascade .cube domain-correct conversion (post-beta.83 local): " + P["polutFile"]) if P.get("polutGrid") is not None else "parametric peva3 model (beta.61)")))),
     }
     if entry.get("hald"):
         scalars["hald"] = entry["hald"]
+    if entry.get("polutCube"):
+        scalars["polutCube"] = entry["polutCube"]
     scalars["inventory"] = {
         k: P[k] for k in ("bakedH", "bakedS", "bakedDR", "bakedClarity", "fxDepth", "chromeDepth",
                          "colorStep", "bloomAmt", "targetH", "targetS", "targetDREv",
@@ -1134,6 +1209,33 @@ BAKED COLOR CORE (beta.62, real published LUT):
   itself is fetched at bake time, sha256-verified, and NOT shipped. Sidecar params glow/split/
   grain remain beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 since the
   beta.62 wash fix (this LUT is display-referred -- no stacked lift).
+"""
+    if entry.get("polutCube"):
+        c = entry["polutCube"]
+        prov += f"""
+BAKED COLOR CORE (post-beta.83 local, PoLUT datasheet cascade):
+  PoLUT .cube: {c['file']}
+  Repository: {c['repo']}
+  File: {c['url']}
+  sha256 (verified at bake): {c['sha256']}
+  License: {c['license']}
+  What it is: scene-linear -> display cascade LUT built by PoLUT from
+  manufacturer datasheets digitized independently of spektrafilm (Kodak
+  Gold 200 negative H&D curves + spectral sensitivities from Kodak Alaris
+  publication E-7022, printed on Kodak Portra Endura RA-4 paper curves;
+  Classic variant = no Helmholtz-Kohlrausch correction, Normal look =
+  Portra Endura rung of the paper ladder).
+  Domain: Adobe RGB (1998) encoded in/out (gamma 2.19921875), 33^3 .cube
+  (R fastest, then G, then B); input ceiling encoded 1.0 = linear 1.0.
+  Conversion (mirror of beta.65 Hald): per log-grid node (linear
+  ProPhoto): matrix -> linear Adobe RGB (clip >=0; Adobe encode clamps
+  above linear 1.0) -> Adobe encode -> trilinear cube (native domain) ->
+  Adobe decode -> linear Adobe -> matrix -> linear ProPhoto node output.
+  The .cube itself is fetched at bake time, sha256-verified, and NOT
+  shipped. Sidecar params glow/split/grain remain beta.61 peva3-derived;
+  fadeAmount=0 and anchorEv=0 (cascade output is display-referred -- no
+  stacked lift). coreType stays 0 (scene-referred cascade, not the
+  bastibe darktable training domain).
 """
     (d / "PROVENANCE.txt").write_text(prov, encoding="utf-8")
     return P

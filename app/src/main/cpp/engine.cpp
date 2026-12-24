@@ -1148,22 +1148,29 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       }
     }
     progress(0.25f);
-    // Fuji-scale red halation (beta.67, tuned beta.68) + neutral bloom/diffusion.
-    // Halation: energy-conserving per-channel blend toward a wide red-dominant
-    // blur, out_c = (1-a_c)*src_c + a_c*blur_c(src_c) with
-    // a = (0.015, 0.0045, 0) * halationScale, sigma = 120um * halationSize.
-    // NO bright-knee mask: uniform areas are unchanged (blur == src there),
-    // bright edges bleed red. beta.68 MID tune (sun/beach sims): beta.67's
-    // a=0.045/sigma210um produced a sticker-outline reach of 41px at hard
-    // sun-through-leaves edges (band +34.5 codes); MID (aR 0.015, sigma
-    // 120um) cuts reach to 13px and band to +13.5 while retaining 38% of
-    // the beach fringe peak (5 vs 13 codes; ~63% after JPEG). Slider map:
-    // halationScale 1.0 = MID default, ~2.0 = a 0.030/120um, ~3.0 = a
-    // 0.045/120um (beach-strong, still tighter than beta.67's sigma).
-    // Blur via the quarter-res machinery (Mode A pattern): 4x area-averaged
-    // downsample -> gaussian at sigma/4 -> bilinear upsample; identical
-    // physical kernel to the sim's direct gaussian. Small images/small
-    // sigma fall back to full-res gaussianFilter.
+    // Red halation (post-beta.83 local: additive film-lab model) + neutral
+    // bloom/diffusion below. Halation follows koellmann/film-lab
+    // filmlab/effects.py (MIT): only luminance above 0.70 linear scatters;
+    // bloom = gaussian(max(Y-0.70,0)); out += bloom*intensity*gain_c with
+    // gain=(1.0,0.28,0.0) (red layer deepest, blue spared by the anti-
+    // halation backing); intensity = 0.27*halationScale clamped to their
+    // param-spec max 1.0 -- calibrated to spektrafilm's kodak_gold_200
+    // halation strength_R=0.08 (pinned profile): at lum 1.0 the film-lab
+    // form adds I*0.30, spektrafilm adds 0.08*1.0, so I=0.27 matches the
+    // two independent online sources; film-lab's authored 0.45 (tuned on
+    // display-linear JPEG inputs) measured overshoot on RAW (Raw1 blown
+    // sky edge max +119 codes at 0.45 -> +86 at 0.27; bright-mask mean
+    // +1.88, full-frame R +3.05 codes at scale 1);
+    // sigma = 0.010*longEdge*halationSize (their
+    // radius, fraction of long edge -- resolution independent). This
+    // replaces the beta.67 energy-conserving blend (aR=0.015 @120um): a
+    // blend toward blur is veiling glare, not halation -- it cannot add
+    // exposure around a highlight and measured ~10x weaker at hard edges
+    // (owner: Gold renders showed no red halation signature). Blur via
+    // the quarter-res machinery: 4x area-averaged downsample of the
+    // excess map -> gaussian at sigma/4 -> bilinear upsample; small
+    // images/small sigma fall back to full-res gaussianFilter. Bastibe
+    // cores keep halationScaleDefault=0 (no-op unless slider raised).
     // Neutral bloom+diffusion keeps the previous knee-masked core+tail term
     // SEPARATE (amt = bloom*0.35 + diffusionStrength*0.35, 25um sigma,
     // halationScale no longer folded in; diffusionSize/warmth/family as
@@ -1172,10 +1179,31 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // drive the neutral term.
     {
       const auto tGlow0 = std::chrono::steady_clock::now();
-      const float haR = 0.015f * prm.halationScale;
-      const float haG = 0.0045f * prm.halationScale;
-      const float sigmaHpx = 120.f * prm.halationSize / pixelSizeUm;
-      if ((haR > 0.f || haG > 0.f) && sigmaHpx > 0.05f) {
+      const float haIntensity = std::min(0.27f * prm.halationScale, 1.0f);
+      const float sigmaHpx = 0.010f * (float)std::max(img.w, img.h) * prm.halationSize;
+      if (haIntensity > 0.f && sigmaHpx > 0.05f) {
+        // Excess-luminance map (Rec.709 weights on linear values, as in
+        // film-lab; replicated across channels, only R read below).
+        Image3 excess(img.w, img.h);
+        parallelBlocks(img.h, [&](int y0, int y1) {
+          for (int y = y0; y < y1; ++y)
+            for (int x = 0; x < img.w; ++x) {
+              const size_t i = ((size_t)y * img.w + x) * 3;
+              const float lum = 0.2126f * img.px[i] + 0.7152f * img.px[i + 1] + 0.0722f * img.px[i + 2];
+              float ex = std::max(lum - 0.70f, 0.f);
+              // RAW-domain adaptation: film-lab tuned on display-linear
+              // inputs (lum <= 1.0, excess <= 0.30); RAW highlights reach
+              // lum 2-8 and would explode the additive term (measured on
+              // Raw1: saturated red stripe +167 codes at a blown sky edge).
+              // Soft knee above their domain ceiling, asymptote 0.45 --
+              // magnitude matches spektrafilm's kodak_gold_200 halation
+              // strengths [0.08, 0.02, 0.0] (pinned profile, bake scalars)
+              // at hard edges. Below excess 0.30 the model is verbatim.
+              if (ex > 0.30f) ex = 0.30f + 0.15f * (1.0f - std::exp(-(ex - 0.30f) / 0.15f));
+              excess.px[i] = ex; excess.px[i + 1] = ex; excess.px[i + 2] = ex;
+            }
+        });
+        Image3 bloom(img.w, img.h);
         if (sigmaHpx >= 5.f && img.w >= 64 && img.h >= 64) {
           const int sw = (img.w + 3) / 4, sh = (img.h + 3) / 4;
           Image3 smallQ(sw, sh), smallBlurQ(sw, sh);
@@ -1184,15 +1212,15 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
               const int by0 = sy * 4, by1 = std::min(img.h, by0 + 4);
               for (int sx = 0; sx < sw; ++sx) {
                 const int bx0 = sx * 4, bx1 = std::min(img.w, bx0 + 4);
-                float acc[3] = {0.f, 0.f, 0.f};
+                float acc = 0.f;
                 for (int yy = by0; yy < by1; ++yy)
                   for (int xx = bx0; xx < bx1; ++xx) {
                     const size_t ii = ((size_t)yy * img.w + xx) * 3;
-                    acc[0] += img.px[ii]; acc[1] += img.px[ii + 1]; acc[2] += img.px[ii + 2];
+                    acc += excess.px[ii];
                   }
                 const float inv = 1.f / (float)((by1 - by0) * (bx1 - bx0));
                 const size_t oo = ((size_t)sy * sw + sx) * 3;
-                smallQ.px[oo] = acc[0] * inv; smallQ.px[oo + 1] = acc[1] * inv; smallQ.px[oo + 2] = acc[2] * inv;
+                smallQ.px[oo] = acc * inv; smallQ.px[oo + 1] = acc * inv; smallQ.px[oo + 2] = acc * inv;
               }
             }
           });
@@ -1211,33 +1239,26 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
                 const float fx = gx - (float)ix0;
                 const size_t i00 = ((size_t)iy0 * sw + ix0) * 3, i10 = ((size_t)iy0 * sw + ix1) * 3;
                 const size_t i01 = ((size_t)iy1 * sw + ix0) * 3, i11 = ((size_t)iy1 * sw + ix1) * 3;
+                const float v = (smallBlurQ.px[i00] * (1 - fx) + smallBlurQ.px[i10] * fx) * (1 - fy) +
+                                (smallBlurQ.px[i01] * (1 - fx) + smallBlurQ.px[i11] * fx) * fy;
                 const size_t i = ((size_t)y * img.w + x) * 3;
-                const float s0 = img.px[i], s1 = img.px[i + 1], s2 = img.px[i + 2];
-                float b0 = 0.f, b1 = 0.f;
-                for (int c = 0; c < 2; ++c) {
-                  const float v = (smallBlurQ.px[i00 + c] * (1 - fx) + smallBlurQ.px[i10 + c] * fx) * (1 - fy) +
-                                  (smallBlurQ.px[i01 + c] * (1 - fx) + smallBlurQ.px[i11 + c] * fx) * fy;
-                  if (c == 0) b0 = v; else b1 = v;
-                }
-                img.px[i] = (1.f - haR) * s0 + haR * b0;
-                img.px[i + 1] = (1.f - haG) * s1 + haG * b1;
-                img.px[i + 2] = s2;
+                bloom.px[i] = v; bloom.px[i + 1] = v; bloom.px[i + 2] = v;
               }
             }
           });
         } else {
-          Image3 blurred(img.w, img.h);
           float sig[3] = {sigmaHpx, sigmaHpx, sigmaHpx};
-          gaussianFilter(img, blurred, sig);
-          parallelBlocks(img.h, [&](int y0, int y1) {
-            for (int y = y0; y < y1; ++y)
-              for (int x = 0; x < img.w; ++x) {
-                const size_t i = ((size_t)y * img.w + x) * 3;
-                img.px[i] = (1.f - haR) * img.px[i] + haR * blurred.px[i];
-                img.px[i + 1] = (1.f - haG) * img.px[i + 1] + haG * blurred.px[i + 1];
-              }
-          });
+          gaussianFilter(excess, bloom, sig);
         }
+        parallelBlocks(img.h, [&](int y0, int y1) {
+          for (int y = y0; y < y1; ++y)
+            for (int x = 0; x < img.w; ++x) {
+              const size_t i = ((size_t)y * img.w + x) * 3;
+              const float add = haIntensity * bloom.px[i];
+              img.px[i] += add;
+              img.px[i + 1] += 0.28f * add;
+            }
+        });
       }
       // Neutral bloom + diffusion (knee-masked core+tail, as before minus the
       // halation term; sigma no longer scaled by halationSize).

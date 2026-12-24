@@ -818,24 +818,24 @@
   "colorStep": 0.0,
   "curves": {},
   "fxDepth": 0.0,
-  "hald": {
-   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid (beta.65 domain-correct chain); PNG never shipped. Sidecar: glow/split/grain stay beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 (display-referred LUT, no stacked lift).",
-   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 512x512 PNG = 64^3 (R fastest, G, B slowest); baked from spektrafilm kodak_gold_200 + kodak_portra_endura print profile by koellmann/film-lab (spektrafilm-lut export).",
-   "file": "filmlab - kodak_gold_200.png",
-   "license": "CC BY-SA 4.0 (koellmann/film-lab luts/open/kodak_gold_200.png, baked from spektrafilm; code MIT; CC BY-SA 4.0 is GPLv3-one-way compatible, repo GPL-3.0)",
-   "repo": "https://github.com/koellmann/film-lab @ 3015fd3b2561d279d46bdadcabc3f2a3f5724188",
-   "sha256": "92eca554b7a572e5e9459bcf9efa6e856f02bad6b3188009b6f287733dc7b01a",
-   "url": "https://raw.githubusercontent.com/koellmann/film-lab/3015fd3b2561d279d46bdadcabc3f2a3f5724188/luts/open/kodak_gold_200.png"
-  },
-  "invMethod": "Hald core filmlab spektrafilm LUT (post-beta.83 local, owner pick): spektrafilm kodak_gold_200 -> kodak_portra_endura baked to 64^3 sRGB Hald by koellmann/film-lab; grey-ramp LSQ confounded -> baked := target-equivalent (H/S delta 0 via zeroed inventory fields in entry); grain/sidecar stay beta.61 peva-derived attrs.",
+  "invMethod": "PoLUT cube core (post-beta.83 local, owner directive: online datasheet extraction as reference, Mode A explicitly NOT the reference; deltaE<2 vs PoLUT cascade required): Kodak Gold 200 E-7022 H&D + Portra Endura paper cascade baked to log2 grid via polut branch (coreType 0); grey-ramp LSQ confounded -> baked := target-equivalent (H/S delta 0 via zeroed inventory fields in entry); grain/sidecar stay beta.61 peva-derived attrs. Supersedes film-lab Hald core (a893d0e) BEFORE any push.",
   "packClaritySteps": 0.0,
   "simId": "warm-consumer-neg",
-  "sourceFile": "filmlab spektrafilm LUT (luts/open/kodak_gold_200.png @ 3015fd3b2561d279d46bdadcabc3f2a3f5724188)",
+  "sourceFile": "PoLUT Gold200_Classic_Normal.cube (TomPoczos/PoLUT @8172157)",
   "targetDREv": 0.0,
   "targetH": 0.0,
   "targetS": 0.0,
   "tuned": true,
-  "lutRes": 64
+  "lutRes": 64,
+  "polutCube": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, samples linear-ProPhoto -> linear Adobe RGB (clip >=0; Adobe encode clamps at linear 1.0, the cube domain ceiling) -> Adobe gamma 2.199 encode -> trilinear cube -> Adobe decode -> linear ProPhoto onto log2 grid (post-beta.83 polut branch, mirror of beta.65 Hald chain); cube never shipped. Sidecar: glow/split/grain stay beta.61 peva3-derived; fadeAmount=0 and anchorEv=0 (display-referred cascade output, no stacked lift).",
+   "domain": "scene-linear Adobe RGB (1998) encoded in/out (gamma 2.19921875), 33^3 .cube (R fastest, then G, then B); Kodak Gold 200 negative H&D curves + spectral sensitivities digitized from Kodak Alaris publication E-7022, printed on Kodak Portra Endura RA-4 paper (PoLUT cascade; Classic = no Helmholtz-Kohlrausch correction, Normal look = Portra Endura).",
+   "file": "Gold200_Classic_Normal.cube",
+   "license": "GPL-3.0 (TomPoczos/PoLUT, data digitized from Kodak Alaris publication PDFs; repo LICENSE GPL-3.0)",
+   "repo": "https://github.com/TomPoczos/PoLUT @ 8172157b6600394d718ea2091c501805b2108eb5",
+   "sha256": "bdcaf884b3dc1cdc8c6fe0e4d206724a9a14b8ef4b272f8c250fe99caed8f48f",
+   "url": "https://raw.githubusercontent.com/TomPoczos/PoLUT/8172157b6600394d718ea2091c501805b2108eb5/LUTs/negative-gold-200/Gold200_Classic_Normal.cube"
+  }
  },
  "kodak_kodachrome_64": {
   "attrs": {

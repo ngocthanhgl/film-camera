@@ -86,10 +86,10 @@ enum class Film(
         // beta.77: hidden in Digital (owner lineup = Portra/Superia/Classic);
         // beta.74 warp10 pack retired for this slot (rebaked from film-lab LUT below);
         // legacy saved Mode B states re-develop with the new core.
-        // post-beta.83 (local): restored to Digital with film-lab spektrafilm LUT core
-        // (koellmann/film-lab kodak_gold_200.png @3015fd3, CC BY-SA 4.0; owner pick
-        // after bastibe-style tests: dE 2.46/4.15 vs Mode A physics on Raw4/Raw1,
-        // PoLUT datasheet gamma cross-check within ~6% ch0/ch1).
+        // post-beta.83 (local): restored to Digital with PoLUT datasheet-cascade
+        // cube core (TomPoczos/PoLUT Gold200_Classic_Normal @8172157, GPL-3.0;
+        // owner directive: online extraction as reference, Mode A explicitly
+        // NOT the reference; shipped grid vs PoLUT cascade dE00 mean 0.19).
         simVerified = true,
     ),
     FUJI_C200(
