@@ -1,0 +1,19 @@
+Film Camera
+===========
+
+This project is licensed under the GNU General Public License v3.0
+(see LICENSE).
+
+Third-party data incorporated at bake time (fetched pinned and
+sha256-verified by bake/bake_sim.py, never shipped as-is):
+
+- bastibe LUTs used in Digital Sim (Mode B) colour cores for the
+  Fujifilm Provia 100F slot ("Classic Chrome" recipe) and the
+  Fujifilm Velvia 100 slot:
+  https://github.com/bastibe/Fujifilm-Auto-Settings-for-Darktable
+  @ 79a458ce9bc28c870091c978b829aaed8dbdb45a
+  (Fuji XTrans V8/classic_chrome.png, Fuji XTrans V8/velvia.png;
+  upstream README declares GPL, adopted here as GPL-3.0.)
+
+- t3mujinpack HaldCLUTs remain MIT (Copyright (c) 2017 Joao Almeida);
+  see their entries in bake/sim_sources.json and docs/VERIFY.md.

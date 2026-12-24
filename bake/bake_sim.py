@@ -946,7 +946,29 @@ STAGE 0a INVENTORY (beta.64; runtime applies target-baked deltas only, sidecar f
 """
     if entry.get("hald"):
         h = entry["hald"]
-        prov += f"""
+        if str(h.get("license", "")).startswith("GPL"):
+            # beta.81: bastibe measured LUTs (GPL-3.0; repo LICENSE is GPL-3.0)
+            prov += f"""
+BAKED COLOR CORE (beta.81, bastibe measured LUT):
+  bastibe HaldCLUT: {h['file']}
+  Repository: {h['repo']}
+  File: {h['url']}
+  sha256 (verified at bake): {h['sha256']}
+  License: {h['license']}
+  What it is: 16^3 Hald LUT measured from colour-checker renders through a
+  real Fujifilm camera film simulation (bastibe LUT-Maker method).
+  Domain: display-referred, sRGB-encoded in/out, 64x64 PNG = 16^3 grid
+  (R fastest, then G, then B).
+  Conversion (beta.65 domain-correct): per log-grid node (linear ProPhoto):
+  matrix -> linear sRGB (HARD CLIP per channel to the sRGB cube, documented
+  gamut choice) -> sRGB encode -> trilinear Hald (native domain) -> sRGB
+  decode -> linear sRGB -> matrix -> linear ProPhoto node output. The PNG
+  itself is fetched at bake time, sha256-verified, and NOT shipped. Sidecar
+  params glow/split/grain remain beta.61 peva3-derived; fadeAmount=0 and
+  anchorEv=0 (display-referred LUT -- no stacked lift).
+"""
+        else:
+            prov += f"""
 BAKED COLOR CORE (beta.62, real published LUT):
   t3mujinpack HaldCLUT: {h['file']}
   Repository: https://github.com/t3mujinpack/t3mujinpack @ {HALD_PIN}

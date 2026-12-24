@@ -15,8 +15,8 @@ object DigitalSimDefaults {
     fun forFilm(film: Film): Defaults = when (film.profileId) {
         "fujifilm_c200" -> Defaults(0.545f, 0.824f, 2.406f, 0.000f)
         "fujifilm_pro_400h" -> Defaults(0.486f, 0.800f, 2.438f, 0.000f)
-        "fujifilm_provia_100f" -> Defaults(0.350f, 0.800f, 9f, 0f)  // beta.78: pevaPipe fitted at metered exposure; sentinel whiteEv, no DR bias
-        "fujifilm_velvia_100" -> Defaults(0.350f, 0.800f, 2.406f, -0.333f)
+        "fujifilm_provia_100f" -> Defaults(0.350f, 0.800f, 2.375f, 0f)  // beta.81: bastibe classic_chrome measured LUT core; whiteEv probed (was 9f sentinel under pevaPipe)
+        "fujifilm_velvia_100" -> Defaults(0.350f, 0.800f, 2.344f, -0.333f)  // beta.81: bastibe velvia measured LUT core; whiteEv re-probed (was 2.406f on t3mujinpack core)
         "fujifilm_xtra_400" -> Defaults(0.551f, 0.824f, 9f, 0f)  // beta.77: pevaPipe fitted at metered exposure; sentinel whiteEv, legacy metering
         "kodak_ektachrome_100" -> Defaults(0.500f, 0.800f, 2.375f, 0.000f)
         "kodak_ektar_100" -> Defaults(0.382f, 0.800f, 2.281f, 0.000f)
