@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Spacer
@@ -1126,7 +1125,7 @@ private fun RedevelopSheet(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .heightIn(max = maxHeight * 0.94f)
+                .height(maxHeight * 0.94f)  // beta.83: FIXED sheet height (was heightIn wrap-content: panel resized on every film swipe as card summaries/conditional rows changed height)
                 .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 .background(Color(0xFF1C1C1E))
                 .clickable(
@@ -1213,7 +1212,7 @@ private fun RedevelopSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
+                            .weight(1f)
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp),
                     ) {
