@@ -41,4 +41,8 @@ sha256-verified by bake/bake_sim.py, never shipped as-is):
   thesis, 2023, Kodak Vision3 500T edge-spread measurement: filter-
   corrected coefficients R~0.139 G~0.077 B~0.046, sigma ~36um on a
   24mm cine frame) with stills-film sigma geometry (65um/36mm);
-  see engine.cpp Mode B halation block and docs/VERIFY.md.
+  Gold-specific relative halation values (intensity / radius /
+  tint ratios vs Vision3 500T) consulted from the published-data
+  dossiers at https://filmlabpro.com/published-data (Kodak Gold
+  200 dossier, source Kodak F-4017); see engine.cpp Mode B halation
+  block and docs/VERIFY.md.

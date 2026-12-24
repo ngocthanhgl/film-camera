@@ -1152,24 +1152,34 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // bloom/diffusion below. Halation follows koellmann/film-lab
     // filmlab/effects.py (MIT): only luminance above 0.70 linear scatters;
     // bloom = gaussian(max(Y-0.70,0)); out += bloom*intensity*gain_c
-    // (red layer deepest); intensity = 0.45*halationScale clamped to 1.0,
-    // gains (1.0, 0.55, 0.33), sigma = 0.0018*longEdge*halationSize --
-    // recalibrated post-beta.83 (local) to the ENS Louis-Lumiere 2023
-    // measured halation coefficients (Montmea thesis, Kodak 500T edge-
-    // spread measurement: filter-corrected coeff means R~0.139 G~0.077
-    // B~0.046 at optimal sigma ~6px @6um/px ~36um on a 24mm cine frame =
-    // 0.15% of frame; our lum-threshold form at lum 1.0 adds I*0.30, so
-    // I=0.45 matches coeff_R; gains are the ENS ratios; sigma fraction
-    // 0.15-0.18% bracketed by ENS cine (36um/24mm) and spektrafilm stills
-    // preset geometry (65um/36mm triacetate) -- Gold is still film, use
-    // 0.0018. The earlier I=0.27/0.010-radius version derived intensity
+    // (red layer deepest); intensity = 0.58*halationScale clamped to 1.0,
+    // gains (1.0, 0.20, 0.05), sigma = 0.0020*longEdge*halationSize --
+    // v2 post-beta.83 (local), triangulated from two online sources:
+    // (a) ENS Louis-Lumiere 2023 measured coefficients (Montmea thesis,
+    // Kodak 500T edge-spread: filter-corrected R~0.139 G~0.077 B~0.046,
+    // sigma ~36um on 24mm = 0.15% of frame, additive, no threshold in
+    // measured range); (b) filmlabpro.com published per-stock halation
+    // dossiers (datasheet-derived): Gold 200 intensity 0.10 /
+    // radius_norm 0.004 / tint [0.82,0.16,0.04] vs Vision3 500T
+    // 0.08 / 0.003. Gold coeff_R = 0.139 * (0.10/0.08) = 0.174 (ENS
+    // absolute anchor for the strong-AH cine stock, scaled by the
+    // published Gold/500T relative intensity); our form at lum 1.0 adds
+    // I*0.30, so I = 0.58. Gains = filmlabpro Gold tint normalized
+    // (1, 0.20, 0.05) -- concordant with spektrafilm weak preset
+    // (1, 0.25, 0); ENS green/blue ratios (0.55/0.33) are higher in its
+    // linearized-scan domain and not adopted. Sigma fraction 0.0020 =
+    // ENS 0.15% * filmlabpro radius ratio (0.004/0.003), concordant with
+    // spektrafilm stills geometry 65um/36mm = 0.18%. v1 ENS-only
+    // (I=0.45, gains 1/0.55/0.33, sigma 0.0018) rendered weak (owner):
+    // 500T is strong-AH, Gold weak-AH -- the filmlabpro relative scale
+    // is the Gold-specific step. The earlier I=0.27/0.010-radius version derived intensity
     // from spektrafilm's category preset (weak-AH midpoint, not a
     // per-stock measurement) and film-lab's authored JPEG radius (1% of
     // frame, ~5x the measured fraction): measured on Raw1 it gave a wide
     // low red wash (max +86 codes at a blown sky edge spread over ~40px);
-    // no weak-AH uplift applied on top of ENS (spektrafilm range-midpoint
-    // ratios are not transferable across measurement domains -- ENS
-    // 500T is therefore a lower-bound transfer for weak-AH Gold). This
+    // the Gold uplift over ENS-500T comes from filmlabpro's published
+    // relative intensities, not spektrafilm range midpoints (not
+    // transferable across measurement domains). This
     // replaces the beta.67 energy-conserving blend (aR=0.015 @120um): a
     // blend toward blur is veiling glare, not halation -- it cannot add
     // exposure around a highlight and measured ~10x weaker at hard edges
@@ -1186,8 +1196,8 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // drive the neutral term.
     {
       const auto tGlow0 = std::chrono::steady_clock::now();
-      const float haIntensity = std::min(0.45f * prm.halationScale, 1.0f);
-      const float sigmaHpx = 0.0018f * (float)std::max(img.w, img.h) * prm.halationSize;
+      const float haIntensity = std::min(0.58f * prm.halationScale, 1.0f);
+      const float sigmaHpx = 0.0020f * (float)std::max(img.w, img.h) * prm.halationSize;
       if (haIntensity > 0.f && sigmaHpx > 0.05f) {
         // Excess-luminance map (Rec.709 weights on linear values, as in
         // film-lab; replicated across channels, only R read below).
@@ -1263,8 +1273,8 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
               const size_t i = ((size_t)y * img.w + x) * 3;
               const float add = haIntensity * bloom.px[i];
               img.px[i] += add;
-              img.px[i + 1] += 0.55f * add;
-              img.px[i + 2] += 0.33f * add;
+              img.px[i + 1] += 0.20f * add;
+              img.px[i + 2] += 0.05f * add;
             }
         });
       }
