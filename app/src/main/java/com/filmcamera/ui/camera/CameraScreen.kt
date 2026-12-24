@@ -182,6 +182,9 @@ fun CameraScreen(
         }
     }
     val blinkAlpha = remember { Animatable(0f) }
+    // HDR bracket toggle (post-beta.85 local): viewfinder corner button beside
+    // Grid (owner: utility row too tight). Prefs-backed; accent tint when on.
+    var hdrOn by remember { mutableStateOf(runCatching { Prefs.hdrBracket }.getOrDefault(false)) }
     // Auto-clear the reticle shortly after focus locks/fails (iOS-like fade-out).
     LaunchedEffect(state.focusState, state.focusPoint) {
         if (state.focusPoint != null && (state.focusState == 1 || state.focusState == 3)) {
@@ -307,6 +310,30 @@ fun CameraScreen(
                     tint = if (state.grid != GridType.OFF) Color(state.film.accentArgb) else Color.White,
                     modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                 )
+                // HDR bracket toggle: glass circle with HDR text (no icon),
+                // beside Grid at top-end (owner placement; utility row too tight).
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 12.dp, end = 68.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1C1C1E).copy(alpha = 0.85f))
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                        .clickable {
+                            hdrOn = !hdrOn
+                            Prefs.hdrBracket = hdrOn
+                        }
+                        .semantics { contentDescription = "HDR bracket merge" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "HDR",
+                        color = if (hdrOn) Color(state.film.accentArgb) else Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    )
+                }
                 GlassIconButton(
                     onClick = { viewModel.setFlashOn(state.flash != FlashMode.On) },
                     icon = DockIcon.FLASH,
@@ -605,9 +632,9 @@ private fun BottomDock(
     // capsule + EV chip + settings always fit the row (never clipped).
     val screenWdp = LocalConfiguration.current.screenWidthDp.dp
     val lensCount = lenses.size.coerceAtLeast(1)
-    val lensSegW = ((screenWdp - 40.dp - 56.dp - 68.dp - 24.dp - 8.dp - 64.dp) / lensCount)
+    val lensSegW = ((screenWdp - 40.dp - 56.dp - 24.dp - 8.dp - 64.dp) / lensCount)
         .coerceIn(36.dp, 52.dp)
-    val evChipW = (screenWdp - 40.dp - (lensSegW * lensCount + 8.dp) - 56.dp - 56.dp - 36.dp)
+    val evChipW = (screenWdp - 40.dp - (lensSegW * lensCount + 8.dp) - 56.dp - 24.dp)
         .coerceAtLeast(40.dp)
 
     // Hoisted descriptions — stringResource must not be called inside a semantics lambda.
@@ -617,11 +644,9 @@ private fun BottomDock(
     val rollDesc = stringResource(R.string.roll_title)
     val evDesc = stringResource(R.string.ev_control)
     val lensDesc = stringResource(R.string.lens_control)
-    val hdrDesc = "HDR bracket merge"
 
     // beta.73: Digital Sim lists only verified real-film stocks (Gold/Portra).
     val digitalSim = remember { Prefs.engineMode } == EngineMode.DIGITAL_SIM
-    var hdrOn by remember { mutableStateOf(runCatching { Prefs.hdrBracket }.getOrDefault(false)) }
     val films = Film.visibleFilms(digitalSim)
     val pagerState = rememberPagerState(initialPage = films.indexOf(film).coerceAtLeast(0)) { films.size }
 
@@ -681,17 +706,6 @@ private fun BottomDock(
                 hapticsOn = hapticsOn,
                 onLensSelected = onLensSelected,
                 description = lensDesc,
-            )
-            GlassIconButton(
-                onClick = {
-                    hdrOn = !hdrOn
-                    Prefs.hdrBracket = hdrOn
-                    if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                },
-                icon = DockIcon.HDR_BRACKET,
-                description = hdrDesc,
-                tint = if (hdrOn) accent else Color.White,
-                buttonSize = 56.dp,
             )
             GlassIconButton(
                 onClick = onOpenSettings,
