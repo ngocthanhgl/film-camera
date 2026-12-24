@@ -296,6 +296,22 @@ enum class Film(
      *  Provia slot differs - "Classic Chrome" recipe name in Digital). */
     fun displayLabel(digitalSim: Boolean): String = if (digitalSim) simLabel ?: label else label
 
+    /** beta.83: nearest equivalent stock in the other engine mode, for
+     *  cross-mode re-develop (same DNG). Self when visible in target mode. */
+    fun counterpartForMode(digital: Boolean): Film = if (digital) when (this) {
+        CLASSIC_CHROME, VELVIA_100 -> this
+        PORTRA_400, PRO_400H -> BASTIBE_PRONEGHI
+        PORTRA_160 -> BASTIBE_PRONEGSTD
+        FUJI_C200, EKTACHROME_100 -> BASTIBE_ASTIA
+        else -> visibleFilms(true).firstOrNull() ?: this
+    } else when (this) {
+        BASTIBE_PROVIA -> CLASSIC_CHROME
+        BASTIBE_ASTIA -> EKTACHROME_100
+        BASTIBE_PRONEGHI -> PORTRA_400
+        BASTIBE_PRONEGSTD -> PORTRA_160
+        else -> if (simOnly) PORTRA_400 else this
+    }
+
     companion object {
         /** Stocks selectable in the given engine mode (beta.73: Digital Sim
          *  lists only simVerified stocks; Spektrafilm lists all). */

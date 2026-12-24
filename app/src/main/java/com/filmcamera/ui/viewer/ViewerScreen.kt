@@ -923,9 +923,14 @@ private fun RedevelopSheet(
     // Dual-engine (beta.61): effective mode = current Prefs at sheet open.
     // Saved-mode mismatch -> banner + engine-specific sliders reset to
     // defaultsFor(film, mode); shared sliders import from saved state.
-    val effectiveMode = remember(photoKey) { Prefs.engineMode }
     val savedMode = saved?.let { runCatching { EngineMode.valueOf(it.engineMode) }.getOrDefault(EngineMode.SPEKTRAFILM) }
         ?: EngineMode.SPEKTRAFILM
+    // beta.83: engine mode choosable in-sheet (cross-mode re-develop from the
+    // same DNG; both engines develop from RAW). Initial = photo's saved mode,
+    // else current Prefs mode. Sheet-local choice (saved per photo on Develop).
+    var effectiveMode by remember(photoKey) {
+        mutableStateOf(if (saved != null) savedMode else Prefs.engineMode)
+    }
     val modeMismatch = saved != null && savedMode != effectiveMode
     val simDefsInit = DigitalSimDefaults.forFilm(selected)
     fun <T> engPick(savedVal: T?, def: T): T = if (saved != null && !modeMismatch) savedVal ?: def else def
@@ -1032,8 +1037,12 @@ private fun RedevelopSheet(
     // beta.73: Digital Sim re-develop lists only verified stocks.
     val films = Film.visibleFilms(effectiveMode == EngineMode.DIGITAL_SIM)
     val pagerState = rememberPagerState(initialPage = films.indexOf(selected).coerceAtLeast(0)) { films.size }
+    LaunchedEffect(selected) {
+        val idx = films.indexOf(selected)
+        if (idx >= 0 && idx != pagerState.currentPage) pagerState.scrollToPage(idx)
+    }
     LaunchedEffect(pagerState.currentPage) {
-        val picked = films[pagerState.currentPage]
+        val picked = films.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
         if (picked != selected) {
             selected = picked
             paperIndex = 0
@@ -1139,6 +1148,23 @@ private fun RedevelopSheet(
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp), maxLines = 2,
                         )
                     }
+                    // beta.83: cross-mode re-develop toggle (same DNG, either engine)
+                    IosSegmented(
+                        options = listOf("Physics Film", "Digital"),
+                        selected = if (effectiveMode == EngineMode.DIGITAL_SIM) 1 else 0,
+                        accent = accent,
+                        reduceMotion = reduceMotion,
+                        description = "Engine mode",
+                    ) { idx ->
+                        val toDigital = idx == 1
+                        val target = if (toDigital) EngineMode.DIGITAL_SIM else EngineMode.SPEKTRAFILM
+                        if (target != effectiveMode) {
+                            effectiveMode = target
+                            selected = selected.counterpartForMode(toDigital)
+                            paperIndex = 0
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
                     // Film picker stays pinned so changing stock never loses your place.
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(84.dp)) {
                         val sidePad = ((maxWidth - 220.dp) / 2).coerceAtLeast(16.dp)
