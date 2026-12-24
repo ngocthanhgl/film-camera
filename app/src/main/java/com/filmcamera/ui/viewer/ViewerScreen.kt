@@ -271,12 +271,58 @@ fun ViewerScreen(
     var neutralBitmapState by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var neutralUriState by remember { mutableStateOf<Uri?>(null) }
     var showingNeutral by remember { mutableStateOf(false) }
+    var compareEngaged by remember { mutableStateOf(false) }  // beta.83: tap-toggle state (button + photo long-press share it)
     // Invalidates in-flight neutral renders: bumped on release and on page change so a
     // late completion can never flip the image to neutral after the finger is up.
     var compareToken by remember { mutableIntStateOf(0) }
     LaunchedEffect(currentUri, refreshKey) {
         compareToken++
         showingNeutral = false
+        compareEngaged = false
+    }
+
+    val releaseNeutral: () -> Unit = {
+        compareToken++
+        showingNeutral = false
+        compareEngaged = false
+    }
+        val engageNeutral: () -> Unit = {
+            if (showInfo) return@engageNeutral
+                    compareEngaged = true
+            if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+            Prefs.compareHintShown = true
+            val dngPath = Prefs.dngForUri(context, currentUri.toString())
+            if (dngPath != null) {
+                val myToken = ++compareToken
+                scope.launch {
+                    val out = File(context.cacheDir, "neutral_${currentUri.lastPathSegment}_$myToken.rgb")
+                    val bias = runCatching {
+                        val sidecar = File(dngPath.replace(".dng", ".json"))
+                        org.json.JSONObject(sidecar.readText()).optDouble("appliedAeBiasEv", Exposure.AE_BIAS_EV.toDouble()).toFloat()
+                    }.getOrDefault(Exposure.AE_BIAS_EV)
+                    // Same display rotation as the film render, or the neutral
+                    // image lands rotated 90° away and can't be compared.
+                    val rotationCw = runCatching {
+                        val j = org.json.JSONObject(File(dngPath.replace(".dng", ".json")).readText())
+                        if (j.has("sensorRotation")) {
+                            Exposure.displayRotationCw(j.optInt("sensorRotation", 90), j.optInt("rotation", 0))
+                        } else -1
+                    }.getOrDefault(-1)
+                    val ok = NativeFilmEngine(context).developNeutral(
+                        File(dngPath), out,
+                        if (Prefs.gamut == 1) OutputGamut.DISPLAY_P3 else OutputGamut.SRGB, bias, rotationCw,
+                    )
+                    if (ok && myToken == compareToken) {
+                        neutralBitmapState = withContext(Dispatchers.IO) {
+                            runCatching { MediaSaver.toBitmap(MediaSaver.readRgbFile(out)) }.getOrNull()
+                        }
+                        neutralUriState = currentUri
+                        showingNeutral = myToken == compareToken && neutralBitmapState != null
+                    }
+                    out.delete()
+                    File(out.absolutePath + ".debug.json").delete()
+                }
+            }
     }
 
     val dateTitle = currentMeta?.dateMs?.let { SimpleDateFormat("d MMM yyyy", Locale.US).format(Date(it)) } ?: ""
@@ -299,6 +345,8 @@ fun ViewerScreen(
                     onZoomedChange = { photoZoomed = it },
                     onDismissDown = onBack,
                     reduceMotion = reduceMotion,
+                    onLongPressPhoto = engageNeutral,
+                    onLongPressEnd = releaseNeutral,
                 )
             }
             // In-place re-develop progress for the visible photo (stays on this photo;
@@ -422,47 +470,9 @@ fun ViewerScreen(
                 uri = currentUri,
                 enabled = keptDngPath != null,
                 tint = Color.White, modifier = Modifier.weight(1f),
-                onEngaged = {
-                    if (showInfo) return@CompareButton
-                    if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                    Prefs.compareHintShown = true
-                    val dngPath = Prefs.dngForUri(context, currentUri.toString())
-                    if (dngPath != null) {
-                        val myToken = ++compareToken
-                        scope.launch {
-                            val out = File(context.cacheDir, "neutral_${currentUri.lastPathSegment}_$myToken.rgb")
-                            val bias = runCatching {
-                                val sidecar = File(dngPath.replace(".dng", ".json"))
-                                org.json.JSONObject(sidecar.readText()).optDouble("appliedAeBiasEv", Exposure.AE_BIAS_EV.toDouble()).toFloat()
-                            }.getOrDefault(Exposure.AE_BIAS_EV)
-                            // Same display rotation as the film render, or the neutral
-                            // image lands rotated 90° away and can't be compared.
-                            val rotationCw = runCatching {
-                                val j = org.json.JSONObject(File(dngPath.replace(".dng", ".json")).readText())
-                                if (j.has("sensorRotation")) {
-                                    Exposure.displayRotationCw(j.optInt("sensorRotation", 90), j.optInt("rotation", 0))
-                                } else -1
-                            }.getOrDefault(-1)
-                            val ok = NativeFilmEngine(context).developNeutral(
-                                File(dngPath), out,
-                                if (Prefs.gamut == 1) OutputGamut.DISPLAY_P3 else OutputGamut.SRGB, bias, rotationCw,
-                            )
-                            if (ok && myToken == compareToken) {
-                                neutralBitmapState = withContext(Dispatchers.IO) {
-                                    runCatching { MediaSaver.toBitmap(MediaSaver.readRgbFile(out)) }.getOrNull()
-                                }
-                                neutralUriState = currentUri
-                                showingNeutral = myToken == compareToken && neutralBitmapState != null
-                            }
-                            out.delete()
-                            File(out.absolutePath + ".debug.json").delete()
-                        }
-                    }
-                },
-                onReleased = {
-                    compareToken++
-                    showingNeutral = false
-                },
+                engaged = compareEngaged,
+                onEngaged = engageNeutral,
+                onReleased = releaseNeutral,
             )
             ViewerToolButton(
                 glyph = ToolbarGlyph.REDEVELOP, caption = stringResource(R.string.redevelop_as),
@@ -601,17 +611,18 @@ private fun ViewerToolButton(
     }
 }
 
-/** Hold-to-compare button: engaged while pressed, with haptic on engage. */
+/** Tap-to-compare button (beta.83): tap toggles neutral/raw preview on/off. */
 @Composable
 private fun CompareButton(
     uri: Uri,
     enabled: Boolean = true,
     tint: Color,
     modifier: Modifier = Modifier,
+    engaged: Boolean = false,
     onEngaged: () -> Unit,
     onReleased: () -> Unit,
 ) {
-    var engaged by remember(uri) { mutableStateOf(false) }
+    val curEngaged by rememberUpdatedState(engaged)
     val caption = stringResource(R.string.compare_caption)
     val compareHoldDesc = stringResource(R.string.compare_hold)
     Column(
@@ -619,12 +630,8 @@ private fun CompareButton(
             .height(64.dp)
             .then(
                 if (enabled) Modifier.pointerInput(uri) {
-                    detectTapGestures(onPress = {
-                        engaged = true
-                        onEngaged()
-                        tryAwaitRelease()
-                        engaged = false
-                        onReleased()
+                    detectTapGestures(onTap = {
+                        if (curEngaged) onReleased() else onEngaged()
                     })
                 } else Modifier,
             )
@@ -632,13 +639,7 @@ private fun CompareButton(
                 contentDescription = compareHoldDesc
                 if (enabled) {
                     onClick {
-                        if (engaged) {
-                            engaged = false
-                            onReleased()
-                        } else {
-                            engaged = true
-                            onEngaged()
-                        }
+                        if (curEngaged) onReleased() else onEngaged()
                         true
                     }
                 }
@@ -672,6 +673,8 @@ private fun ViewerPage(
     onZoomedChange: (Boolean) -> Unit,
     onDismissDown: () -> Unit,
     reduceMotion: Boolean,
+    onLongPressPhoto: () -> Unit = {},
+    onLongPressEnd: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var loadFailed by remember(uri) { mutableStateOf(false) }
@@ -726,7 +729,16 @@ private fun ViewerPage(
             .background(Color.Black)
             .onSizeChanged { boxW = it.width.coerceAtLeast(1); boxH = it.height.coerceAtLeast(1) }
             .pointerInput(uri) {
+                var longHeld = false
                 detectTapGestures(
+                    onPress = { _ ->
+                        tryAwaitRelease()
+                        if (longHeld) { longHeld = false; onLongPressEnd() }
+                    },
+                    onLongPress = {
+                        longHeld = true
+                        onLongPressPhoto()
+                    },
                     onDoubleTap = { tap ->
                         scope.launch {
                             val spec = if (reduceMotion) tween<Float>(100) else spring<Float>(dampingRatio = 0.85f, stiffness = 320f)
