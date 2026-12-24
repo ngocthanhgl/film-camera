@@ -867,7 +867,13 @@ def eval_model(rgb: np.ndarray, P: dict) -> np.ndarray:
             # ProPhoto lin -> Rec2020 working lin -> darktable sigmoid
             # (per-channel log-logistic, contrast 1.5, skew 0, hue pres 50%)
             # -> sRGB lin -> encode -> Hald (rest identical to below).
-            lin_r2020 = flat @ M_PRO_TO_REC2020_LIN.T
+            # beta.82 T1+T8: bastibe source renders went through darktable's
+            # pipe, which applies Fuji RAF RawExposureBias (-0.7 EV stored,
+            # exiftool-verified on samples) as +0.7 EV linear gain before
+            # sigmoid. Bake the same gain so grid nodes live in the training
+            # domain. (Vivo DNGs carry no BaselineExposure/RawExposureBias -
+            # runtime input stays unbiased; placement anchors handle exposure.)
+            lin_r2020 = (flat @ M_PRO_TO_REC2020_LIN.T) * (2.0 ** 0.7)
             sig = _sigmoid_apply(lin_r2020)
             lin_srgb = np.clip(sig @ M_REC2020_TO_SRGB_LIN.T, 0.0, None)
         else:
