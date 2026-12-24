@@ -68,11 +68,12 @@ enum class Film(
     ),
     GOLD_200(
         profileId = "kodak_gold_200",
-        paperProfileId = "kodak_endura_premier",
+        paperProfileId = "kodak_portra_endura",  // beta.79: was kodak_endura_premier - reference target_print for Gold IS portra_endura (only pairing mismatch of 18); softest still-paper shoulder (0.41 vs 0.30 stops measured)
         label = "Gold 200",
         iso = 200,
         accentArgb = 0xFFF2B134L,
         path = FilmPath.NEGATIVE_PRINT,
+        altPaperProfileId = "kodak_endura_premier",  // beta.79: former primary kept as re-develop alt (harder Premier shoulder)
         // beta.77: hidden in Digital (owner lineup = Portra/Superia/Classic);
         // beta.74 warp10 pack still baked for legacy re-develop states.
     ),

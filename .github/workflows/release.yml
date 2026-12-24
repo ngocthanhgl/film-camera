@@ -95,7 +95,7 @@ jobs:
         run: |
           set -e
           python3 bake/bake_tables.py --film kodak_portra_400 --print kodak_portra_endura --out app/src/main/assets/packs/kodak_portra_400
-          python3 bake/bake_tables.py --film kodak_gold_200 --print kodak_endura_premier --out app/src/main/assets/packs/kodak_gold_200
+          python3 bake/bake_tables.py --film kodak_gold_200 --print kodak_portra_endura --out app/src/main/assets/packs/kodak_gold_200
           python3 bake/bake_tables.py --film fujifilm_c200 --print fujifilm_crystal_archive_typeii --out app/src/main/assets/packs/fujifilm_c200
           python3 bake/bake_tables.py --film fujifilm_provia_100f --positive --out app/src/main/assets/packs/fujifilm_provia_100f
           python3 bake/bake_tables.py --film kodak_ektar_100 --print kodak_portra_endura --out app/src/main/assets/packs/kodak_ektar_100
@@ -117,8 +117,9 @@ jobs:
           python3 bake/bake_tables.py --film kodak_vision3_200t --print kodak_portra_endura --out app/src/main/assets/packs/kodak_vision3_200t__kodak_portra_endura
           python3 bake/bake_tables.py --film kodak_vision3_500t --print kodak_portra_endura --out app/src/main/assets/packs/kodak_vision3_500t__kodak_portra_endura
           python3 bake/bake_tables.py --film kodak_verita_200d --print kodak_portra_endura --out app/src/main/assets/packs/kodak_verita_200d__kodak_portra_endura
+          python3 bake/bake_tables.py --film kodak_gold_200 --print kodak_endura_premier --out app/src/main/assets/packs/kodak_gold_200__kodak_endura_premier
           python3 bake/validate.py --pack app/src/main/assets/packs/kodak_portra_400 --film kodak_portra_400 --print kodak_portra_endura
-          python3 bake/validate.py --pack app/src/main/assets/packs/kodak_gold_200 --film kodak_gold_200 --print kodak_endura_premier
+          python3 bake/validate.py --pack app/src/main/assets/packs/kodak_gold_200 --film kodak_gold_200 --print kodak_portra_endura
           python3 bake/validate.py --pack app/src/main/assets/packs/fujifilm_c200 --film fujifilm_c200 --print fujifilm_crystal_archive_typeii
           python3 bake/validate.py --pack app/src/main/assets/packs/fujifilm_provia_100f --film fujifilm_provia_100f --positive
           python3 bake/validate.py --pack app/src/main/assets/packs/kodak_ektar_100 --film kodak_ektar_100 --print kodak_portra_endura
@@ -140,6 +141,7 @@ jobs:
           python3 bake/validate.py --pack app/src/main/assets/packs/kodak_vision3_200t__kodak_portra_endura --film kodak_vision3_200t --print kodak_portra_endura
           python3 bake/validate.py --pack app/src/main/assets/packs/kodak_vision3_500t__kodak_portra_endura --film kodak_vision3_500t --print kodak_portra_endura
           python3 bake/validate.py --pack app/src/main/assets/packs/kodak_verita_200d__kodak_portra_endura --film kodak_verita_200d --print kodak_portra_endura
+          python3 bake/validate.py --pack app/src/main/assets/packs/kodak_gold_200__kodak_endura_premier --film kodak_gold_200 --print kodak_endura_premier
 
       - name: Bake digital-sim packs (parametric, offline) + validate
         run: |
