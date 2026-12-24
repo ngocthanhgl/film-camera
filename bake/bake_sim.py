@@ -371,7 +371,13 @@ def build_params(entry: dict, pid: str):
         "defaultScannerBlurUm": 0.0, "defaultVeil": 0.0,
         "shoulderStart": 0.92,
     }
-    if entry.get("density"):
+    if entry.get("warp10"):
+        # beta.74: Loop10 OKLCh warp (FE + g5 spline + Fourier gain/shift +
+        # notched f(h) + blue caps/bumps), fitted placement-invariant to the
+        # sculpture reference + Gold patches. Precedence over density/hald.
+        P["warp10"] = entry["warp10"]
+        P["anchorEv"] = 0.0
+    elif entry.get("density"):
         # beta.73: verified density-domain transform (FE + log-matrix/spline
         # + OKLab) fitted to measured Gold 200 / Portra 400 print patches.
         # Takes precedence over the t3mujinpack Hald core (kept in the entry
@@ -394,8 +400,8 @@ def build_params(entry: dict, pid: str):
               "colorStep", "bloomAmt", "targetH", "targetS", "targetDREv", "packClaritySteps"):
         P[k] = float(entry.get(k, 0.0))
     P["whiteEv"] = probe_white_ev(P)
-    if P.get("density") is not None:
-        # beta.73: the fitted transform IS the whole look -- zero every
+    if P.get("density") is not None or P.get("warp10") is not None:
+        # beta.73/74: the fitted transform IS the whole look -- zero every
         # runtime stage that would stack on top of it (inventory deltas,
         # FX/Chrome/Color, fade/split/unsharp). Split amount is hardcoded
         # 0.5 in build_params above; override here. whiteEv sentinel 9:
@@ -528,8 +534,155 @@ def _density_eval(rgb_pro: np.ndarray, D: dict) -> np.ndarray:
     return pro_out.reshape(arr.shape)
 
 
+# --- beta.74 warp10 (Loop10 OKLCh warp, kodak_gold_200) ---
+# Ported verbatim from the fitted reference implementation (lut10_eval.py,
+# modeb_lut3): FE -> OKLab warp (g5 lightness spline + Fourier gain/shift +
+# notched f(h) C-proportional lift + blue caps/bumps + gamut-margin cap).
+# Hardcoded matrices below are the reference's own (bit-exact vs its LUT).
+_W10_M_PRO = np.array([[2.0341469655567765, -0.7274499480720165, -0.30669701748475975], [-0.22883719517940415, 1.2317625938617693, -0.0029253986823651566], [-0.008560945603992072, -0.15327025132997518, 1.161831196933967]], dtype=np.float64)
+_W10_M_SRGB = np.array([[0.5293339906249418, 0.3301026998236734, 0.14056330955138455], [0.09837990172716721, 0.8734507615967132, 0.028169336676119507], [0.01687879600356429, 0.1176590965812887, 0.8654621074151473]], dtype=np.float64)
+
+
+def _w10_basis(h):
+    return np.stack([np.ones_like(h), np.cos(h), np.sin(h), np.cos(2 * h), np.sin(2 * h), np.cos(3 * h), np.sin(3 * h)], axis=-1)
+
+
+def _w10_blue_weight(h, cap):
+    return np.power((np.cos(h - np.radians(cap["h0_deg"])) + 1) / 2, cap["p"])
+
+
+def _w10_tauC(C):
+    t = np.clip((C - 0.006) / 0.045, 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def _w10_cap_log(h, L, C, cap):
+    t = np.clip((cap["L_hi"] - np.clip(L, 0, 1)) / cap["L_span"], 0, 1)
+    taper = t * t * (3 - 2 * t)
+    v = cap["cap_max"] - _w10_blue_weight(h, cap) * (cap["base_delta"] + taper * cap["low_delta"])
+    if cap.get("highC_delta"):
+        tc = np.clip((C - cap.get("C_lo", 0.05)) / cap.get("C_span", 0.06), 0, 1)
+        tc = tc * tc * (3 - 2 * tc)
+        v = v - _w10_blue_weight(h, cap) * tc * cap["highC_delta"]
+    return v
+
+
+def _w10_ss(x):
+    t = np.clip(x, 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def _warp10_chunk(flat_pro, theta, gg_L, gg_v, cap, bump=None, huebump=None, notch=None, hitaper=0.25):
+    lin = np.clip(flat_pro @ _W10_M_PRO.T, 0.0, None)
+    # FE (identical to _density_eval front-end)
+    n = lin.max(axis=1, keepdims=True)
+    x = np.clip(np.log2(np.maximum(n, 1e-9) / 0.18), -6.0, 6.6)
+    t = (x + 6.0) / 12.6
+    s = t * t * (3.0 - 2.0 * t)
+    dout = 0.98 * np.power(s, _FE_POW)
+    fe = lin * np.where(n > 1e-9, dout / np.maximum(n, 1e-9), 0.0)
+    lab = np.cbrt(np.maximum(np.clip(fe, 0.0, None) @ _OK_M1.T, 0.0)) @ _OK_M2.T
+    L, a, b = lab[:, 0], lab[:, 1], lab[:, 2]
+    C = np.hypot(a, b)
+    h = np.arctan2(b, a)
+    Lc = np.clip(L, 0, 1) - 0.5
+    phi = np.tanh(C / 0.09)
+    psi = np.tanh(C / 0.030)
+    G = theta[:28].reshape(7, 4)
+    S = theta[28:42].reshape(7, 2)
+    FC = theta[42:49]
+    F = _w10_basis(h)
+    coef_g = G[:, 0] + G[:, 1] * Lc[:, None] + G[:, 2] * phi[:, None] + G[:, 3] * (Lc * phi)[:, None]
+    lg_raw = np.sum(F * coef_g, axis=1)
+    if cap is not None:
+        wb_blue = _w10_blue_weight(h, cap)
+        wb_grey = np.power((np.cos(h - np.radians(335.0)) + 1) / 2, 3)
+        _tb = np.clip((np.clip(L, 0, 1) - 0.50) / 0.20, 0, 1)
+        _tb = _tb * _tb * (3 - 2 * _tb)
+        _tg = np.clip((np.clip(L, 0, 1) - 0.30) / 0.20, 0, 1)
+        _tg = _tg * _tg * (3 - 2 * _tg)
+        wb_in = np.maximum(wb_blue * _tb, wb_grey * _tg)
+    else:
+        wb_blue = np.zeros_like(C)
+        wb_in = np.zeros_like(C)
+    suppr = 1.0 - wb_in * (1.0 - _w10_tauC(C))
+    lg_eff = lg_raw * suppr - hitaper * wb_blue * _w10_ss((np.clip(L, 0, 1) - 0.58) / 0.12)
+    if cap is not None:
+        cl = np.minimum(_w10_cap_log(h, L, C, cap), cap["cap_max"])
+        loggain = np.clip(np.minimum(lg_eff, cl), -1.4, 1.8)
+    else:
+        loggain = np.clip(lg_eff, -1.4, 1.8)
+    if bump is not None and bump.get("amp"):
+        loggain = np.clip(loggain + bump["amp"] * wb_blue * np.exp(-0.5 * ((np.clip(L, 0, 1) - bump["center"]) / bump["sigma"]) ** 2), -1.4, 1.8)
+    coef_s = S[:, 0] + S[:, 1] * Lc[:, None]
+    shift = np.clip(psi * suppr * np.sum(F * coef_s, axis=1), -1.25, 1.25)
+    if huebump is not None and huebump.get("amp"):
+        shift = np.clip(shift + huebump["amp"] * wb_blue * np.exp(-0.5 * ((np.clip(L, 0, 1) - huebump["center"]) / huebump["sigma"]) ** 2), -1.25, 1.25)
+    Cp = C * np.exp(loggain)
+    hp = h + shift
+    Lp0 = np.interp(np.clip(L, 0, 1), gg_L, gg_v)
+    fval = np.clip(np.sum(F * FC, axis=1), -2.0, 4.0)
+    if notch is not None and notch.get("plateau") is not None:
+        _hd = np.degrees(h) % 360
+        _tw = _w10_ss((_hd - notch["lo"]) / notch["edge"]) * _w10_ss((notch["hi"] - _hd) / notch["edge"])
+        fval = (1 - _tw) * fval + _tw * notch["plateau"]
+    tt = np.clip((Lp0 - 0.80) / 0.20, 0, 1)
+    taper = 1.0 - tt * tt * (3 - 2 * tt)
+    Lp = np.clip(Lp0 + C * fval * taper, 0, 1)
+    if cap is not None and cap.get("gamut_margin"):
+        wb = _w10_blue_weight(hp, cap)
+        margin = cap["gamut_margin"] * wb
+        act = wb > 0.2
+        if np.any(act):
+            a2 = Cp * np.cos(hp)
+            b2 = Cp * np.sin(hp)
+            lo = np.zeros(int(act.sum()))
+            hi = np.ones(int(act.sum()))
+            La = Lp[act]
+            a2a = a2[act]
+            b2a = b2[act]
+            ma = margin[act]
+            for _ in range(24):
+                mid = 0.5 * (lo + hi)
+                labm = np.stack([La, mid * a2a, mid * b2a], axis=1)
+                raw = (labm @ _OK_M2I.T) ** 3 @ _OK_M1I.T
+                ok = np.all(raw >= ma[:, None] - 1e-12, axis=1)
+                lo = np.where(ok, mid, lo)
+                hi = np.where(ok, hi, mid)
+            Cp = Cp.copy()
+            Cp[act] = Cp[act] * lo
+    out_lab = np.stack([Lp, Cp * np.cos(hp), Cp * np.sin(hp)], axis=1)
+    lin_out = np.clip((out_lab @ _OK_M2I.T) ** 3 @ _OK_M1I.T, 0.0, 1.0)
+    return np.clip(lin_out @ _W10_M_SRGB.T, 0.0, None)
+
+
+def _warp10_eval(rgb_pro: np.ndarray, D: dict) -> np.ndarray:
+    arr = np.asarray(rgb_pro, dtype=np.float64)
+    shp = arr.shape
+    flat = arr.reshape(-1, 3)
+    if "theta" in D:
+        theta = np.asarray(D["theta"], dtype=np.float64)
+    else:
+        theta = np.concatenate([np.asarray(D["gain_coeffs_7x4"], dtype=np.float64).ravel(),
+                                np.asarray(D["shift_coeffs_7x2"], dtype=np.float64).ravel(),
+                                np.asarray(D["f_coeffs"], dtype=np.float64).ravel()])
+    gg_v = np.asarray(D["g_grid_vals"], dtype=np.float64)
+    gg_L = np.linspace(0.0, 1.0, len(gg_v))
+    cap = D.get("cap")
+    bump = D.get("bump")
+    huebump = D.get("huebump")
+    notch = D.get("notch")
+    hitaper = D.get("hitaper", 0.25)
+    out = np.empty_like(flat)
+    for i in range(0, len(flat), 100000):
+        out[i:i + 100000] = _warp10_chunk(flat[i:i + 100000], theta, gg_L, gg_v, cap, bump, huebump, notch, hitaper)
+    return out.reshape(shp)
+
+
 def eval_model(rgb: np.ndarray, P: dict) -> np.ndarray:
     """Parametric model: linear ProPhoto (...,3) -> display-linear out."""
+    if P.get("warp10") is not None:
+        return _warp10_eval(rgb, P["warp10"])
     if P.get("density") is not None:
         return _density_eval(rgb, P["density"])
     if P.get("haldGrid") is not None:
@@ -623,15 +776,16 @@ def sidecar_f32(P: dict) -> bytes:
 
 def bake_slot(pid: str, entry: dict, out_root: Path):
     P = build_params(entry, pid)
-    # Sample log grid (33^3, axes R,G,B)
-    u = np.linspace(0.0, 1.0, LUT_RES)
+    # Sample log grid (per-slot res, axes R,G,B; engine accepts 16..64)
+    res = int(entry.get("lutRes", LUT_RES))
+    u = np.linspace(0.0, 1.0, res)
     logv = LOG_MIN + u * (LOG_MAX - LOG_MIN)
     lin_axis = REF * np.power(2.0, logv)
     RR, GG, BB = np.meshgrid(lin_axis, lin_axis, lin_axis, indexing="ij")
     grid = np.stack([RR.ravel(), GG.ravel(), BB.ravel()], axis=1)
-    out = eval_model(grid, P).reshape(LUT_RES, LUT_RES, LUT_RES, 3)
+    out = eval_model(grid, P).reshape(res, res, res, 3)
     lut_bytes = out.astype("<f2").tobytes()
-    header = struct.pack("<8sIII", b"FCSIM1\0\0", 1, LUT_RES, int(round((LOG_MAX - LOG_MIN) * 100)))
+    header = struct.pack("<8sIII", b"FCSIM1\0\0", 1, res, int(round((LOG_MAX - LOG_MIN) * 100)))
     sim_bin = header + sidecar_f32(P)
     d = out_root / pid
     d.mkdir(parents=True, exist_ok=True)
@@ -654,7 +808,7 @@ def bake_slot(pid: str, entry: dict, out_root: Path):
         "twistSatMean": float(P["twist_sat"].mean()),
         "sidecar": {k: (v if not isinstance(v, np.ndarray) else v.tolist())
                     for k, v in P.items() if k not in ("knots_x", "knots_y", "twist_sat", "twist_lum", "twist_hue", "matrix", "haldGrid", "haldFile")},
-        "coreSource": "density-domain verified transform beta.73 (FE + log-matrix/spline + OKLab; fitted to measured print patches, see sim_sources _beta73_density)" if P.get("density") is not None else (("t3mujinpack HaldCLUT domain-correct conversion (beta.65): " + P["haldFile"]) if P.get("haldGrid") is not None else "parametric peva3 model (beta.61)"),
+        "coreSource": "warp10 OKLCh transform beta.74 (FE + g5/ Fourier warp; placement-invariant fit to sculpture reference + Gold patches, see sim_sources _beta74_warp10)" if P.get("warp10") is not None else ("density-domain verified transform beta.73 (FE + log-matrix/spline + OKLab; fitted to measured print patches, see sim_sources _beta73_density)" if P.get("density") is not None else (("t3mujinpack HaldCLUT domain-correct conversion (beta.65): " + P["haldFile"]) if P.get("haldGrid") is not None else "parametric peva3 model (beta.61)")),
     }
     if entry.get("hald"):
         scalars["hald"] = entry["hald"]

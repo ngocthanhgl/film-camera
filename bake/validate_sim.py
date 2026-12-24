@@ -166,7 +166,9 @@ def main() -> int:
             continue
         d = packs_root / pid
         P = bake_sim.build_params(entry, pid)
-        lut = load_lut(d / "sim_lut.f16", bake_sim.LUT_RES)
+        _lp = d / "sim_lut.f16"
+        _res = int(round((_lp.stat().st_size // 2 // 3) ** (1.0 / 3.0)))  # per-slot res (beta.74: 64 for gold)
+        lut = load_lut(_lp, _res)
         # parity samples: random log-uniform points in-range
         n = 800 if args.quick else 4000
         u = rng.random((n, 3))
