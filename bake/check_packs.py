@@ -65,8 +65,15 @@ def main() -> int:
             if not f.exists() or f.stat().st_size == 0:
                 sim_missing.append(f"packs_sim/{pid}/{name}")
         lut = d / "sim_lut.f16"
-        if lut.exists() and lut.stat().st_size != 33 * 33 * 33 * 3 * 2:
-            sim_missing.append(f"packs_sim/{pid}/sim_lut.f16 (bad size {lut.stat().st_size}, want {33**3*6})")
+        # beta.74: per-slot LUT res (header-driven, engine accepts 16..64;
+        # gold warp10 slot bakes 64^3). Read res from sim.bin header.
+        want_res = 33
+        sb_hdr = d / "sim.bin"
+        if sb_hdr.exists() and sb_hdr.stat().st_size >= 20:
+            import struct as _st
+            want_res = _st.unpack_from("<8sIII", sb_hdr.read_bytes()[:20])[2]
+        if lut.exists() and lut.stat().st_size != want_res ** 3 * 3 * 2:
+            sim_missing.append(f"packs_sim/{pid}/sim_lut.f16 (bad size {lut.stat().st_size}, want {want_res**3*6} for res={want_res})")
         sb = d / "sim.bin"
         if sb.exists() and sb.stat().st_size != 20 + 96 * 4:
             sim_missing.append(f"packs_sim/{pid}/sim.bin (bad size {sb.stat().st_size})")
