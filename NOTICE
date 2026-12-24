@@ -31,11 +31,14 @@ sha256-verified by bake/bake_sim.py, never shipped as-is):
   shipped as-is. Supersedes the film-lab Hald core from the previous
   local commit, which was never pushed and is no longer used.)
 
-- koellmann/film-lab halation model used in Digital Sim (Mode B):
-  thresholds/gains/radius-form of filmlab/effects.py add_halation
-  (luminance threshold 0.70 linear, gains (1.0, 0.28, 0.0), radius as
-  fraction of long edge), MIT code:
+- Halation model in Digital Sim (Mode B): additive threshold form
+  (scatter only above 0.70 linear luminance, soft-knee cap for RAW
+  highlights) follows koellmann/film-lab filmlab/effects.py (MIT):
   https://github.com/koellmann/film-lab
   @ 3015fd3b2561d279d46bdadcabc3f2a3f5724188 (filmlab/effects.py,
-  film.py). Intensity recalibrated for RAW-linear inputs (see
-  engine.cpp Mode B halation block).
+  film.py). Coefficients recalibrated to the measured halation of
+  Montmea, "Study of film texture" (ENS Louis-Lumiere / ARRI master's
+  thesis, 2023, Kodak Vision3 500T edge-spread measurement: filter-
+  corrected coefficients R~0.139 G~0.077 B~0.046, sigma ~36um on a
+  24mm cine frame) with stills-film sigma geometry (65um/36mm);
+  see engine.cpp Mode B halation block and docs/VERIFY.md.
