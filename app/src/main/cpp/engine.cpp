@@ -1014,9 +1014,18 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         const double fr = pos - (double)lo;
         const double v50 = (double)lumB[lo] * (1.0 - fr) + (double)lumB[hi] * fr;
         const double v50cf = v50 * std::exp2(-(double)prm.sceneEv);
+        // beta.82 sky-clipping audit (Raw4 factory): median-keyed lift hit the
+        // +2.0 clamp and dragged sky from ev+0.72 to +2.80 (98% clipped).
+        // Bastibe cores key lift on min(median-need, p75-need) - the beta.50
+        // grey-card lesson: lab printers key on midtones, not frame median.
+        double needLite = std::log2((double)sim.refLum / std::max(v50cf, 1e-9));
+        if (sim.coreType == 1) {
+          const double v75 = (double)lumB[(size_t)(0.75 * (double)(lumB.size() - 1))] * std::exp2(-(double)prm.sceneEv);
+          needLite = std::min(needLite, std::log2((double)sim.refLum / std::max(v75, 1e-9)));
+        }
         const double liteLo = sim.coreType == 1 ? -1.0 : -0.3;
         const double liteHi = sim.coreType == 1 ? 2.0 : 0.7;
-        const double gLite = std::clamp(std::log2((double)sim.refLum / std::max(v50cf, 1e-9)), liteLo, liteHi);
+        const double gLite = std::clamp(needLite, liteLo, liteHi);
         if (std::fabs(gLite) > 1e-4) {
           const float sLite = (float)std::exp2(gLite);
           parallelBlocks(img.h, [&](int y0, int y1) {
@@ -1086,6 +1095,11 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       }
       if (drEff == 200 || drEff == 400) {
         const float drMul = drEff == 400 ? 2.f : 1.f;
+        const float drCut = drEff == 400 ? 2.f : 1.f;  // beta.82: capture-equivalent underexposure (Fuji DR200=-1EV, DR400=-2EV at capture): highlights gain headroom before the LUT shoulder instead of clipping at the same point as DR100. Midtones/shadows compensated by the lift anchors below.
+        auto drSstep = [](float a, float b, float v) {
+          float t = std::clamp((v - a) / (b - a), 0.f, 1.f);
+          return t * t * (3.f - 2.f * t);
+        };
         auto drLift = [&](float ev) -> float {
           static const float aEv[6] = {-8.f, -4.f, -3.f, -2.f, -1.f, 0.f};
           static const float aLift[6] = {1.f, 1.f, 0.75f, 0.5f, 0.25f, 0.f};
@@ -1119,7 +1133,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
                 }
               }
               const float ev = std::log2(std::max((s / (float)std::max(cnt, 1)) / sim.refLum, 1e-10f));
-              qLift[(size_t)qy * qwD + qx] = drLift(ev);
+              qLift[(size_t)qy * qwD + qx] = drLift(ev) - drCut * drSstep(0.f, 2.f, ev);
             }
           }
         });
@@ -1569,7 +1583,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // unsharpScale slider is repurposed to Clarity steps in the fused loop.
     if (sim.unsharpAmount > 0.f && sim.unsharpSigmaPx > 0.f) {
       Image3 sharp(img.w, img.h);
-      unsharpMask(img, sharp, sim.unsharpSigmaPx, sim.unsharpAmount);
+      unsharpMask(img, sharp, sim.unsharpSigmaPx, sim.unsharpAmount * 0.5f);  // beta.82: halved (owner: less sharpening, smaller halos; measured ~15% dark-side overshoot at full amount)
       img.px.swap(sharp.px);
     }
     // Digital grain (post-tone, POST-unsharp (beta.82: Fuji grain overlays after sharpening, never sharpened itself)) with Stage 6c top-up (beta.64):
