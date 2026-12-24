@@ -1122,19 +1122,30 @@ private fun FocusReticle(xFraction: Float, yFraction: Float, focused: Boolean, f
             val r = 11.dp.toPx() // corner radius (beta.83: rounded brackets, owner pick A)
             val w = size.width; val h = size.height
             val stroke = androidx.compose.ui.graphics.drawscope.Stroke(sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            // four rounded corners: arc + two arms each
-            drawArc(color, 180f, 90f, false, Offset(0f, 0f), androidx.compose.ui.geometry.Size(2 * r, 2 * r), style = stroke)
-            drawLine(color, Offset(0f, r), Offset(0f, arm), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            drawLine(color, Offset(r, 0f), Offset(arm, 0f), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            drawArc(color, 270f, 90f, false, Offset(w - 2 * r, 0f), androidx.compose.ui.geometry.Size(2 * r, 2 * r), style = stroke)
-            drawLine(color, Offset(w - r, 0f), Offset(w - arm, 0f), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            drawLine(color, Offset(w, r), Offset(w, arm), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            drawArc(color, 0f, 90f, false, Offset(w - 2 * r, h - 2 * r), androidx.compose.ui.geometry.Size(2 * r, 2 * r), style = stroke)
-            drawLine(color, Offset(w, h - r), Offset(w, h - arm), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            drawLine(color, Offset(w - r, h), Offset(w - arm, h), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            drawArc(color, 90f, 90f, false, Offset(0f, h - 2 * r), androidx.compose.ui.geometry.Size(2 * r, 2 * r), style = stroke)
-            drawLine(color, Offset(0f, h - r), Offset(0f, h - arm), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            drawLine(color, Offset(r, h), Offset(arm, h), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            // One continuous path per corner (arm -> arc -> arm): no joins to mismatch.
+            val paths = listOf(
+                androidx.compose.ui.graphics.Path().apply {
+                    moveTo(arm, 0f); lineTo(r, 0f)
+                    arcTo(androidx.compose.ui.geometry.Rect(0f, 0f, 2 * r, 2 * r), -90f, -90f, false)
+                    lineTo(0f, arm)
+                },
+                androidx.compose.ui.graphics.Path().apply {
+                    moveTo(w - arm, 0f); lineTo(w - r, 0f)
+                    arcTo(androidx.compose.ui.geometry.Rect(w - 2 * r, 0f, 2 * r, 2 * r), -90f, 90f, false)
+                    lineTo(w, arm)
+                },
+                androidx.compose.ui.graphics.Path().apply {
+                    moveTo(w, h - arm); lineTo(w, h - r)
+                    arcTo(androidx.compose.ui.geometry.Rect(w - 2 * r, h - 2 * r, 2 * r, 2 * r), 0f, 90f, false)
+                    lineTo(w - arm, h)
+                },
+                androidx.compose.ui.graphics.Path().apply {
+                    moveTo(0f, h - arm); lineTo(0f, h - r)
+                    arcTo(androidx.compose.ui.geometry.Rect(0f, h - 2 * r, 2 * r, 2 * r), 90f, 90f, false)
+                    lineTo(arm, h)
+                },
+            )
+            paths.forEach { drawPath(it, color, style = stroke) }
             drawCircle(color, radius = 2.dp.toPx(), center = Offset(w / 2, h / 2))
         }
     }
