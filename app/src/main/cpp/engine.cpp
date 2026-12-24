@@ -1322,7 +1322,10 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       };
       // Stage 1 shoulder remap (Grain rule): only where clipEv < wanted.
       float shoulderScale = 1.f;
-      if (sim.whiteEv > 1.05f && sim.whiteEv < 8.9f) {
+      // beta.82 T3: bastibe cores skip the remap (sigmoid baked into the grid
+      // provides the rolloff; remap was inert there anyway: clipEv 2.77 >
+      // whiteEv -> target==whiteEv -> scale 1). Peva cores unchanged.
+      if (sim.coreType == 0 && sim.whiteEv > 1.05f && sim.whiteEv < 8.9f) {
         // Grain clipEv semantics: EV of the sensor saturation point given the
         // gain actually applied to normalized raw. Engine scene-linear values
         // are rawNorm * WB * aeScale, and raw saturation is 1.0 in rawNorm
@@ -1422,7 +1425,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
                 const float dU = devFoldD(lr, evSh);  // Stage 1 fold (u units)
                 float u = (evSh - sim.logMin) / logRange + dU;
                 uRaw[c] = (lr - sim.logMin) / logRange;  // identity from unmodified lr
-                float us = (u > 0.9f) ? 0.9f + 0.1f * (1.f - std::exp(-(u - 0.9f) / 0.1f)) : u;
+                float us = (sim.coreType != 1 && u > 0.9f) ? 0.9f + 0.1f * (1.f - std::exp(-(u - 0.9f) / 0.1f)) : u;  // beta.82 T3: bastibe skips exp shoulder (sigmoid grid owns rolloff; knee at ev+5.6 was unreachable)
                 uSoft[c] = std::clamp(us, 0.f, 1.f);
               }
               tetraSampleChannel(sim.lut.data(), (int)sim.lutRes, uSoft[0], uSoft[1], uSoft[2], lutOut);
