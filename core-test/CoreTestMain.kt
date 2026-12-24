@@ -172,11 +172,11 @@ fun main() {
         val chrome = com.filmcamera.domain.DigitalSimDefaults.forFilm(Film.CLASSIC_CHROME)
         val velvia = com.filmcamera.domain.DigitalSimDefaults.forFilm(Film.VELVIA_100)
         val portra = com.filmcamera.domain.DigitalSimDefaults.forFilm(Film.PORTRA_400)
-        chrome.grainScale == 0.35f && velvia.grainScale == 0.35f && portra.grainScale == 0.55f
+        chrome.grainScale == 0f && velvia.grainScale == 0f && portra.grainScale == 0.55f  // beta.82 T5: bastibe cores default grain OFF
     })
     check("DigitalSimDefaults covers all films in range", Film.entries.all { f ->
         val d = com.filmcamera.domain.DigitalSimDefaults.forFilm(f)
-        d.grainScale in 0.35f..1.0f && d.grainSize in 0.8f..1.2f
+        d.grainScale in 0f..1.0f && d.grainSize in 0.8f..1.2f  // beta.82 T5: 0 allowed (bastibe defaults off)
     })
     // Metering ladder (beta.35, unchanged in beta.61 v3)
     check("metering ladder 0120 neg", approx(Exposure.meteringBiasEv(0.2253f, 0.2118f, Exposure.RAW_METER_TARGET_NEG), 1.97f, 0.02f))

@@ -109,6 +109,7 @@ enum class Film(
         accentArgb = 0xFF8AA3ADL,
         path = FilmPath.POSITIVE_SCAN,
         simLabel = "Classic Chrome",
+        halationScaleDefault = 0f,  // beta.82 T5: no analog halation on bastibe digital cores
         simVerified = true,  // beta.78: pevaPipe gentle; washed documentary character is intended (owner visual approval)
     ),
     // --- Added from the pinned spektrafilm tree (profile info.type/target_print verified
@@ -144,6 +145,7 @@ enum class Film(
         iso = 100,
         accentArgb = 0xFF66BB6AL,
         path = FilmPath.POSITIVE_SCAN,
+        halationScaleDefault = 0f,  // beta.82 T5
         simVerified = true,  // beta.82: bastibe velvia measured LUT core (beta.81); Digital lineup kept slot
     ),
     // --- Digital-only bastibe measured-LUT sims (beta.82, owner cherry-pick).
@@ -154,6 +156,7 @@ enum class Film(
         label = "Provia",
         iso = 100,
         accentArgb = 0xFF5B8C5AL,
+        halationScaleDefault = 0f,  // beta.82 T5
         path = FilmPath.POSITIVE_SCAN,
         simVerified = true,
         simOnly = true,
@@ -164,6 +167,7 @@ enum class Film(
         label = "Astia",
         iso = 100,
         accentArgb = 0xFFC98A9AL,
+        halationScaleDefault = 0f,  // beta.82 T5
         path = FilmPath.POSITIVE_SCAN,
         simVerified = true,
         simOnly = true,
@@ -174,6 +178,7 @@ enum class Film(
         label = "Pro Neg Hi",
         iso = 400,
         accentArgb = 0xFFD9A05BL,
+        halationScaleDefault = 0f,  // beta.82 T5
         path = FilmPath.NEGATIVE_PRINT,
         simVerified = true,
         simOnly = true,
@@ -184,6 +189,7 @@ enum class Film(
         label = "Pro Neg Std",
         iso = 400,
         accentArgb = 0xFFB9C4ADL,
+        halationScaleDefault = 0f,  // beta.82 T5
         path = FilmPath.NEGATIVE_PRINT,
         simVerified = true,
         simOnly = true,

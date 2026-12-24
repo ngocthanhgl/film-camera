@@ -495,6 +495,12 @@ def build_params(entry: dict, pid: str):
         for k in ("bakedH", "bakedS", "bakedDR", "bakedClarity", "fxDepth", "chromeDepth",
                   "colorStep", "bloomAmt", "targetH", "targetS", "targetDREv", "packClaritySteps"):
             P[k] = 0.0
+        # beta.82 T5: no analog-film sidecars on bastibe cores (split/fade/glow
+        # peva leftovers zeroed; glowSigmaUm kept >0 for loader validation)
+        P["fadeAmount"] = 0.0
+        P["splitAmount"] = 0.0
+        P["glowBase"] = 0.0
+        P["glowTailW"] = 0.0
     P["whiteEv"] = probe_white_ev(P)
     if P.get("density") is not None or P.get("warp10") is not None or P.get("pevaPipe") is not None:
         # beta.73/74: the fitted transform IS the whole look -- zero every
@@ -1107,6 +1113,9 @@ BAKED COLOR CORE (beta.62, real published LUT):
 
 
 def grain_defaults(entry: dict, pid: str):
+    # beta.82 T5: bastibe measured-LUT slots default grain OFF (user option via slider)
+    if str((entry.get("hald") or {}).get("license", "")).startswith("GPL"):
+        return 0.0, float(np.clip(0.8 + (entry["attrs"].get("GrainSize", 25.0) - 25.0) / 100.0 * 0.8, 0.8, 1.2))
     A = entry["attrs"]
     if pid in ("fujifilm_provia_100f", "fujifilm_velvia_100"):
         gs = 0.35
