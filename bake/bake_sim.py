@@ -116,6 +116,88 @@ def srgb_decode(enc: np.ndarray) -> np.ndarray:
     return np.where(enc <= 0.04045, enc / 12.92, np.power((enc + 0.055) / 1.055, 2.4))
 
 
+# --- beta.82 T1: darktable sigmoid pre-render for bastibe measured LUTs ---
+# Bastibe LUTs were fit source=darktable sigmoid renders (scene-referred
+# default pipe: sigmoid per-channel, contrast 1.5, skew 0, hue preservation
+# 50% per panel README usage; darktable 4.8-tested) -> target=Fuji JPEGs.
+# Feeding linear->sRGB-enc directly (pre-T1 bake) mismatched the training
+# domain. Implemented here from the published sigmoid math (generalized
+# log-logistic fit via _compute_curve relations + per-channel curve +
+# _preserve_hue_and_energy blend; darktable GPL-3.0, repo is GPL-3.0):
+# constants contrast=1.5, skew=0.0, white target=1.0, black target=0.000152
+# (0.0152% slider), MIDDLE_GREY=0.1845, hue preservation=0.5.
+_SIG_MG = 0.1845
+
+
+def _sig_params(contrast=1.5, skew=0.0, white=1.0, black=0.000152):
+    def g(v, mag, pexp, fog, fpow, ppow):
+        fr = np.power(np.clip(fog + v, 1e-12, None), fpow)
+        return mag * np.power(fr / (pexp + fr), ppow)
+
+    delta = 1e-6
+    ref_pexp = np.power(_SIG_MG, contrast) * ((1.0 / _SIG_MG) - 1.0)
+    ref_slope = (g(_SIG_MG + delta, 1.0, ref_pexp, 0.0, contrast, 1.0)
+                 - g(_SIG_MG - delta, 1.0, ref_pexp, 0.0, contrast, 1.0)) / (2 * delta)
+    paper_power = 5.0 ** (-skew)
+    wgr = (white / _SIG_MG) ** (1.0 / paper_power) - 1.0
+    temp_pexp = _SIG_MG * wgr
+    temp_slope = (g(_SIG_MG + delta, white, temp_pexp, 0.0, 1.0, paper_power)
+                  - g(_SIG_MG - delta, white, temp_pexp, 0.0, 1.0, paper_power)) / (2 * delta)
+    film_power = ref_slope / temp_slope
+    wbr = (black / white) ** (-1.0 / paper_power) - 1.0
+    film_fog = (_SIG_MG * wgr ** (1.0 / film_power)
+                / (wbr ** (1.0 / film_power) - wgr ** (1.0 / film_power)))
+    paper_exp = (film_fog + _SIG_MG) ** film_power * wgr
+    return film_fog, film_power, paper_exp, paper_power, white
+
+
+def _sigmoid_apply(lin: np.ndarray, hue_pres: float = 0.5) -> np.ndarray:
+    """Darktable sigmoid per-channel + hue preservation (own implementation
+    from the published math). Input: (...,3) linear Rec2020 working pixels."""
+    fog, fpow, pexp, ppow, white = _sig_params()
+    x = np.asarray(lin, dtype=np.float64).reshape(-1, 3)
+    # _desaturate_negative_values equivalent
+    avg = np.maximum(x.mean(axis=1), 0.0)
+    mn = x.min(axis=1)
+    sat = np.ones_like(avg)
+    valid = (mn < 0) & (avg > 0)
+    sat[valid] = np.clip(-avg[valid] / (mn[valid] - avg[valid]), 0.0, 1.0)
+    sat[(mn < 0) & (avg <= 0)] = 0.0
+    x = avg[:, None] + sat[:, None] * (x - avg[:, None])
+    x = np.clip(x, 0.0, None)
+    fr = np.power(fog + x, fpow)
+    per = white * np.power(fr / (pexp + fr), ppow)
+    if hue_pres <= 0.0:
+        return per.reshape(np.asarray(lin).shape)
+    # _preserve_hue_and_energy (vectorized)
+    order = np.argsort(-x, axis=1)  # max, mid, min indices per pixel
+    n = x.shape[0]
+    rows = np.arange(n)
+    in_max = x[rows, order[:, 0]]; in_mid = x[rows, order[:, 1]]; in_min = x[rows, order[:, 2]]
+    pc_max = per[rows, order[:, 0]]; pc_mid = per[rows, order[:, 1]]; pc_min = per[rows, order[:, 2]]
+    chroma = in_max - in_min
+    midscale = np.where(chroma != 0, (in_mid - in_min) / np.where(chroma == 0, 1, chroma), 0.0)
+    full_corr = pc_min + (pc_max - pc_min) * midscale
+    naive_mid = (1 - hue_pres) * pc_mid + hue_pres * full_corr
+    e_per = pc_min + pc_mid + pc_max
+    e_naive = pc_min + naive_mid + pc_max
+    denom = in_min + in_mid
+    blend = np.where(denom != 0, 2.0 * in_min / np.where(denom == 0, 1, denom), 0.0)
+    e_target = blend * e_per + (1 - blend) * e_naive
+    hp = hue_pres
+    lo_case = naive_mid <= pc_mid
+    corr_mid_lo = ((1 - hp) * pc_mid + hp * (midscale * pc_max + (1 - midscale) * (e_target - pc_max))) / (1 + hp * (1 - midscale))
+    corr_mid_hi = ((1 - hp) * pc_mid + hp * (pc_min * (1 - midscale) + midscale * (e_target - pc_min))) / (1 + hp * midscale)
+    corr_mid = np.where(lo_case, corr_mid_lo, corr_mid_hi)
+    out_min = np.where(lo_case, e_target - pc_max - corr_mid, pc_min)
+    out_max = np.where(lo_case, pc_max, e_target - pc_min - corr_mid)
+    out = np.empty_like(per)
+    out[rows, order[:, 0]] = out_max
+    out[rows, order[:, 1]] = corr_mid
+    out[rows, order[:, 2]] = out_min
+    return out.reshape(np.asarray(lin).shape)
+
+
 # --- beta.62: real published HaldCLUT core (t3mujinpack, MIT) ---
 # Slots whose sim_sources entry carries a "hald" object bake their COLOR CORE
 # from that published HaldCLUT PNG (display-referred sRGB-encoded in/out,
@@ -486,6 +568,12 @@ def _adapt_d50_d65():
 # matrices the engine uses (color.h proPhotoToSrgb / inverse).
 M_PRO_TO_SRGB_LIN = np.linalg.inv(_M_SRGB) @ _adapt_d50_d65() @ _M_PRO
 M_SRGB_TO_PRO_LIN = np.linalg.inv(M_PRO_TO_SRGB_LIN)
+# beta.82 T1: darktable working space (linear Rec2020, D65) for the sigmoid
+# pre-render on bastibe slots (darktable scene-referred default working profile).
+_REC2020_PRIMS = [(0.708, 0.292), (0.170, 0.797), (0.131, 0.046)]
+_M_REC2020 = _prim_to_xyz(_REC2020_PRIMS, _D65)
+M_PRO_TO_REC2020_LIN = np.linalg.inv(_M_REC2020) @ _adapt_d50_d65() @ _M_PRO
+M_REC2020_TO_SRGB_LIN = np.linalg.inv(_M_SRGB) @ _M_REC2020
 
 
 # --- beta.73 density-domain verified transform (Gold 200 / Portra 400) ---
@@ -767,7 +855,17 @@ def eval_model(rgb: np.ndarray, P: dict) -> np.ndarray:
         #   sRGB lin -> matrix -> ProPhoto lin (node output, clipped >= 0).
         arr = np.asarray(rgb, dtype=np.float64)
         flat = arr.reshape(-1, 3)
-        lin_srgb = np.clip(flat @ M_PRO_TO_SRGB_LIN.T, 0.0, None)
+        if P.get("coreType") == 1:
+            # beta.82 T1: bastibe LUTs were fit from darktable sigmoid renders.
+            # Reproduce that training domain before the Hald lookup:
+            # ProPhoto lin -> Rec2020 working lin -> darktable sigmoid
+            # (per-channel log-logistic, contrast 1.5, skew 0, hue pres 50%)
+            # -> sRGB lin -> encode -> Hald (rest identical to below).
+            lin_r2020 = flat @ M_PRO_TO_REC2020_LIN.T
+            sig = _sigmoid_apply(lin_r2020)
+            lin_srgb = np.clip(sig @ M_REC2020_TO_SRGB_LIN.T, 0.0, None)
+        else:
+            lin_srgb = np.clip(flat @ M_PRO_TO_SRGB_LIN.T, 0.0, None)
         enc = srgb_encode(lin_srgb)
         out_enc = sample_hald(P["haldGrid"], enc)
         out_srgb = srgb_decode(np.clip(out_enc, 0.0, None))
@@ -969,6 +1067,10 @@ BAKED COLOR CORE (beta.81, bastibe measured LUT):
   real Fujifilm camera film simulation (bastibe LUT-Maker method).
   Domain: display-referred, sRGB-encoded in/out, 64x64 PNG = 16^3 grid
   (R fastest, then G, then B).
+  Pre-chain (beta.82 T1): node ProPhoto lin -> Rec2020 working lin ->
+  darktable sigmoid (per-channel generalized log-logistic, contrast 1.5,
+  skew 0, hue preservation 50%, white 1.0 / black 0.000152, MG 0.1845) ->
+  sRGB lin, matching the darktable renders the LUT was fit from.
   Conversion (beta.65 domain-correct): per log-grid node (linear ProPhoto):
   matrix -> linear sRGB (HARD CLIP per channel to the sRGB cube, documented
   gamut choice) -> sRGB encode -> trilinear Hald (native domain) -> sRGB
