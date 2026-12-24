@@ -1174,6 +1174,10 @@ private fun FilmInfoContent(film: Film, digitalSim: Boolean = false) {
         Film.VISION3_200T -> R.string.film_vision200t_desc to R.string.film_vision200t_best
         Film.VISION3_500T -> R.string.film_vision500t_desc to R.string.film_vision500t_best
         Film.VERITA_200D -> R.string.film_verita200d_desc to R.string.film_verita200d_best
+        Film.BASTIBE_PROVIA -> R.string.film_chrome_desc to R.string.film_chrome_best
+        Film.BASTIBE_ASTIA -> R.string.film_ektachrome_desc to R.string.film_ektachrome_best
+        Film.BASTIBE_PRONEGHI -> R.string.film_portra_desc to R.string.film_portra_best
+        Film.BASTIBE_PRONEGSTD -> R.string.film_portra160_desc to R.string.film_portra160_best
     }
     val glowLevel by produceState(initialValue = -1, film) {
         value = withContext(Dispatchers.IO) {
@@ -1188,7 +1192,8 @@ private fun FilmInfoContent(film: Film, digitalSim: Boolean = false) {
             Film.PORTRA_160, Film.VISION3_50D, Film.VISION3_250D, Film.VISION3_200T -> 1
             Film.GOLD_200, Film.FUJI_C200, Film.XTRA_400, Film.ULTRAMAX_400 -> 3
             Film.CLASSIC_CHROME, Film.VELVIA_100, Film.KODACHROME_64,
-            Film.EKTACHROME_100, Film.VISION3_500T, Film.VERITA_200D -> 2
+            Film.EKTACHROME_100, Film.VISION3_500T, Film.VERITA_200D,
+            Film.BASTIBE_PROVIA, Film.BASTIBE_ASTIA, Film.BASTIBE_PRONEGHI, Film.BASTIBE_PRONEGSTD -> 2
         })
     }
     val grainLevel = when (film) {

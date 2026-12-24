@@ -331,8 +331,6 @@ object Prefs {
         val engineMode: String = "SPEKTRAFILM",
         /** Fuji DR mode chosen for this photo (beta.82 T2): 0/200/400/-1 auto. */
         val drMode: Int = 0,
-        /** Clarity steps offset (beta.82 T7; legacy states derive from unsharpScale). */
-        val claritySteps: Float = 0f,
     )
 
     private const val REDEVELOP_STATE_PREFIX = "redevelop_state:"
