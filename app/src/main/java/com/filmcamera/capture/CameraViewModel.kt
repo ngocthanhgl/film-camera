@@ -91,9 +91,15 @@ class CameraViewModel : ViewModel() {
             restoredZoom = Prefs.sessionZoom.takeIf { it.isFinite() }?.coerceIn(1f, 2f)
             // beta.73: in Digital Sim, a restored non-verified stock coerces to
             // Classic Chrome (beta.82: lineup trimmed to Classic Chrome + Velvia).
+            // beta.82: in Physics, a restored Digital-only (simOnly) stock coerces to Portra 400.
             val restoredFilm = savedFilm ?: Film.PORTRA_400
-            val filmSel = if (Prefs.engineMode == com.filmcamera.engine.EngineMode.DIGITAL_SIM &&
-                !restoredFilm.simVerified) Film.CLASSIC_CHROME else restoredFilm
+            val filmSel = when {
+                Prefs.engineMode == com.filmcamera.engine.EngineMode.DIGITAL_SIM &&
+                    !restoredFilm.simVerified -> Film.CLASSIC_CHROME
+                Prefs.engineMode != com.filmcamera.engine.EngineMode.DIGITAL_SIM &&
+                    restoredFilm.simOnly -> Film.PORTRA_400
+                else -> restoredFilm
+            }
             _uiState.update { st ->
                 st.copy(
                     film = filmSel,

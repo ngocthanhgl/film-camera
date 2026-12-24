@@ -61,6 +61,10 @@ enum class Film(
      *  Digital Sim pickers list only verified stocks; every stock remains
      *  available in Spektrafilm (Mode A). */
     val simVerified: Boolean = false,
+    /** beta.82: Digital-only entries (bastibe measured-LUT sims with no
+     *  spektrafilm film profile). Excluded from the Physics picker; their
+     *  packs live in packs_sim only, never packs/. */
+    val simOnly: Boolean = false,
 ) {
     PORTRA_400(
         profileId = "kodak_portra_400",
@@ -141,6 +145,48 @@ enum class Film(
         accentArgb = 0xFF66BB6AL,
         path = FilmPath.POSITIVE_SCAN,
         simVerified = true,  // beta.82: bastibe velvia measured LUT core (beta.81); Digital lineup kept slot
+    ),
+    // --- Digital-only bastibe measured-LUT sims (beta.82, owner cherry-pick).
+    // No spektrafilm film profile exists for these sims; packs_sim only. ---
+    BASTIBE_PROVIA(
+        profileId = "bastibe_provia",
+        paperProfileId = null,
+        label = "Provia",
+        iso = 100,
+        accentArgb = 0xFF5B8C5AL,
+        path = FilmPath.POSITIVE_SCAN,
+        simVerified = true,
+        simOnly = true,
+    ),
+    BASTIBE_ASTIA(
+        profileId = "bastibe_astia",
+        paperProfileId = null,
+        label = "Astia",
+        iso = 100,
+        accentArgb = 0xFFC98A9AL,
+        path = FilmPath.POSITIVE_SCAN,
+        simVerified = true,
+        simOnly = true,
+    ),
+    BASTIBE_PRONEGHI(
+        profileId = "bastibe_proneg_hi",
+        paperProfileId = null,
+        label = "Pro Neg Hi",
+        iso = 400,
+        accentArgb = 0xFFD9A05BL,
+        path = FilmPath.NEGATIVE_PRINT,
+        simVerified = true,
+        simOnly = true,
+    ),
+    BASTIBE_PRONEGSTD(
+        profileId = "bastibe_proneg_std",
+        paperProfileId = null,
+        label = "Pro Neg Std",
+        iso = 400,
+        accentArgb = 0xFFB9C4ADL,
+        path = FilmPath.NEGATIVE_PRINT,
+        simVerified = true,
+        simOnly = true,
     ),
     KODACHROME_64(
         profileId = "kodak_kodachrome_64",
@@ -248,7 +294,7 @@ enum class Film(
         /** Stocks selectable in the given engine mode (beta.73: Digital Sim
          *  lists only simVerified stocks; Spektrafilm lists all). */
         fun visibleFilms(digitalSim: Boolean): List<Film> =
-            if (digitalSim) entries.filter { it.simVerified } else entries.toList()
+            if (digitalSim) entries.filter { it.simVerified } else entries.filter { !it.simOnly }
 
         /** Match a stored display label (EXIF/sidecar/roll meta) back to a
          *  stock, either mode's name - old photos labelled "Classic Chrome"

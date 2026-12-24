@@ -3879,5 +3879,378 @@
  },
  "_beta77_peva": {
   "note": "Digital lineup beta.77 (owner choice): Portra 400 (beta.73 density, unchanged) + Fuji Superia X-TRA 400 (pevaPipe, NEW simVerified) visible in Digital; Classic Chrome NOT shipped (no artifact-clean ship-ok source found: peva fails rim/HF, Yahia gentle fails rim/neutrals+license-murky, official Fuji cube test-only fails HF/rim intrinsic); Gold 200 hidden in Digital (beta.74 warp10 pack still baked but not selectable; Mode A Gold unchanged). peva3 MIT provenance per-stock in modeb_yahia REPORT_peva.md (scratch). UPDATE beta.78: Classic Chrome pevaPipe now shipped as third Digital slot (owner visual approval of washed documentary look); this note's 'NOT shipped' superseded."
+ },
+ "bastibe_provia": {
+  "attrs": {
+   "Blacks2012": -22.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": -5.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 50.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 4.5,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 212.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 8.0,
+   "Contrast2012": 22.0,
+   "Exposure2012": 0.0,
+   "GrainAmount": 22.5,
+   "GrainRoughness": 50.0,
+   "GrainSize": 25.0,
+   "Highlights2012": -50.0,
+   "HueAdjustmentAqua": 10.0,
+   "HueAdjustmentBlue": -7.5,
+   "HueAdjustmentGreen": -20.0,
+   "HueAdjustmentOrange": 2.5,
+   "HueAdjustmentPurple": -15.0,
+   "LuminanceAdjustmentAqua": -10.0,
+   "LuminanceAdjustmentBlue": -17.5,
+   "LuminanceAdjustmentGreen": -20.0,
+   "LuminanceAdjustmentMagenta": -15.0,
+   "LuminanceAdjustmentOrange": -10.0,
+   "LuminanceAdjustmentPurple": -10.0,
+   "LuminanceAdjustmentRed": -15.0,
+   "LuminanceAdjustmentYellow": -7.5,
+   "Saturation": -7.5,
+   "SaturationAdjustmentAqua": -20.0,
+   "SaturationAdjustmentBlue": -26.0,
+   "SaturationAdjustmentGreen": -30.0,
+   "SaturationAdjustmentMagenta": -22.5,
+   "SaturationAdjustmentOrange": -15.0,
+   "SaturationAdjustmentPurple": -25.0,
+   "SaturationAdjustmentRed": -22.5,
+   "Shadows2012": -22.0,
+   "Sharpness": 10.0,
+   "Vibrance": -2.5,
+   "Whites2012": 0.0
+  },
+  "bakedClarity": 0.0,
+  "bakedDR": 0.0,
+  "bakedH": 0.0,
+  "bakedS": 0.0,
+  "bloomAmt": 0.0,
+  "chromeDepth": 0.0,
+  "colorStep": 0.0,
+  "curves": {},
+  "fxDepth": 0.0,
+  "invMethod": "Hald core bastibe measured (beta.82, owner cherry-pick from bastibe set): colour-checker renders through real Fujifilm camera provia sim; grey-ramp LSQ confounded -> baked := target-equivalent (H/S delta 0, fields zeroed beta.82); grain/sidecar from copied fujifilm_provia_100f attrs.",
+  "packClaritySteps": 0.0,
+  "simId": "bastibe-provia",
+  "sourceFile": "bastibe measured LUT (Fuji XTrans V8/provia.png @79a458c)",
+  "targetDREv": 0.0,
+  "targetH": 0.0,
+  "targetS": 0.0,
+  "tuned": false,
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, unravels 16^3 Hald grid, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid (beta.65 domain-correct chain); PNG never shipped. Sidecar glow/split/grain stay peva3-derived from copied analog attrs; fadeAmount=0 and anchorEv=0 (display-referred LUT, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 64x64 PNG = 16^3 (R fastest, G, B slowest); measured LUT: colour-checker renders through a real Fujifilm camera (LUT-Maker method, savuori/haldclut_dt lineage).",
+   "file": "bastibe - Fuji XTrans V8 - provia.png",
+   "license": "GPL-3.0 (bastibe/Fujifilm-Auto-Settings-for-Darktable @79a458ce9bc28c870091c978b829aaed8dbdb45a; upstream README declares GPL, no LICENSE file upstream - adopted as GPL-3.0, see repo LICENSE/NOTICE)",
+   "repo": "https://github.com/bastibe/Fujifilm-Auto-Settings-for-Darktable @79a458ce9bc28c870091c978b829aaed8dbdb45a",
+   "sha256": "b05e63f38ed9c89ff809d172f83ee04a83b6903d7049fc246782de3d2e2aa0f9",
+   "url": "https://raw.githubusercontent.com/bastibe/Fujifilm-Auto-Settings-for-Darktable/79a458ce9bc28c870091c978b829aaed8dbdb45a/Fuji%20XTrans%20V8/provia.png"
+  }
+ },
+ "bastibe_astia": {
+  "attrs": {
+   "Blacks2012": -30.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": -5.0,
+   "ColorGradeBlending": 75.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 45.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 2.8,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 215.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 7.5,
+   "Contrast2012": 42.5,
+   "GrainAmount": 10.0,
+   "GrainRoughness": 50.0,
+   "GrainSize": 25.0,
+   "Highlights2012": -40.0,
+   "HueAdjustmentAqua": 10.0,
+   "HueAdjustmentBlue": -12.5,
+   "HueAdjustmentGreen": -15.0,
+   "HueAdjustmentMagenta": 5.0,
+   "HueAdjustmentOrange": -5.0,
+   "HueAdjustmentPurple": 10.0,
+   "HueAdjustmentRed": 10.0,
+   "HueAdjustmentYellow": -5.0,
+   "LuminanceAdjustmentBlue": -11.3,
+   "Saturation": 5.0,
+   "SaturationAdjustmentBlue": 7.5,
+   "SaturationAdjustmentGreen": -10.0,
+   "SaturationAdjustmentMagenta": -10.0,
+   "SaturationAdjustmentRed": -5.0,
+   "Shadows2012": 20.0,
+   "Sharpness": 10.0,
+   "Vibrance": 2.5,
+   "Whites2012": 15.0
+  },
+  "bakedClarity": 0.0,
+  "bakedDR": 0.0,
+  "bakedH": 0.0,
+  "bakedS": 0.0,
+  "bloomAmt": 0.0,
+  "chromeDepth": 0.0,
+  "colorStep": 0.0,
+  "curves": {
+   "ToneCurvePV2012": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ],
+   "ToneCurvePV2012Blue": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ],
+   "ToneCurvePV2012Green": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ],
+   "ToneCurvePV2012Red": [
+    [
+     0.0,
+     0.0
+    ],
+    [
+     42.0,
+     28.0
+    ],
+    [
+     128.0,
+     128.0
+    ],
+    [
+     213.0,
+     230.0
+    ],
+    [
+     255.0,
+     255.0
+    ]
+   ]
+  },
+  "fxDepth": 0.0,
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, unravels 16^3 Hald grid, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid (beta.65 domain-correct chain); PNG never shipped. Sidecar glow/split/grain stay peva3-derived from copied analog attrs; fadeAmount=0 and anchorEv=0 (display-referred LUT, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 64x64 PNG = 16^3 (R fastest, G, B slowest); measured LUT: colour-checker renders through a real Fujifilm camera (LUT-Maker method, savuori/haldclut_dt lineage).",
+   "file": "bastibe - Fuji XTrans V8 - astia.png",
+   "license": "GPL-3.0 (bastibe/Fujifilm-Auto-Settings-for-Darktable @79a458ce9bc28c870091c978b829aaed8dbdb45a; upstream README declares GPL, no LICENSE file upstream - adopted as GPL-3.0, see repo LICENSE/NOTICE)",
+   "repo": "https://github.com/bastibe/Fujifilm-Auto-Settings-for-Darktable @79a458ce9bc28c870091c978b829aaed8dbdb45a",
+   "sha256": "33c3293155d4b3d7151d722ed4ac39572b8c1a49ed84f0e697b764b8b7f0eded",
+   "url": "https://raw.githubusercontent.com/bastibe/Fujifilm-Auto-Settings-for-Darktable/79a458ce9bc28c870091c978b829aaed8dbdb45a/Fuji%20XTrans%20V8/astia.png"
+  },
+  "invMethod": "Hald core bastibe measured (beta.82, owner cherry-pick from bastibe set): colour-checker renders through real Fujifilm camera astia sim; grey-ramp LSQ confounded -> baked := target-equivalent (H/S delta 0, fields zeroed beta.82); grain/sidecar from copied kodak_ektachrome_100 attrs.",
+  "packClaritySteps": 0.0,
+  "simId": "bastibe-astia",
+  "sourceFile": "bastibe measured LUT (Fuji XTrans V8/astia.png @79a458c)",
+  "targetDREv": 0.0,
+  "targetH": 0.0,
+  "targetS": 0.0,
+  "tuned": false
+ },
+ "bastibe_proneg_hi": {
+  "attrs": {
+   "Blacks2012": 12.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": 0.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 45.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 12.0,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 210.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 8.0,
+   "Contrast2012": -7.5,
+   "Exposure2012": 0.5,
+   "GrainAmount": 28.0,
+   "GrainRoughness": 50.0,
+   "GrainSize": 25.0,
+   "Highlights2012": -55.0,
+   "HueAdjustmentBlue": -5.0,
+   "HueAdjustmentGreen": -15.0,
+   "HueAdjustmentOrange": -3.0,
+   "HueAdjustmentYellow": -8.0,
+   "LuminanceAdjustmentBlue": -10.0,
+   "LuminanceAdjustmentOrange": 15.0,
+   "SaturationAdjustmentAqua": -10.0,
+   "SaturationAdjustmentBlue": -15.0,
+   "SaturationAdjustmentGreen": -22.5,
+   "SaturationAdjustmentOrange": -5.0,
+   "Shadows2012": 32.0,
+   "Sharpness": 10.0,
+   "Whites2012": -2.0
+  },
+  "bakedClarity": 0.0,
+  "bakedDR": 0.0,
+  "bakedH": 0.0,
+  "bakedS": 0.0,
+  "bloomAmt": 0.0,
+  "chromeDepth": 0.0,
+  "colorStep": 0.0,
+  "curves": {},
+  "fxDepth": 0.0,
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, unravels 16^3 Hald grid, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid (beta.65 domain-correct chain); PNG never shipped. Sidecar glow/split/grain stay peva3-derived from copied analog attrs; fadeAmount=0 and anchorEv=0 (display-referred LUT, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 64x64 PNG = 16^3 (R fastest, G, B slowest); measured LUT: colour-checker renders through a real Fujifilm camera (LUT-Maker method, savuori/haldclut_dt lineage).",
+   "file": "bastibe - Fuji XTrans V8 - pro_neg_high.png",
+   "license": "GPL-3.0 (bastibe/Fujifilm-Auto-Settings-for-Darktable @79a458ce9bc28c870091c978b829aaed8dbdb45a; upstream README declares GPL, no LICENSE file upstream - adopted as GPL-3.0, see repo LICENSE/NOTICE)",
+   "repo": "https://github.com/bastibe/Fujifilm-Auto-Settings-for-Darktable @79a458ce9bc28c870091c978b829aaed8dbdb45a",
+   "sha256": "591920eab7cd7fa5d544452a35d0babed9d011a5c3e11911dfb12ba40574b0b7",
+   "url": "https://raw.githubusercontent.com/bastibe/Fujifilm-Auto-Settings-for-Darktable/79a458ce9bc28c870091c978b829aaed8dbdb45a/Fuji%20XTrans%20V8/pro_neg_high.png"
+  },
+  "invMethod": "Hald core bastibe measured (beta.82, owner cherry-pick from bastibe set): colour-checker renders through real Fujifilm camera pro_neg_high sim; grey-ramp LSQ confounded -> baked := target-equivalent (H/S delta 0, fields zeroed beta.82); grain/sidecar from copied kodak_portra_400 attrs.",
+  "packClaritySteps": 0.0,
+  "simId": "bastibe-proneg-hi",
+  "sourceFile": "bastibe measured LUT (Fuji XTrans V8/pro_neg_high.png @79a458c)",
+  "targetDREv": 0.0,
+  "targetH": 0.0,
+  "targetS": 0.0,
+  "tuned": false
+ },
+ "bastibe_proneg_std": {
+  "attrs": {
+   "Blacks2012": 20.0,
+   "Clarity2012": 0.0,
+   "ColorGradeBalance": 0.0,
+   "ColorGradeBlending": 50.0,
+   "ColorGradeGlobalHue": 0.0,
+   "ColorGradeGlobalLum": 0.0,
+   "ColorGradeGlobalSat": 0.0,
+   "ColorGradeHighlightHue": 50.0,
+   "ColorGradeHighlightLum": 0.0,
+   "ColorGradeHighlightSat": 0.0,
+   "ColorGradeMidtoneHue": 0.0,
+   "ColorGradeMidtoneLum": 0.0,
+   "ColorGradeMidtoneSat": 0.0,
+   "ColorGradeShadowHue": 210.0,
+   "ColorGradeShadowLum": 0.0,
+   "ColorGradeShadowSat": 5.0,
+   "Contrast2012": -15.0,
+   "Exposure2012": 0.5,
+   "GrainAmount": 20.0,
+   "GrainRoughness": 45.0,
+   "GrainSize": 22.5,
+   "Highlights2012": -25.0,
+   "HueAdjustmentAqua": -5.0,
+   "HueAdjustmentGreen": -8.0,
+   "HueAdjustmentOrange": 5.0,
+   "HueAdjustmentRed": 2.0,
+   "HueAdjustmentYellow": 3.0,
+   "LuminanceAdjustmentBlue": -10.0,
+   "LuminanceAdjustmentGreen": -5.0,
+   "LuminanceAdjustmentOrange": 15.0,
+   "Saturation": -10.0,
+   "SaturationAdjustmentAqua": -15.0,
+   "SaturationAdjustmentBlue": -10.0,
+   "SaturationAdjustmentGreen": -15.0,
+   "SaturationAdjustmentMagenta": -10.0,
+   "SaturationAdjustmentOrange": -5.0,
+   "SaturationAdjustmentPurple": -20.0,
+   "SaturationAdjustmentRed": -10.0,
+   "SaturationAdjustmentYellow": -5.0,
+   "Shadows2012": 30.0,
+   "Sharpness": 10.0,
+   "Vibrance": -5.0,
+   "Whites2012": -10.0
+  },
+  "bakedClarity": 0.0,
+  "bakedDR": 0.0,
+  "bakedH": 0.0,
+  "bakedS": 0.0,
+  "bloomAmt": 0.0,
+  "chromeDepth": 0.0,
+  "colorStep": 0.0,
+  "curves": {},
+  "fxDepth": 0.0,
+  "hald": {
+   "conversion": "bake_sim.py fetches pinned file, sha256-verifies, unravels 16^3 Hald grid, samples linear->sRGB-enc->trilinear Hald->sRGB-decode onto log2 grid (beta.65 domain-correct chain); PNG never shipped. Sidecar glow/split/grain stay peva3-derived from copied analog attrs; fadeAmount=0 and anchorEv=0 (display-referred LUT, no stacked lift).",
+   "domain": "display-referred sRGB-encoded HaldCLUT in/out, 64x64 PNG = 16^3 (R fastest, G, B slowest); measured LUT: colour-checker renders through a real Fujifilm camera (LUT-Maker method, savuori/haldclut_dt lineage).",
+   "file": "bastibe - Fuji XTrans V8 - pro_neg_std.png",
+   "license": "GPL-3.0 (bastibe/Fujifilm-Auto-Settings-for-Darktable @79a458ce9bc28c870091c978b829aaed8dbdb45a; upstream README declares GPL, no LICENSE file upstream - adopted as GPL-3.0, see repo LICENSE/NOTICE)",
+   "repo": "https://github.com/bastibe/Fujifilm-Auto-Settings-for-Darktable @79a458ce9bc28c870091c978b829aaed8dbdb45a",
+   "sha256": "e33d080388074b0d95bd1c551d1dc02934932c418fa48c1e1f719fec41b58d2a",
+   "url": "https://raw.githubusercontent.com/bastibe/Fujifilm-Auto-Settings-for-Darktable/79a458ce9bc28c870091c978b829aaed8dbdb45a/Fuji%20XTrans%20V8/pro_neg_std.png"
+  },
+  "invMethod": "Hald core bastibe measured (beta.82, owner cherry-pick from bastibe set): colour-checker renders through real Fujifilm camera pro_neg_std sim; grey-ramp LSQ confounded -> baked := target-equivalent (H/S delta 0, fields zeroed beta.82); grain/sidecar from copied kodak_portra_160 attrs.",
+  "packClaritySteps": 0.0,
+  "simId": "bastibe-proneg-std",
+  "sourceFile": "bastibe measured LUT (Fuji XTrans V8/pro_neg_std.png @79a458c)",
+  "targetDREv": 0.0,
+  "targetH": 0.0,
+  "targetS": 0.0,
+  "tuned": false
  }
 }

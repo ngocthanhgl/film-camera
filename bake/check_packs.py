@@ -20,7 +20,15 @@ UNIVERSAL = [
 
 def main() -> int:
     filmKt = (ROOT / "app/src/main/java/com/filmcamera/domain/Film.kt").read_text(encoding="utf-8")
-    profile_ids = re.findall(r'profileId = "([^"]+)"', filmKt)
+    # Digital-only sim entries (beta.82: bastibe_* simOnly) have packs_sim
+    # packs only - never expect a physics pack for them.
+    _matches = list(re.finditer(r'profileId = "([^"]+)"', filmKt))
+    profile_ids = []
+    for i, m in enumerate(_matches):
+        end = _matches[i + 1].start() if i + 1 < len(_matches) else len(filmKt)
+        if "simOnly = true" in filmKt[m.start():end]:
+            continue
+        profile_ids.append(m.group(1))
     if not profile_ids:
         print("check_packs: no profile ids parsed from Film.kt", file=sys.stderr)
         return 1
