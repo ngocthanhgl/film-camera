@@ -25,7 +25,7 @@ object DigitalSimDefaults {
         "fujifilm_xtra_400" -> Defaults(0.551f, 0.824f, 9f, 0f)  // beta.77: pevaPipe fitted at metered exposure; sentinel whiteEv, legacy metering
         "kodak_ektachrome_100" -> Defaults(0.500f, 0.800f, 2.375f, 0.000f)
         "kodak_ektar_100" -> Defaults(0.382f, 0.800f, 2.281f, 0.000f)
-        "kodak_gold_200" -> Defaults(0.577f, 0.820f, 9f, 0f)  // beta.74: verified warp10 fitted at metered exposure; no DR bias, legacy metering target
+        "kodak_gold_200" -> Defaults(0.577f, 0.820f, 2.281f, 0f)  // post-beta.83 local: film-lab spektrafilm LUT core (owner pick); whiteEv probed 2.281 (was 9f sentinel on warp10); grain unchanged
         "kodak_kodachrome_64" -> Defaults(0.402f, 0.800f, 2.438f, -1.000f)
         "kodak_portra_160" -> Defaults(0.480f, 0.800f, 2.438f, 0.000f)
         "kodak_portra_400" -> Defaults(0.550f, 0.800f, 9f, 0f)  // beta.73 density fitted at metered exposure; sentinel whiteEv (sidecar-consistent), no DR bias
