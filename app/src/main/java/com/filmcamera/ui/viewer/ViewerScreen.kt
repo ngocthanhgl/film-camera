@@ -1325,7 +1325,7 @@ private fun RedevelopSheet(
                         ) {
                             RedevelopGroupLabel("Light & texture")
                             RedevelopLabelRow("Halation", "%.1f×".format(halationScale))
-                            RedevelopScaleSlider(halationScale, { halationScale = it }, accent, Prefs.haptics, "Halation ${"%.1f".format(halationScale)} times")
+                            RedevelopScaleSlider(halationScale, { halationScale = it }, accent, Prefs.haptics, "Halation ${"%.1f".format(halationScale)} times", max = 4f)
                             RedevelopLabelRow("Grain", "%.1f×".format(grainScale))
                             RedevelopScaleSlider(grainScale, { grainScale = it }, accent, Prefs.haptics, "Grain ${"%.1f".format(grainScale)} times")
                             RedevelopLabelRow("Bloom", "%.1f×".format(bloomScale))
@@ -1715,7 +1715,7 @@ private fun RedevelopRangeSlider(
     )
 }
 
-/** Unipolar 0..2x scale slider (0.1 steps) for halation/grain amounts in the re-develop sheet. */
+/** Unipolar 0..max scale slider (0.1 steps) for halation/grain amounts in the re-develop sheet. */
 @Composable
 private fun RedevelopScaleSlider(
     value: Float,
@@ -1723,15 +1723,16 @@ private fun RedevelopScaleSlider(
     accent: Color,
     hapticsOn: Boolean,
     description: String,
+    max: Float = 2f,
 ) {
     AppleSlider(
         value = value,
-        valueRange = 0f..2f,
+        valueRange = 0f..max,
         onValue = onValue,
         accent = accent,
         hapticsOn = hapticsOn,
         description = description,
-        steps = 20,
+        steps = (max * 10f).toInt(),
         reduceMotion = rememberReduceMotionFromSettings(),
     )
 }
