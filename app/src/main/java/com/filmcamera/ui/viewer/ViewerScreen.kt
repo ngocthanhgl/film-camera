@@ -885,6 +885,8 @@ data class RedevelopTweaks(
     val diffusionFamily: Int = 0,
     val diffusionSize: Float = 1f,
     val diffusionWarmth: Float = 0f,
+    /** Fuji DR mode (beta.82 T2, Digital only): 0=DR100/off, 200, 400, -1=DR Auto. */
+    val drMode: Int = 0,
     val starFilterType: Int = DEFAULT_STAR_FILTER_TYPE,
     val paperProfileId: String = "",
     /** Dual-engine mode (beta.61): sheet effective mode at develop time. */
@@ -932,6 +934,7 @@ private fun RedevelopSheet(
     // shot be rescued at re-develop time instead of being thrown away.
     var ev by remember { mutableStateOf(saved?.ev ?: 0f) }
     var gamutIndex by remember { mutableStateOf((saved?.gamut ?: Prefs.gamut).coerceIn(0, 1)) }
+    var drMode by remember { mutableStateOf(saved?.drMode ?: Prefs.drMode) }  // beta.82 T2
     var rotationIndex by remember { mutableStateOf(saved?.rotationIndex ?: 0) } // 0 = Auto (from capture), else 0/90/180/270
     var halationScale by remember { mutableStateOf(engPick(saved?.halationScale, selected.halationScaleDefault)) }
     var grainScale by remember {
@@ -1239,6 +1242,18 @@ private fun RedevelopSheet(
                                 reduceMotion = reduceMotion,
                                 description = "Colour space",
                             ) { gamutIndex = it.coerceIn(0, 1) }
+                            if (effectiveMode == EngineMode.DIGITAL_SIM) {
+                                Spacer(Modifier.height(14.dp))
+                                Text("Dynamic range", style = FilmTokens.BodyStyle, color = Color.White, maxLines = 1, softWrap = false)
+                                Spacer(Modifier.height(8.dp))
+                                IosSegmented(
+                                    options = listOf("DR100", "DR200", "DR400", "DR Auto"),
+                                    selected = listOf(0, 200, 400, -1).indexOf(drMode).coerceAtLeast(0),
+                                    accent = accent,
+                                    reduceMotion = reduceMotion,
+                                    description = "Dynamic range",
+                                ) { val v = listOf(0, 200, 400, -1)[it.coerceIn(0, 3)]; drMode = v; Prefs.drMode = v }
+                            }
                             Spacer(Modifier.height(14.dp))
                             Text("Rotation", style = FilmTokens.BodyStyle, color = Color.White, maxLines = 1, softWrap = false)
                             Spacer(Modifier.height(8.dp))
@@ -1438,6 +1453,7 @@ private fun RedevelopSheet(
                                             diffusionWarmth = diffusionWarmth,
                                             starFilterType = starFilterType,
                                             engineMode = effectiveMode.name,
+                                            drMode = drMode,
                                         ),
                                     )
                                     onDevelop(
@@ -1477,6 +1493,7 @@ private fun RedevelopSheet(
                                             starFilterType = starFilterType,
                                             paperProfileId = paperPid,
                                             engineMode = effectiveMode,
+                                            drMode = drMode,
                                         ),
                                     )
                                 }

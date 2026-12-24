@@ -62,6 +62,8 @@ data class RawCaptureOutcome(
     // returned none/invalid (native falls back to DNG tag 51041, then legacy).
     val noiseProfile: List<Pair<Double, Double>> = emptyList(),
     val noiseSensitivity: Int = 0,
+    /** beta.82 T2: DR capture gain recorded for develop (+n EV), 0 = none. */
+    val drGainEv: Float = 0f,
 )
 
 /** Metering frame facts (beta.35): sensor exposure of the meter frame + RAW stats. */
@@ -178,6 +180,9 @@ class Camera2Controller(
      *  (per-film targetDREv). 0 = legacy. Added to preview + metering-frame +
      *  legacy-still comp identically (preview darker is honest, Grain-style). */
     @Volatile var drBiasEv: Float = 0f
+    /** beta.82 T2: DR capture underexposure applied this session (+n EV recorded
+     *  to sidecar for the develop gain; 0 for Mode A / DR100). */
+    @Volatile var drCaptureGainEv: Float = 0f
     /** beta.64 (Mode B only): whiteEv-derived metering highlight target
      *  (sensor fraction); 0 = legacy rawMeterTarget. */
     @Volatile var meterWhiteTarget: Float = 0f
@@ -869,7 +874,7 @@ class Camera2Controller(
             RawCaptureOutcome(
                 true, exactBiasEv.coerceIn(-4f, 4f), manualUsed,
                 meteringFail, meteringP999, meteringBiasPlan,
-                noiseProfile, noiseSensitivity,
+                noiseProfile, noiseSensitivity, drCaptureGainEv,
             )
         } catch (e: Exception) {
             Log.w("Camera2Controller", "DNG write failed", e)

@@ -100,6 +100,13 @@ data class EngineParams(
     val paperProfileIdOverride: String? = null,
     /** Dual-engine mode (beta.61): SPEKTRAFILM (default, legacy path bit-exact) or DIGITAL_SIM. */
     val engineMode: EngineMode = EngineMode.SPEKTRAFILM,
+    /** Fuji DR mode (beta.82 T2, Digital only): 0=DR100/off, 200, 400, -1=DR Auto. */
+    val drMode: Int = 0,
+    /** Capture DR gain compensation: +n EV when captured at -n EV DR underexposure. */
+    val drGainEv: Float = 0f,
+    /** Fuji WB shift R-B axis multipliers (beta.82 T2, G=1): */
+    val wbShiftR: Float = 1f,
+    val wbShiftB: Float = 1f,
 )
 
 data class DevelopRequest(

@@ -513,6 +513,8 @@ class MainActivity : ComponentActivity() {
                                 starFilterType = com.filmcamera.engine.DEFAULT_STAR_FILTER_TYPE,  // automatic star filter on normal shots
                                 engineMode = Prefs.engineMode.ordinal,
                                 autoPrintExposure = Prefs.engineMode != com.filmcamera.engine.EngineMode.DIGITAL_SIM,  // B capture default: placement-lite OFF (opt-in via sheet)
+                                drMode = Prefs.drMode,  // beta.82 T2
+                                drGainEv = raw.drGainEv,
                             )
                         } catch (e: CancellationException) {
                             throw e
@@ -574,6 +576,7 @@ class MainActivity : ComponentActivity() {
                     // (~1.18EV dark at +2EV metering bias, near-identical pf ratios
                     // across packs). Metering now protects highlights at capture only.
                     val capturedSceneEv = capturedWheelSceneEv
+                    val capturedDrGainEv = sidecarJson?.optDouble("drGainEv", 0.0)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 2f) ?: 0f  // beta.82 T2
                     val rotationCw = if (rotationOverride >= 0) rotationOverride else {
                         if (sidecarJson == null || !sidecarJson.has("sensorRotation")) -1 else
                             com.filmcamera.domain.Exposure.displayRotationCw(
@@ -627,6 +630,8 @@ class MainActivity : ComponentActivity() {
                         paperProfileId = tweaks.paperProfileId,
                         targetUri = targetUri,
                         engineMode = tweaks.engineMode.ordinal,
+                        drMode = tweaks.drMode,
+                        drGainEv = capturedDrGainEv,
                     )
                     // Stay in Viewer on the current photo: the worker overwrites it in
                     // place and the Viewer shows progress + refreshes on success.
@@ -723,6 +728,8 @@ class MainActivity : ComponentActivity() {
                                             diffusionWarmth = failed.diffusionWarmth,
                                             starFilterType = failed.starFilterType,
                                             paperProfileId = failed.paperProfileId,
+                                            drMode = Prefs.drMode,
+                                            drGainEv = runCatching { org.json.JSONObject(java.io.File(failed.dngPath.replace(".dng", ".json")).readText()).optDouble("drGainEv", 0.0).toFloat() }.getOrDefault(0f),
                                             targetUri = failed.targetUri.takeIf { it.isNotBlank() },
                                             engineMode = runCatching {
                                                 com.filmcamera.engine.EngineMode.valueOf(failed.engineMode)

@@ -473,10 +473,15 @@ class CameraViewModel : ViewModel() {
         }.getOrDefault(false)
         if (isDigitalSim) {
             val defs = com.filmcamera.domain.DigitalSimDefaults.forFilm(_uiState.value.film)
-            controller?.drBiasEv = defs.drEv
+            // beta.82 T2: explicit DR200/400 capture underexposes by n EV on top
+            // of the recipe drEv; develop gains it back (sidecar drGainEv).
+            val drN = when (com.filmcamera.data.Prefs.drMode) { 200 -> 1f; 400 -> 2f; else -> 0f }
+            controller?.drBiasEv = defs.drEv - drN
+            controller?.drCaptureGainEv = drN
             controller?.meterWhiteTarget = com.filmcamera.domain.Exposure.whiteMeterTarget(defs.whiteEv)
         } else {
             controller?.drBiasEv = 0f
+            controller?.drCaptureGainEv = 0f
             controller?.meterWhiteTarget = 0f
         }
         return controller?.captureRaw(file) ?: RawCaptureOutcome(false)

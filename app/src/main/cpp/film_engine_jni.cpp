@@ -40,7 +40,7 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
     jfloat preflashExposure, jfloat preflashM, jfloat preflashY,
     jfloat filtrationM, jfloat filtrationY,
     jfloat diffusionStrength, jint diffusionFamily, jfloat diffusionSize, jfloat diffusionWarmth,
-    jint starFilterType, jint engineMode) {
+    jint starFilterType, jint engineMode, jint drMode, jfloat drGainEv, jfloat wbShiftR, jfloat wbShiftB) {
   (void)paperProfileId;  // pack selection is by film profile dir; paper encoded in pack choice
   if (!dngPath || !outputPath || !profileId || !assetsDir) return -2;
   const int modeClamped = std::clamp((int)engineMode, 0, 1);
@@ -93,6 +93,10 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
   params.diffusionWarmth = fin(diffusionWarmth, 0.f);
   params.starFilterType = std::clamp((int)starFilterType, 0, 3);
   params.engineMode = modeClamped;
+  params.drMode = (drMode == -1 || drMode == 100 || drMode == 200 || drMode == 400) ? (int)drMode : 0;
+  params.drGainEv = std::clamp(fin(drGainEv, 0.f), 0.f, 2.f);
+  params.wbShiftR = std::clamp(fin(wbShiftR, 1.f), 0.25f, 4.f);
+  params.wbShiftB = std::clamp(fin(wbShiftB, 1.f), 0.25f, 4.f);
   params.importedLutDir = jstr(env, assetsDir) + "/imported_fuji";  // beta.62 user LUTs (app-private)
   auto cb = [&](float f) {
     if (progressMid) {

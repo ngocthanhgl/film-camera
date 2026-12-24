@@ -46,6 +46,8 @@ data class RawCapture(
     val meteringFail: String = "",
     val meteringP999: Float = 0f,
     val meteringBiasPlan: Float = 0f,
+    /** beta.82 T2: DR capture gain (+n EV) recorded at capture. */
+    val drGainEv: Float = 0f,
 )
 
 object DngCapture {
@@ -109,12 +111,12 @@ object DngCapture {
                  "zoomRatio":$zoomRatio,"lensMm":$lensMm,"sensorRotation":$sensorRotation,
                  "lensShading":${if (lsm.exists()) 1 else 0},
                  "meteringBiasEv":${outcome.meteringBiasEv},"meteringManual":${if (outcome.manual) 1 else 0},
-                 "meteringFail":"${outcome.meteringFail.replace("\"", "'")}","meteringP999":${outcome.meteringP999},"meteringBiasPlan":${outcome.meteringBiasPlan},
+                 "meteringFail":"${outcome.meteringFail.replace("\"", "'")}","meteringP999":${outcome.meteringP999},"meteringBiasPlan":${outcome.meteringBiasPlan},"drGainEv":${outcome.drGainEv},
                  "noiseProfile":[${outcome.noiseProfile.joinToString(",") { "[${it.first},${it.second}]" }}],"noiseSensitivity":${outcome.noiseSensitivity},
                  "timestampEpochMs":${System.currentTimeMillis()},"rotation":$rotation}
                 """.trimIndent()
             )
         }
-        return RawCapture(dng, frame, outcome.meteringBiasEv, outcome.meteringFail, outcome.meteringP999, outcome.meteringBiasPlan)
+        return RawCapture(dng, frame, outcome.meteringBiasEv, outcome.meteringFail, outcome.meteringP999, outcome.meteringBiasPlan, outcome.drGainEv)
     }
 }

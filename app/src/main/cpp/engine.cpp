@@ -1013,14 +1013,14 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         const size_t hi = std::min(lo + 1, lumB.size() - 1);
         const double fr = pos - (double)lo;
         const double v50 = (double)lumB[lo] * (1.0 - fr) + (double)lumB[hi] * fr;
-        const double v50cf = v50 * std::exp2(-(double)prm.sceneEv);
+        const double v50cf = v50 * std::exp2(-(double)prm.sceneEv) * std::exp2((double)prm.drGainEv);
         // beta.82 sky-clipping audit (Raw4 factory): median-keyed lift hit the
         // +2.0 clamp and dragged sky from ev+0.72 to +2.80 (98% clipped).
         // Bastibe cores key lift on min(median-need, p75-need) - the beta.50
         // grey-card lesson: lab printers key on midtones, not frame median.
         double needLite = std::log2((double)sim.refLum / std::max(v50cf, 1e-9));
         if (sim.coreType == 1) {
-          const double v75 = (double)lumB[(size_t)(0.75 * (double)(lumB.size() - 1))] * std::exp2(-(double)prm.sceneEv);
+          const double v75 = (double)lumB[(size_t)(0.75 * (double)(lumB.size() - 1))] * std::exp2(-(double)prm.sceneEv) * std::exp2((double)prm.drGainEv);
           needLite = std::min(needLite, std::log2((double)sim.refLum / std::max(v75, 1e-9)));
         }
         const double liteLo = sim.coreType == 1 ? -1.0 : -0.3;
@@ -1041,7 +1041,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // Imported cubes use absolute F-Log2 placement (18% grey -> code
     // 400/1023), so the baked peva3 anchorEv is NOT applied on that path.
     const float bScale = std::pow(2.f, prm.filmEv + prm.printExposureCompensationEv +
-                                       (impPtr ? 0.f : sim.anchorEv));
+                                       (impPtr ? 0.f : sim.anchorEv)) * std::exp2(prm.drGainEv);  // T2: +n capture gain (0 for normal files)
     const float filtM = std::pow(10.f, -prm.filtrationM * 0.006f);
     const float filtY = std::pow(10.f, -prm.filtrationY * 0.006f);
     // beta.82 WB shift (Fuji R-B axis, G=1 reference): pre-LUT gains.
@@ -1069,15 +1069,16 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         o.write((const char*)img.px.data(), img.px.size() * sizeof(float));
       }
     }
-    // beta.82 Fuji DR100/200/400 highlight compression (bastibe cores only;
-    // peva slots keep Stage-1 DR delta). Bastibe-measured anchors (tone-
-    // equalizer style equivalents vs Fuji OOC JPEGs): lift EV by scene EV
-    // bands [-8..-4]:+1.0, -3:+0.75, -2:+0.5, -1:+0.25, >=0:0 for DR200
-    // (DR400 doubles), smoothstep-interpolated, quarter-res blurred lift map
-    // (eigf-like smoothing). drMode -1 = D-Range Priority auto by comp-free
-    // median need (>1.2 EV -> DR400, >0.5 -> DR200, else DR100). Curve-only
-    // emulation: the capture-side underexposure of real DR is not reproduced
-    // (input RAW is fixed) - bastibe's published styles do the same.
+    // beta.82 T2 Fuji DR curve (bastibe cores only; peva slots keep Stage-1
+    // DR delta). Claude T2 formula on luminance EV x=log2(Y/refLum), k=0:
+    //   x<=k: y=x;  x>k: u=min(x-k,B), B=W-k+n, y=k+u-(n/B^2)u^2
+    // n=0/1/2 for DR100/200/400; W = pack evWhite98 (LUT neutral diagonal,
+    // measured at load: EV where output enc LUM reaches 0.98). Shadows and
+    // midtones (x<=0) are identity by construction; highlight clip point
+    // moves out by ~n EV. drMode -1 = DR Auto (percentile-chosen n).
+    // Capture-side -n EV underexposure (when recorded) is compensated by the
+    // drGainEv gain in the exposure loop above; imported/normal files run
+    // curve-only (cannot recover sensor-clipped data - documented limit).
     if (sim.coreType == 1 && prm.drMode != 0) {
       int drEff = prm.drMode;
       if (drEff < 0) {
@@ -1094,77 +1095,49 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
         drEff = 100;
         if (lumD.size() >= 64) {
           std::sort(lumD.begin(), lumD.end());
-          const double v50 = (double)lumD[lumD.size() / 2] * std::exp2(-(double)prm.sceneEv);
+          const double v50 = (double)lumD[lumD.size() / 2] * std::exp2(-(double)prm.sceneEv) * std::exp2((double)prm.drGainEv);
           const double need = std::log2((double)sim.refLum / std::max(v50, 1e-9));
           drEff = need > 1.2 ? 400 : (need > 0.5 ? 200 : 100);
         }
       }
-      if (drEff == 200 || drEff == 400) {
-        const float drMul = drEff == 400 ? 2.f : 1.f;
-        const float drCut = drEff == 400 ? 2.f : 1.f;  // beta.82: capture-equivalent underexposure (Fuji DR200=-1EV, DR400=-2EV at capture): highlights gain headroom before the LUT shoulder instead of clipping at the same point as DR100. Midtones/shadows compensated by the lift anchors below.
-        auto drSstep = [](float a, float b, float v) {
-          float t = std::clamp((v - a) / (b - a), 0.f, 1.f);
-          return t * t * (3.f - 2.f * t);
-        };
-        auto drLift = [&](float ev) -> float {
-          static const float aEv[6] = {-8.f, -4.f, -3.f, -2.f, -1.f, 0.f};
-          static const float aLift[6] = {1.f, 1.f, 0.75f, 0.5f, 0.25f, 0.f};
-          if (ev >= 0.f) return 0.f;
-          if (ev <= -8.f) return aLift[0] * drMul;
-          for (int k = 0; k < 5; ++k) {
-            if (ev < aEv[k + 1]) {
-              float t = (ev - aEv[k]) / (aEv[k + 1] - aEv[k]);
-              t = t * t * (3.f - 2.f * t);
-              return (aLift[k] + (aLift[k + 1] - aLift[k]) * t) * drMul;
+      const float nDr = drEff == 400 ? 2.f : drEff == 200 ? 1.f : 0.f;
+      if (nDr > 0.f) {
+        // W from LUT neutral diagonal (output linear -> enc lum 0.98 crossing)
+        float W = sim.logMax;
+        {
+          const int res = (int)sim.lutRes;
+          float prevEv = sim.logMin, prevEnc = 0.f;
+          for (int k = 0; k < res; ++k) {
+            const size_t base = ((size_t)k * res + k) * res;
+            const float Y = 0.288f * sim.lut[(base + k) * 3] + 0.712f * sim.lut[(base + k) * 3 + 1]
+                          + 0.0001f * sim.lut[(base + k) * 3 + 2];
+            const float enc = srgbEncodeLin(std::max(Y, 0.f));
+            const float ev = sim.logMin + (sim.logMax - sim.logMin) * (float)k / (float)(res - 1);
+            if (enc >= 0.98f) {
+              const float t = (enc > prevEnc) ? (0.98f - prevEnc) / (enc - prevEnc) : 0.f;
+              W = prevEv + t * (ev - prevEv);
+              break;
             }
+            prevEv = ev; prevEnc = enc;
           }
-          return 0.f;
-        };
-        const int qwD = std::max(1, (img.w + 3) / 4), qhD = std::max(1, (img.h + 3) / 4);
-        std::vector<float> qLift((size_t)qwD * qhD, 0.f);
-        parallelBlocks(qhD, [&](int y0, int y1) {
-          for (int qy = y0; qy < y1; ++qy) {
-            for (int qx = 0; qx < qwD; ++qx) {
-              float s = 0.f;
-              int cnt = 0;
-              for (int dy = 0; dy < 4; ++dy) {
-                const int y = qy * 4 + dy;
-                if (y >= img.h) break;
-                for (int dx = 0; dx < 4; ++dx) {
-                  const int x = qx * 4 + dx;
-                  if (x >= img.w) break;
-                  const size_t i = ((size_t)y * img.w + x) * 3;
-                  s += 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
-                  ++cnt;
-                }
-              }
-              const float ev = std::log2(std::max((s / (float)std::max(cnt, 1)) / sim.refLum, 1e-10f));
-              qLift[(size_t)qy * qwD + qx] = drLift(ev) - drCut * drSstep(0.f, 2.f, ev);
-            }
-          }
-        });
-        for (int p = 0; p < 3; ++p) qLift = boxBlurQ(qLift, qwD, qhD, 2);
-        parallelBlocks(img.h, [&](int y0, int y1) {
-          for (int y = y0; y < y1; ++y) {
-            const float gy = std::clamp((y + 0.5f) * 0.25f - 0.5f, 0.f, (float)(qhD - 1));
-            const int iy0 = (int)std::floor(gy);
-            const int iy1 = std::min(iy0 + 1, qhD - 1);
-            const float fy = gy - (float)iy0;
-            for (int x = 0; x < img.w; ++x) {
-              const float gx = std::clamp((x + 0.5f) * 0.25f - 0.5f, 0.f, (float)(qwD - 1));
-              const int ix0 = (int)std::floor(gx);
-              const int ix1 = std::min(ix0 + 1, qwD - 1);
-              const float fx = gx - (float)ix0;
-              const float lift = (qLift[(size_t)iy0 * qwD + ix0] * (1 - fx) + qLift[(size_t)iy0 * qwD + ix1] * fx) * (1 - fy) +
-                                 (qLift[(size_t)iy1 * qwD + ix0] * (1 - fx) + qLift[(size_t)iy1 * qwD + ix1] * fx) * fy;
-              if (lift != 0.f) {
-                const float sc = std::exp2(lift);
+        }
+        const float B = W + nDr;  // k=0
+        if (B > nDr) {
+          const float coef = nDr / (B * B);
+          parallelBlocks(img.h, [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y)
+              for (int x = 0; x < img.w; ++x) {
                 const size_t i = ((size_t)y * img.w + x) * 3;
+                const float Y = 0.288f * img.px[i] + 0.712f * img.px[i + 1] + 0.0001f * img.px[i + 2];
+                if (Y <= sim.refLum) continue;  // x<=0: identity
+                const float xev = std::log2(Y / sim.refLum);
+                const float u = std::min(xev, B);
+                const float yv = u - coef * u * u;
+                const float sc = std::exp2(yv - xev);
                 img.px[i] *= sc; img.px[i + 1] *= sc; img.px[i + 2] *= sc;
               }
-            }
-          }
-        });
+          });
+        }
       }
     }
     {  // T0 audit dump (env-gated): post-DR linear

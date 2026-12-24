@@ -40,6 +40,10 @@ object Prefs {
                 com.filmcamera.engine.EngineMode.valueOf(sp.getString("engine_mode", "SPEKTRAFILM") ?: "SPEKTRAFILM")
             }.getOrDefault(com.filmcamera.engine.EngineMode.SPEKTRAFILM)
             set(v) = sp.edit().putString("engine_mode", v.name).apply()
+        // Fuji DR mode (beta.82 T2; Digital capture+develop): 0=DR100/off, 200, 400, -1=DR Auto.
+        var drMode: Int
+            get() = runCatching { sp.getInt("dr_mode", 0) }.getOrDefault(0)
+            set(v) = sp.edit().putInt("dr_mode", v).apply()
         var haptics: Boolean
             get() = runCatching { sp.getBoolean("haptics", true) }.getOrDefault(true)
             set(v) = sp.edit().putBoolean("haptics", v).apply()
@@ -99,6 +103,9 @@ object Prefs {
     var engineMode: com.filmcamera.engine.EngineMode
         get() = prefsCached.engineMode
         set(v) { prefsCached.engineMode = v }
+    var drMode: Int
+        get() = prefsCached.drMode
+        set(v) { prefsCached.drMode = v }
     var haptics: Boolean
         get() = prefsCached.haptics
         set(v) { prefsCached.haptics = v }
@@ -320,6 +327,8 @@ object Prefs {
         val starFilterType: Int = DEFAULT_STAR_FILTER_TYPE,
         /** Dual-engine mode name the photo was developed in (beta.61; legacy = SPEKTRAFILM). */
         val engineMode: String = "SPEKTRAFILM",
+        /** Fuji DR mode chosen for this photo (beta.82 T2): 0/200/400/-1 auto. */
+        val drMode: Int = 0,
     )
 
     private const val REDEVELOP_STATE_PREFIX = "redevelop_state:"
@@ -348,6 +357,7 @@ object Prefs {
             put("diffusionSize", s.diffusionSize.toDouble()); put("diffusionWarmth", s.diffusionWarmth.toDouble())
             put("starFilterType", s.starFilterType.coerceIn(0, 3))
             put("engineMode", s.engineMode)
+            put("drMode", s.drMode)
         }
         prefs(context).edit().putString(REDEVELOP_STATE_PREFIX + photoUri, o.toString()).commit()
     }
@@ -397,6 +407,7 @@ object Prefs {
             // automatic look (8-point) unless an explicit choice was saved.
             starFilterType = o.optInt("starFilterType", DEFAULT_STAR_FILTER_TYPE).coerceIn(0, 3),
             engineMode = o.optString("engineMode", "SPEKTRAFILM"),
+            drMode = o.optInt("drMode", 0),
         )
     }
 

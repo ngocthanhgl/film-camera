@@ -60,6 +60,10 @@ struct EngineParams {
    *  of the Fuji WB shift menu, G=1): 1 = as-shot neutral. */
   float wbShiftR = 1.f;
   float wbShiftB = 1.f;
+  /** Capture DR gain compensation (T2): +n EV linear gain applied in the
+   *  Mode B exposure loop when the frame was captured at −n EV DR
+   *  underexposure (0 for imported/normal files, curve-only). */
+  float drGainEv = 0.f;
   /** User-imported Fujifilm .cube dir (beta.62, app-private; "" = none). Set
    *  from filesDir by JNI. Only consulted in Digital Sim mode. */
   std::string importedLutDir;
