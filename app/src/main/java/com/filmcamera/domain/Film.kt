@@ -35,6 +35,11 @@ enum class Film(
      *  stocks keep the reference 1.0). Applied at capture enqueue and as the
      *  re-develop sheet initial value when no saved state exists. */
     val halationScaleDefault: Float = 1f,  // beta.60: universal reference 1.0 (per-film derates removed; packs cook their own halation)
+    /** Digital-mode (Mode B) halation default override; null = derive from
+     *  halationScaleDefault (0 -> 0, else 1.0). GOLD_200 sets 2.0 (owner:
+     *  Mode B form at 1.0 reads weak next to Mode A 3.0; Mode A default
+     *  halationScaleDefault stays untouched). See VERIFY.md halation v6. */
+    val digitalHalationScaleDefault: Float? = null,
     /** Per-stock default grain amount, from published real-film granularity
      *  (Kodak Print Grain Index / RMS: Ektar <25 finest, Portra 160 RMS 8.7,
      *  Portra 400 RMS 11.3, Gold 200 PGI 44 crunchier than Portra 400,
@@ -101,6 +106,7 @@ enum class Film(
         // coefficient; worker/sheet resolve Digital sentinel mode-aware).
         // Slider still per-photo adjustable; see VERIFY.md.
         halationScaleDefault = 3.0f,
+        digitalHalationScaleDefault = 2.0f,
     ),
     FUJI_C200(
         profileId = "fujifilm_c200",
@@ -307,6 +313,10 @@ enum class Film(
 
     /** Print papers offered for this stock in re-develop (default + optional alternate). */
     fun paperOptions(): List<String> = listOfNotNull(paperProfileId, altPaperProfileId)
+
+    /** Effective Digital-mode halation default (see digitalHalationScaleDefault). */
+    val digitalHalationScaleEff: Float
+        get() = digitalHalationScaleDefault ?: if (halationScaleDefault == 0f) 0f else 1f
 
     /** Name shown in pickers for the given engine mode (beta.80: only the
      *  Provia slot differs - "Classic Chrome" recipe name in Digital). */

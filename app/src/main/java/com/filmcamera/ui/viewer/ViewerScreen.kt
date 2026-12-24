@@ -1007,7 +1007,7 @@ private fun RedevelopSheet(
                 // for films with halationScaleDefault 0 (bastibe cores) --
                 // mirrors DevelopWorker sentinel resolution. Physics branch
                 // below uses halationScaleDefault directly (Gold 200 = 2.0).
-                halationScale = if (selected.halationScaleDefault == 0f) 0f else 1f
+                halationScale = selected.digitalHalationScaleEff
                 grainScale = d.grainScale
                 grainSize = d.grainSize
                 scatterScale = 1f

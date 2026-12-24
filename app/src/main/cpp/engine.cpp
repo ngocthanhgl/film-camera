@@ -1148,13 +1148,13 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       }
     }
     progress(0.25f);
-    // Red halation (post-beta.83 local v3: per-channel renormalized form)
-    // + neutral bloom/diffusion below. Form: out_c = (src_c + I_c *
-    // blur(src_c)) / (1 + I_c) per channel -- the ENS-thesis synthesis
-    // form and spektrafilm applyHalation form (proportional scatter at
-    // EVERY edge, uniform areas unchanged); I = (0.174, 0.0957, 0.0574)
-    // * halationScale (red layer deepest), sigma =
-    // 0.0020*longEdge*halationSize --
+    // Red halation (post-beta.83 local v6: per-channel renormalized,
+    // saturated tint, narrow sigma) + neutral bloom/diffusion below.
+    // Form: out_c = (src_c + I_c * blur(src_c)) / (1 + I_c) per channel
+    // (ENS synthesis / spektrafilm form -- fringe at EVERY edge, uniform
+    // areas unchanged); I = (0.174, 0.0348, 0.0087) * halationScale
+    // (filmlabpro Gold tint normalized -- saturated red), sigma =
+    // 0.0008*longEdge*halationSize --
     // v2 post-beta.83 (local), triangulated from two online sources:
     // (a) ENS Louis-Lumiere 2023 measured coefficients (Montmea thesis,
     // Kodak 500T edge-spread: filter-corrected R~0.139 G~0.077 B~0.046,
@@ -1164,20 +1164,18 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // radius_norm 0.004 / tint [0.82,0.16,0.04] vs Vision3 500T
     // 0.08 / 0.003. Gold coeff_R = 0.139 * (0.10/0.08) = 0.174 (ENS
     // absolute anchor for the strong-AH cine stock, scaled by the
-    // published Gold/500T relative intensity), applied per-channel below.
-    // v3 form change (owner: real Gold 200 shows warm halation at every
-    // edge, leaves and shadows alike): the v2 lum>0.70 threshold form
-    // (film-lab model) only scattered near-clipped highlights; ENS
-    // measured ratio is exposure-independent over EV+2..+11 (linear
-    // proportional scatter, no threshold) -- v3 adopts the proportional
-    // renormalized form with the same triangulated coefficients. v3 gains
-    // revert to ENS per-channel ratios: coeffs = ENS (0.139, 0.077, 0.046)
-    // x filmlabpro ratio 1.25 = (0.174, 0.096, 0.057) -- the filmlabpro
-    // tint (1, 0.20, 0.05) was for the v2 threshold-luminance form and
-    // over-reddens thin dark objects in per-channel form (measured Raw3:
-    // backlit twigs painted pure red vs ENS-ratio warm brown). Sigma fraction 0.0020 =
-    // ENS 0.15% * filmlabpro radius ratio (0.004/0.003), concordant with
-    // spektrafilm stills geometry 65um/36mm = 0.18%. v1 ENS-only
+    // published Gold/500T relative intensity). Form history (owner
+    // render judgments): v3 renorm at sigma 0.0020/scale 3 dreamy-bloomy;
+    // v4 threshold 0.40 pink-sky wash (rejected pre-commit); v5 threshold
+    // 0.70 (v2 restore) too weak on overcast Raw3 (sky lum < 0.70 -> no
+    // scatter). v6 = renorm form with owner-directed narrowing (sigma
+    // 0.0020 -> 0.0008, tighter fringe, less flooding of thin objects)
+    // and saturated tint gains, at Gold Digital default scale 2.0
+    // (Film.digitalHalationScaleDefault; Mode A untouched at 3.0).
+    // Sigma fraction 0.0008 is narrower than the triangulated
+    // 0.0020 (ENS 0.15% * filmlabpro radius ratio, concordant with
+    // spektrafilm stills 65um/36mm = 0.18%) -- product deviation for
+    // fringe tightness, documented. v1 ENS-only
     // (I=0.45, gains 1/0.55/0.33, sigma 0.0018) rendered weak (owner):
     // 500T is strong-AH, Gold weak-AH -- the filmlabpro relative scale
     // is the Gold-specific step. The earlier I=0.27/0.010-radius version derived intensity
@@ -1204,9 +1202,9 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // drive the neutral term.
     {
       const auto tGlow0 = std::chrono::steady_clock::now();
-      const float haI[3] = {0.174f * prm.halationScale, 0.0957f * prm.halationScale,
-                            0.0574f * prm.halationScale};
-      const float sigmaHpx = 0.0020f * (float)std::max(img.w, img.h) * prm.halationSize;
+      const float haI[3] = {0.174f * prm.halationScale, 0.0348f * prm.halationScale,
+                            0.0087f * prm.halationScale};
+      const float sigmaHpx = 0.0008f * (float)std::max(img.w, img.h) * prm.halationSize;
       if ((haI[0] > 0.f || haI[1] > 0.f || haI[2] > 0.f) && sigmaHpx > 0.05f) {
         Image3 blurred(img.w, img.h);
         if (sigmaHpx >= 5.f && img.w >= 64 && img.h >= 64) {
