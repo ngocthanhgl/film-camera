@@ -495,7 +495,7 @@ fun ViewerScreen(
         RedevelopSheet(
             dngPath = keptDngPath,
             photoKey = currentUri.toString(),
-            initialFilm = Film.entries.firstOrNull { it.label == currentMeta?.film },
+            initialFilm = Film.fromLabel(currentMeta?.film),
             onDismiss = { showRedevelop = false },
             onDevelop = { film, ev, gamutInt, rotationCw, tweaks ->
                 showRedevelop = false
@@ -1148,12 +1148,12 @@ private fun RedevelopSheet(
                             val t = (1f - dist).coerceIn(0f, 1f)
                             Column(
                                 modifier = Modifier.fillMaxSize().clickable { selected = f; scope.launch { pagerState.animateScrollToPage(page) } }
-                                    .semantics { contentDescription = "Film ${f.label}" },
+                                    .semantics { contentDescription = "Film ${f.displayLabel(effectiveMode == EngineMode.DIGITAL_SIM)}" },
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
                             ) {
                                 Text(
-                                    f.label, fontFamily = FilmTokens.displayFont(),
+                                    f.displayLabel(effectiveMode == EngineMode.DIGITAL_SIM), fontFamily = FilmTokens.displayFont(),
                                     color = lerp(Muted55, Color(f.accentArgb), t),
                                     fontSize = (17.0 + 6.0 * t).sp, maxLines = 1, softWrap = false,
                                 )

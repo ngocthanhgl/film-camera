@@ -16,7 +16,7 @@ enum class Film(
     /** spektrafilm paper profile id; null for Path P (scan the film, spec §8.1). */
     val paperProfileId: String?,
     val label: String,
-    /** Base stock speed. Classic Chrome has no ISO of its own; value = base stock (§9 M8 fit). */
+    /** Base stock speed. (CLASSIC_CHROME slot = Provia 100F box speed.) */
     val iso: Int,
     /** Per-film UI accent, small marks only (spec §11.3). ARGB. */
     val accentArgb: Long,
@@ -24,6 +24,11 @@ enum class Film(
     /** Alternate print paper offered in re-develop (cine stocks only): the RA-4
      *  alternative to the default Vision 2383 cinema print film. */
     val altPaperProfileId: String? = null,
+    /** Digital-mode display name override (beta.80). Only CLASSIC_CHROME sets
+     *  it: "Classic Chrome" is a Fuji X-Series digital simulation recipe, NOT
+     *  a film stock - spektrafilm has no such profile. Physics label stays the
+     *  real baked stock (Provia 100F); Digital lineup shows the recipe name. */
+    val simLabel: String? = null,
     /** Per-stock default halation amount multiplier (research: spektrafilm
      *  still/weak preset stocks bake 5.3x the strong-preset halation of every
      *  other stock; 0.5 derates that tier to a still-visible 2.7x, strong
@@ -86,17 +91,20 @@ enum class Film(
         path = FilmPath.NEGATIVE_PRINT,
     ),
     /**
-     * Imagined film (spec §9), baked from the Provia 100F profile as a positive
-     * scan (Path P) — the M8 ΔE fit vs Fuji X pairs is still pending, so the
-     * base-stock choice remains provisional pending hardware evidence.
+     * Fujifilm Provia 100F (spektrafilm fujifilm_provia_100f, positive scan
+     * Path P) — the real stock this slot bakes. Labelled "Classic Chrome"
+     * since spec §9 (imagined-film placeholder for a Fuji X digital recipe);
+     * corrected beta.80: that recipe name is shown only as the Digital-mode
+     * simLabel, Physics mode names the actual film.
      */
     CLASSIC_CHROME(
         profileId = "fujifilm_provia_100f",
         paperProfileId = null,
-        label = "Classic Chrome",
+        label = "Provia 100F",
         iso = 100,
         accentArgb = 0xFF8AA3ADL,
         path = FilmPath.POSITIVE_SCAN,
+        simLabel = "Classic Chrome",
         simVerified = true,  // beta.78: pevaPipe gentle; washed documentary character is intended (owner visual approval)
     ),
     // --- Added from the pinned spektrafilm tree (profile info.type/target_print verified
@@ -231,11 +239,21 @@ enum class Film(
     /** Print papers offered for this stock in re-develop (default + optional alternate). */
     fun paperOptions(): List<String> = listOfNotNull(paperProfileId, altPaperProfileId)
 
+    /** Name shown in pickers for the given engine mode (beta.80: only the
+     *  Provia slot differs - "Classic Chrome" recipe name in Digital). */
+    fun displayLabel(digitalSim: Boolean): String = if (digitalSim) simLabel ?: label else label
+
     companion object {
         /** Stocks selectable in the given engine mode (beta.73: Digital Sim
          *  lists only simVerified stocks; Spektrafilm lists all). */
         fun visibleFilms(digitalSim: Boolean): List<Film> =
             if (digitalSim) entries.filter { it.simVerified } else entries.toList()
+
+        /** Match a stored display label (EXIF/sidecar/roll meta) back to a
+         *  stock, either mode's name - old photos labelled "Classic Chrome"
+         *  resolve to the Provia slot via its simLabel (beta.80). */
+        fun fromLabel(s: String?): Film? =
+            if (s == null) null else entries.firstOrNull { it.label == s || it.simLabel == s }
 
         fun paperLabel(paperId: String?): String = when (paperId) {
             "kodak_2383" -> "2383 print film"

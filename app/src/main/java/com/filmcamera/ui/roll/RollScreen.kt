@@ -369,7 +369,7 @@ fun RollScreen(
                             val bmp = loadThumbnail(photo.uri, 800, 800, reloadTick)
                             val isSel = photo.uri in selected
                             val filmEntry = remember(photo.filmLabel) {
-                                Film.entries.firstOrNull { it.label == photo.filmLabel }
+                                Film.fromLabel(photo.filmLabel)
                             }
                             val barColor = filmEntry?.let { Color(it.accentArgb) } ?: Color(0xFF123C3A)
                             val itemAspect = if (photo.widthPx > 0 && photo.heightPx > 0)

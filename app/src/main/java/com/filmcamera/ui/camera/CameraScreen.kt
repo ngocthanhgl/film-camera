@@ -383,7 +383,8 @@ fun CameraScreen(
                     // Swipe through stocks here: settling on a page selects that film,
                     // so you can read the info and immediately shoot with it.
                     // beta.73: Digital Sim lists only verified stocks.
-                    val infoFilms = Film.visibleFilms(remember { Prefs.engineMode } == EngineMode.DIGITAL_SIM)
+                    val infoDigitalSim = remember { Prefs.engineMode } == EngineMode.DIGITAL_SIM
+                    val infoFilms = Film.visibleFilms(infoDigitalSim)
                     val infoPager = rememberPagerState(initialPage = infoFilms.indexOf(state.film).coerceAtLeast(0)) { infoFilms.size }
                     val infoHaptic = LocalHapticFeedback.current
                     LaunchedEffect(infoPager.currentPage) {
@@ -404,7 +405,7 @@ fun CameraScreen(
                         ),
                     ) { page ->
                         Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                            FilmInfoContent(infoFilms[page])
+                            FilmInfoContent(infoFilms[page], infoDigitalSim)
                         }
                     }
                     Row(
@@ -618,7 +619,8 @@ private fun BottomDock(
     val lensDesc = stringResource(R.string.lens_control)
 
     // beta.73: Digital Sim lists only verified real-film stocks (Gold/Portra).
-    val films = Film.visibleFilms(remember { Prefs.engineMode } == EngineMode.DIGITAL_SIM)
+    val digitalSim = remember { Prefs.engineMode } == EngineMode.DIGITAL_SIM
+    val films = Film.visibleFilms(digitalSim)
     val pagerState = rememberPagerState(initialPage = films.indexOf(film).coerceAtLeast(0)) { films.size }
 
     // Sync the pager to the (possibly restored) film BEFORE the selection effect
@@ -716,12 +718,12 @@ private fun BottomDock(
                             onFilmSelected(f)
                             scope.launch { pagerState.animateScrollToPage(page) }
                         }
-                        .semantics { contentDescription = "Film ${f.label}" },
+                        .semantics { contentDescription = "Film ${f.displayLabel(digitalSim)}" },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        text = f.label,
+                        text = f.displayLabel(digitalSim),
                         fontFamily = FilmTokens.displayFont(),
                         color = lerp(inactive, Color(f.accentArgb), t),
                         fontSize = (17.0 + 6.0 * t).sp,
@@ -1151,7 +1153,7 @@ private fun GridOverlay(type: GridType) {
 
 /** S2 film info sheet. */
 @Composable
-private fun FilmInfoContent(film: Film) {
+private fun FilmInfoContent(film: Film, digitalSim: Boolean = false) {
     val context = LocalContext.current
     val (descRes, bestRes) = when (film) {
         Film.PORTRA_400 -> R.string.film_portra_desc to R.string.film_portra_best
@@ -1196,7 +1198,7 @@ private fun FilmInfoContent(film: Film) {
         else -> 2
     }
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
-        Text(film.label, style = MaterialTheme.typography.titleLarge.copy(fontFamily = FilmTokens.displayFont()),
+        Text(film.displayLabel(digitalSim), style = MaterialTheme.typography.titleLarge.copy(fontFamily = FilmTokens.displayFont()),
             color = FilmTokens.OnSurface)
         Box(modifier = Modifier.padding(top = 4.dp).width(48.dp).height(3.dp)
             .background(Color(film.accentArgb), RoundedCornerShape(2.dp)))
