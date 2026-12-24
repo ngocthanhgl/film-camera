@@ -274,14 +274,27 @@
   "colorStep": 0.0,
   "curves": {},
   "fxDepth": 0.0,
-  "invMethod": "peva parametric: bakedH = clip(Highlights2012*0.02,+-2), bakedS = clip(Shadows2012*0.02,+-2), bakedClarity = clip(Clarity2012*0.05,+-5); bakedDR/fx/chrome/color = 0 (no LR equivalents).",
+  "invMethod": "pevaPipe (beta.78): fixed peva3 Classic Chrome parametric core + gentle pipeline (lin fam, EV+0.5, WB 1.05/1/0.9); inventory deltas zeroed by build_params override; grain kept.",
   "packClaritySteps": 0.0,
   "simId": "classic-chrome-character",
   "sourceFile": "Presets/Color-Negative/Fujifilm Classic Chrome.xmp",
   "targetDREv": -0.333333,
   "targetH": 0.0,
   "targetS": 0.0,
-  "tuned": true
+  "tuned": true,
+  "pevaPipe": {
+   "fam": "lin",
+   "ev": 0.5,
+   "wb": [
+    1.05,
+    1.0,
+    0.9
+   ],
+   "pre_sat": 1.0,
+   "post_gain": 1.0,
+   "post_sat": 1.0,
+   "_note": "beta.78 gentle pipeline around fixed peva3 Classic Chrome parametric core. Washed/muted documentary character is intentional (owner visual approval); numeric rim/HF marginals documented in REPORT_peva (scratch) \u2014 owner judged look correct at 2x crops."
+  }
  },
  "fujifilm_velvia_100": {
   "attrs": {
@@ -3869,6 +3882,6 @@
   "note": "kodak_gold_200 Mode B core replaced (beta.74): 64^3 LUT sampled from _warp10_eval (FE + OKLCh warp: g5 lightness spline slope<=1.354, Fourier gain/shift, notched f(h) lift, blue caps/bumps). Engine loadSimPack accepts res 16-64 header-driven. Sidecar: anchorEv0, fade/split/unsharp0, fx/chrome/color/bloom0, deltas0, whiteEv sentinel 9. DigitalSimDefaults gold/portra whiteEv->9, drEv->0 (capture metering legacy target; verified transforms fitted at metered exposure, no DR bias). Portra 400 unchanged (beta.73 density). Gates: Patch-Gold 7.83 via LUT, his-DNG (0046/0047/0006/0007) all pass @+1EV incl roof rim abs 1.094, dirt 1.43, skin 53.6deg; HF-panel 1.304@med (Gold73 ref 1.394 same metric); absolutes placement-documented (zenith@+1.8EV 16.5)."
  },
  "_beta77_peva": {
-  "note": "Digital lineup beta.77 (owner choice): Portra 400 (beta.73 density, unchanged) + Fuji Superia X-TRA 400 (pevaPipe, NEW simVerified) visible in Digital; Classic Chrome NOT shipped (no artifact-clean ship-ok source found: peva fails rim/HF, Yahia gentle fails rim/neutrals+license-murky, official Fuji cube test-only fails HF/rim intrinsic); Gold 200 hidden in Digital (beta.74 warp10 pack still baked but not selectable; Mode A Gold unchanged). peva3 MIT provenance per-stock in modeb_yahia REPORT_peva.md (scratch)."
+  "note": "Digital lineup beta.77 (owner choice): Portra 400 (beta.73 density, unchanged) + Fuji Superia X-TRA 400 (pevaPipe, NEW simVerified) visible in Digital; Classic Chrome NOT shipped (no artifact-clean ship-ok source found: peva fails rim/HF, Yahia gentle fails rim/neutrals+license-murky, official Fuji cube test-only fails HF/rim intrinsic); Gold 200 hidden in Digital (beta.74 warp10 pack still baked but not selectable; Mode A Gold unchanged). peva3 MIT provenance per-stock in modeb_yahia REPORT_peva.md (scratch). UPDATE beta.78: Classic Chrome pevaPipe now shipped as third Digital slot (owner visual approval of washed documentary look); this note's 'NOT shipped' superseded."
  }
 }

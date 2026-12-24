@@ -96,6 +96,7 @@ enum class Film(
         iso = 100,
         accentArgb = 0xFF8AA3ADL,
         path = FilmPath.POSITIVE_SCAN,
+        simVerified = true,  // beta.78: pevaPipe gentle; washed documentary character is intended (owner visual approval)
     ),
     // --- Added from the pinned spektrafilm tree (profile info.type/target_print verified
     // in data/profiles/*.json at the pin; see docs/VERIFY.md). Paper = target_print. ---

@@ -843,6 +843,12 @@ def bake_slot(pid: str, entry: dict, out_root: Path):
     RR, GG, BB = np.meshgrid(lin_axis, lin_axis, lin_axis, indexing="ij")
     grid = np.stack([RR.ravel(), GG.ravel(), BB.ravel()], axis=1)
     out = eval_model(grid, P).reshape(res, res, res, 3)
+    # Gray-diagonal monotonicity guard (beta.78): cumulative-max along the
+    # neutral diagonal per channel. No-op when already monotonic; fixes
+    # tetra-ramp wiggles from twist-sector transitions near gray (classic
+    # pevaPipe WB-tinted grays) without touching off-diagonal nodes.
+    _idx = np.arange(res)
+    out[_idx, _idx, _idx, :] = np.maximum.accumulate(out[_idx, _idx, _idx, :], axis=0)
     lut_bytes = out.astype("<f2").tobytes()
     header = struct.pack("<8sIII", b"FCSIM1\0\0", 1, res, int(round((LOG_MAX - LOG_MIN) * 100)))
     sim_bin = header + sidecar_f32(P)
