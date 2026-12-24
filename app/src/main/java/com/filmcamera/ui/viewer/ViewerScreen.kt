@@ -1125,7 +1125,7 @@ private fun RedevelopSheet(
                 } else {
                     if (modeMismatch) {
                         Text(
-                            "Originally developed in ${if (savedMode == EngineMode.DIGITAL_SIM) "Digital sim" else "Spektrafilm"} — engine-specific sliders reset",
+                            "Originally developed in ${if (savedMode == EngineMode.DIGITAL_SIM) "Digital" else "Physics Film"} — engine-specific sliders reset",
                             color = Muted55, style = FilmTokens.CaptionStyle,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp), maxLines = 2,
                         )
