@@ -944,7 +944,9 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // Mapping (documented in bake/sim_sources.json _beta62_sources):
     //   Classic Chrome slot (fujifilm_provia_100f) <- CLASSIC-CHROME
     //   Velvia 100 <- VELVIA;  Ektachrome 100 <- PROVIA
-    //   Portra 160/400/800 + Pro 400H <- PRO-NEG.HI else PRO-NEG.STD
+    //   Portra 160/800 + Pro 400H <- PRO-NEG.HI else PRO-NEG.STD
+    //   (beta.73: kodak_portra_400 removed -- its slot is now the verified
+    //   density pack; an imported Fuji cube must never override it.)
     // All other slots keep their baked pack. Malformed cube -> baked.
     std::shared_ptr<const ImportedLut> impPtr;
     Mat3 proTo2020, srgbLinToPro;
@@ -957,7 +959,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       if (profileId == "fujifilm_provia_100f") tokens[0] = "CLASSIC-CHROME";
       else if (profileId == "fujifilm_velvia_100") tokens[0] = "VELVIA";
       else if (profileId == "kodak_ektachrome_100") tokens[0] = "PROVIA";
-      else if (profileId == "kodak_portra_400" || profileId == "kodak_portra_160" ||
+      else if (profileId == "kodak_portra_160" ||
                profileId == "kodak_portra_800" || profileId == "fujifilm_pro_400h") {
         tokens[0] = "PRO-NEG.HI";
         tokens[1] = "PRO-NEG.STD";

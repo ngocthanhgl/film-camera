@@ -89,9 +89,14 @@ class CameraViewModel : ViewModel() {
             // Sanitise to the CameraUiState invariant (zoom 1..2): values written by
             // older builds (0.5..4) must never reach copy() and crash-loop startup.
             restoredZoom = Prefs.sessionZoom.takeIf { it.isFinite() }?.coerceIn(1f, 2f)
+            // beta.73: in Digital Sim, a restored non-verified stock coerces to
+            // Portra 400 (picker there lists verified stocks only).
+            val restoredFilm = savedFilm ?: Film.PORTRA_400
+            val filmSel = if (Prefs.engineMode == com.filmcamera.engine.EngineMode.DIGITAL_SIM &&
+                !restoredFilm.simVerified) Film.PORTRA_400 else restoredFilm
             _uiState.update { st ->
                 st.copy(
-                    film = savedFilm ?: st.film,
+                    film = filmSel,
                     evComp = Exposure.clampEvComp(Prefs.sessionEv),
                     lens = savedLens ?: st.lens,
                 )

@@ -50,6 +50,12 @@ enum class Film(
      *  (identical for every film in spektrafilm; per-film deviations tried in
      *  beta.44 were unsourced and reverted in beta.47). */
     val scatterScaleDefault: Float = 1f,
+    /** beta.73: Digital Sim (Mode B) verified-real-film gate. True only for
+     *  stocks whose Mode B pack passed measured-patch + detailed-look A/B
+     *  verification against real film prints (Gold 200 / Portra 400 first).
+     *  Digital Sim pickers list only verified stocks; every stock remains
+     *  available in Spektrafilm (Mode A). */
+    val simVerified: Boolean = false,
 ) {
     PORTRA_400(
         profileId = "kodak_portra_400",
@@ -58,6 +64,7 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFFE8A87CL,
         path = FilmPath.NEGATIVE_PRINT,
+        simVerified = true,  // beta.73: density transform, measured-patch verified
     ),
     GOLD_200(
         profileId = "kodak_gold_200",
@@ -66,6 +73,7 @@ enum class Film(
         iso = 200,
         accentArgb = 0xFFF2B134L,
         path = FilmPath.NEGATIVE_PRINT,
+        simVerified = true,  // beta.73: density transform, measured-patch verified
     ),
     FUJI_C200(
         profileId = "fujifilm_c200",
@@ -220,6 +228,11 @@ enum class Film(
     fun paperOptions(): List<String> = listOfNotNull(paperProfileId, altPaperProfileId)
 
     companion object {
+        /** Stocks selectable in the given engine mode (beta.73: Digital Sim
+         *  lists only simVerified stocks; Spektrafilm lists all). */
+        fun visibleFilms(digitalSim: Boolean): List<Film> =
+            if (digitalSim) entries.filter { it.simVerified } else entries.toList()
+
         fun paperLabel(paperId: String?): String = when (paperId) {
             "kodak_2383" -> "2383 print film"
             "kodak_portra_endura" -> "Portra Endura"

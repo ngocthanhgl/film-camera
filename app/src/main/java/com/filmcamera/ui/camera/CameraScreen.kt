@@ -117,6 +117,7 @@ import kotlin.math.PI
 import com.filmcamera.R
 import com.filmcamera.capture.CameraViewModel
 import com.filmcamera.data.Prefs
+import com.filmcamera.engine.EngineMode
 import com.filmcamera.domain.CameraLens
 import com.filmcamera.domain.Film
 import com.filmcamera.domain.FlashMode
@@ -381,7 +382,8 @@ fun CameraScreen(
                     )
                     // Swipe through stocks here: settling on a page selects that film,
                     // so you can read the info and immediately shoot with it.
-                    val infoFilms = Film.entries
+                    // beta.73: Digital Sim lists only verified stocks.
+                    val infoFilms = Film.visibleFilms(remember { Prefs.engineMode } == EngineMode.DIGITAL_SIM)
                     val infoPager = rememberPagerState(initialPage = infoFilms.indexOf(state.film).coerceAtLeast(0)) { infoFilms.size }
                     val infoHaptic = LocalHapticFeedback.current
                     LaunchedEffect(infoPager.currentPage) {
@@ -615,7 +617,8 @@ private fun BottomDock(
     val evDesc = stringResource(R.string.ev_control)
     val lensDesc = stringResource(R.string.lens_control)
 
-    val films = Film.entries
+    // beta.73: Digital Sim lists only verified real-film stocks (Gold/Portra).
+    val films = Film.visibleFilms(remember { Prefs.engineMode } == EngineMode.DIGITAL_SIM)
     val pagerState = rememberPagerState(initialPage = films.indexOf(film).coerceAtLeast(0)) { films.size }
 
     // Sync the pager to the (possibly restored) film BEFORE the selection effect

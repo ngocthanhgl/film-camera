@@ -1023,8 +1023,9 @@ private fun RedevelopSheet(
             if (Prefs.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
     }
-    val films = Film.entries
-    val pagerState = rememberPagerState(initialPage = films.indexOf(selected)) { films.size }
+    // beta.73: Digital Sim re-develop lists only verified stocks.
+    val films = Film.visibleFilms(effectiveMode == EngineMode.DIGITAL_SIM)
+    val pagerState = rememberPagerState(initialPage = films.indexOf(selected).coerceAtLeast(0)) { films.size }
     LaunchedEffect(pagerState.currentPage) {
         val picked = films[pagerState.currentPage]
         if (picked != selected) {

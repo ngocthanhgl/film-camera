@@ -371,7 +371,15 @@ def build_params(entry: dict, pid: str):
         "defaultScannerBlurUm": 0.0, "defaultVeil": 0.0,
         "shoulderStart": 0.92,
     }
-    if entry.get("hald"):
+    if entry.get("density"):
+        # beta.73: verified density-domain transform (FE + log-matrix/spline
+        # + OKLab) fitted to measured Gold 200 / Portra 400 print patches.
+        # Takes precedence over the t3mujinpack Hald core (kept in the entry
+        # for provenance only). anchorEv = 0 (the fitted transform carries
+        # its own midtone placement via the FE curve).
+        P["density"] = entry["density"]
+        P["anchorEv"] = 0.0
+    elif entry.get("hald"):
         # beta.62: published HaldCLUT color core overrides the parametric core;
         # sidecar params above stay peva3-derived (documented hybrid) EXCEPT
         # anchorEv: the Hald is already display-referred (its midtone lift is
@@ -386,6 +394,20 @@ def build_params(entry: dict, pid: str):
               "colorStep", "bloomAmt", "targetH", "targetS", "targetDREv", "packClaritySteps"):
         P[k] = float(entry.get(k, 0.0))
     P["whiteEv"] = probe_white_ev(P)
+    if P.get("density") is not None:
+        # beta.73: the fitted transform IS the whole look -- zero every
+        # runtime stage that would stack on top of it (inventory deltas,
+        # FX/Chrome/Color, fade/split/unsharp). Split amount is hardcoded
+        # 0.5 in build_params above; override here. whiteEv sentinel 9:
+        # disables the Stage-1 shoulder remap (FE already rolls off
+        # highlights) and falls back to legacy metering targets.
+        for k in ("bakedH", "bakedS", "bakedDR", "bakedClarity", "fxDepth", "chromeDepth",
+                  "colorStep", "bloomAmt", "targetH", "targetS", "targetDREv", "packClaritySteps"):
+            P[k] = 0.0
+        P["splitAmount"] = 0.0
+        P["unsharpAmount"] = 0.0
+        P["fadeAmount"] = 0.0
+        P["whiteEv"] = 9.0
     return P
 
 
@@ -446,8 +468,70 @@ M_PRO_TO_SRGB_LIN = np.linalg.inv(_M_SRGB) @ _adapt_d50_d65() @ _M_PRO
 M_SRGB_TO_PRO_LIN = np.linalg.inv(M_PRO_TO_SRGB_LIN)
 
 
+# --- beta.73 density-domain verified transform (Gold 200 / Portra 400) ---
+# Chain: ProPhoto lin -> sRGB lin (clip >= 0) -> FE ratio curve (max-norm,
+# log2 window [-6, 6.6] re 0.18, smoothstep^2.209 * 0.98; mid 0.18 -> 0.18)
+# -> log2(lin/0.18) -> A (rows sum to 1: grays exact-neutral) -> + delta
+# spline (clamped outside knots) -> 0.18*2^v -> OKLab stage (chroma scale /
+# hue rotation / L-shift proportional to C, tapers by L only -- NO chroma
+# gates, which caused the beta.73-pre sticker-outline failure) -> clip 0..1
+# -> ProPhoto lin. Fitted to measured print patches (see sim_sources.json
+# _beta73_density); params live in entry["density"].
+_FE_POW = 2.209
+_OK_M1 = np.array([[0.4122214708, 0.5363325363, 0.0514459929],
+                   [0.2119034982, 0.6806995451, 0.1073969566],
+                   [0.0883024619, 0.2817188376, 0.6299787005]])
+_OK_M2 = np.array([[0.2104542553, 0.7936177850, -0.0040720468],
+                   [1.9779984951, -2.4285922050, 0.4505937099],
+                   [0.0259040371, 0.7827717662, -0.8086757660]])
+_OK_M2I = np.linalg.inv(_OK_M2)
+_OK_M1I = np.linalg.inv(_OK_M1)
+
+
+def _density_eval(rgb_pro: np.ndarray, D: dict) -> np.ndarray:
+    arr = np.asarray(rgb_pro, dtype=np.float64)
+    flat = arr.reshape(-1, 3)
+    lin = np.clip(flat @ M_PRO_TO_SRGB_LIN.T, 0.0, None)
+    # FE front-end (ratio curve on max-norm; grays stay gray)
+    n = lin.max(axis=1, keepdims=True)
+    x = np.clip(np.log2(np.maximum(n, 1e-9) / 0.18), -6.0, 6.6)
+    t = (x + 6.0) / 12.6
+    s = t * t * (3.0 - 2.0 * t)
+    dout = 0.98 * np.power(s, _FE_POW)
+    lin = lin * np.where(n > 1e-9, dout / np.maximum(n, 1e-9), 0.0)
+    # density stage
+    u = np.log2(np.clip(lin, 1e-6, None) / 0.18)
+    v = u @ np.asarray(D["A"], dtype=np.float64).T
+    v = v + np.interp(v.ravel(), np.asarray(D["knots_x"], dtype=np.float64),
+                      np.asarray(D["delta_y"], dtype=np.float64)).reshape(v.shape)
+    rgb2 = 0.18 * np.power(2.0, v)
+    cbrt = np.cbrt(np.maximum(np.clip(rgb2, 0.0, None) @ _OK_M1.T, 0.0))
+    lab = cbrt @ _OK_M2.T
+    L, a, b = lab[:, 0], lab[:, 1], lab[:, 2]
+    C = np.sqrt(a * a + b * b)
+    h = np.arctan2(b, a)
+
+    def ss(aa, bb, vv):
+        tt = np.clip((vv - aa) / (bb - aa), 0.0, 1.0)
+        return tt * tt * (3.0 - 2.0 * tt)
+
+    cs_h = D["cs0"] + D["csA1"] * np.sin(h - D["csP1"]) + D["csA2"] * np.sin(2 * h - D["csP2"])
+    taper = 1.0 - ss(0.72, 1.0, L)
+    Cs = C * (1.0 + (cs_h - 1.0) * taper)
+    hs = h + (D["hueA1"] * np.sin(h - D["hueP1"]) + D["hueA2"] * np.sin(2 * h - D["hueP2"])) * (1.0 - ss(0.85, 1.0, L))
+    f = D["f"]
+    fh = f[0] + f[1] * np.cos(h) + f[2] * np.sin(h) + f[3] * np.cos(2 * h) + f[4] * np.sin(2 * h)
+    Ls = np.clip(L + C * fh * (1.0 - ss(0.80, 1.0, L)), 0.0, 1.0)
+    out_lab = np.stack([Ls, Cs * np.cos(hs), Cs * np.sin(hs)], axis=1)
+    lin_out = np.clip((out_lab @ _OK_M2I.T) ** 3 @ _OK_M1I.T, 0.0, 1.0)
+    pro_out = np.clip(lin_out @ M_SRGB_TO_PRO_LIN.T, 0.0, None)
+    return pro_out.reshape(arr.shape)
+
+
 def eval_model(rgb: np.ndarray, P: dict) -> np.ndarray:
     """Parametric model: linear ProPhoto (...,3) -> display-linear out."""
+    if P.get("density") is not None:
+        return _density_eval(rgb, P["density"])
     if P.get("haldGrid") is not None:
         # beta.65 DOMAIN-CORRECT Hald conversion (fixes the negative-HALD blue
         # twist). ROOT CAUSE (measured, sunny_dng evidence): the beta.62 bake
@@ -570,7 +654,7 @@ def bake_slot(pid: str, entry: dict, out_root: Path):
         "twistSatMean": float(P["twist_sat"].mean()),
         "sidecar": {k: (v if not isinstance(v, np.ndarray) else v.tolist())
                     for k, v in P.items() if k not in ("knots_x", "knots_y", "twist_sat", "twist_lum", "twist_hue", "matrix", "haldGrid", "haldFile")},
-        "coreSource": ("t3mujinpack HaldCLUT domain-correct conversion (beta.65): " + P["haldFile"]) if P.get("haldGrid") is not None else "parametric peva3 model (beta.61)",
+        "coreSource": "density-domain verified transform beta.73 (FE + log-matrix/spline + OKLab; fitted to measured print patches, see sim_sources _beta73_density)" if P.get("density") is not None else (("t3mujinpack HaldCLUT domain-correct conversion (beta.65): " + P["haldFile"]) if P.get("haldGrid") is not None else "parametric peva3 model (beta.61)"),
     }
     if entry.get("hald"):
         scalars["hald"] = entry["hald"]
