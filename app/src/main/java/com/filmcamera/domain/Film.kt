@@ -73,7 +73,8 @@ enum class Film(
         iso = 200,
         accentArgb = 0xFFF2B134L,
         path = FilmPath.NEGATIVE_PRINT,
-        simVerified = true,  // beta.73: density transform, measured-patch verified
+        // beta.77: hidden in Digital (owner lineup = Portra/Superia/Classic);
+        // beta.74 warp10 pack still baked for legacy re-develop states.
     ),
     FUJI_C200(
         profileId = "fujifilm_c200",
@@ -158,6 +159,7 @@ enum class Film(
         iso = 400,
         accentArgb = 0xFF4A90D9L,
         path = FilmPath.NEGATIVE_PRINT,
+        simVerified = true,  // beta.77: pevaPipe gentle, artifact-gate verified on owner DNGs
     ),
     ULTRAMAX_400(
         profileId = "kodak_ultramax_400",

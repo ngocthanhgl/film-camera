@@ -17,7 +17,7 @@ object DigitalSimDefaults {
         "fujifilm_pro_400h" -> Defaults(0.486f, 0.800f, 2.438f, 0.000f)
         "fujifilm_provia_100f" -> Defaults(0.350f, 0.800f, 3.938f, -0.333f)
         "fujifilm_velvia_100" -> Defaults(0.350f, 0.800f, 2.406f, -0.333f)
-        "fujifilm_xtra_400" -> Defaults(0.551f, 0.824f, 2.375f, 0.000f)
+        "fujifilm_xtra_400" -> Defaults(0.551f, 0.824f, 9f, 0f)  // beta.77: pevaPipe fitted at metered exposure; sentinel whiteEv, legacy metering
         "kodak_ektachrome_100" -> Defaults(0.500f, 0.800f, 2.375f, 0.000f)
         "kodak_ektar_100" -> Defaults(0.382f, 0.800f, 2.281f, 0.000f)
         "kodak_gold_200" -> Defaults(0.577f, 0.820f, 9f, 0f)  // beta.74: verified warp10 fitted at metered exposure; no DR bias, legacy metering target

@@ -496,14 +496,27 @@
    "slotNote": "Slot mapping: Fuji Superia X-TRA 400 is the EXACT film of this slot (X-Tra 400).",
    "url": "https://raw.githubusercontent.com/t3mujinpack/t3mujinpack/0b421f3e25209ed78253d1724a29cc6255c5e7fe/haldcluts/t3mujinpack%20-%20Color%20Negative%20-%20Fuji%20Superia%20400.png"
   },
-  "invMethod": "Hald grey-ramp LSQ fit vs identity measured bakedH~-2.00 bakedS~+0.25 (saturating: confounded with the hald base tone curve, not separable in Grain H/S units) -> baked := target-equivalent (H/S delta 0, per spec inseparable-slot rule, flagged). Pointwise Hald cannot encode FX/Chrome/local clarity: baked fx/chrome/color/clarity=0 (deltas=targets). DR assumed DR100-equivalent (bakedDR=0, DR delta still applies).",
+  "invMethod": "pevaPipe (beta.77): fixed peva3 parametric core + gentle pipeline (FE fam, EV0, WB .95/1/.9, postG 1.10); inventory deltas zeroed by build_params override; grain kept from peva attrs.",
   "packClaritySteps": 0.0,
   "simId": "consumer-snapshot-vivid",
   "sourceFile": "Presets/Color-Negative/Fuji Superia X-TRA 400.xmp",
   "targetDREv": 0.0,
   "targetH": 0.0,
   "targetS": 0.0,
-  "tuned": false
+  "tuned": true,
+  "pevaPipe": {
+   "fam": "FE",
+   "ev": 0.0,
+   "wb": [
+    0.95,
+    1.0,
+    0.9
+   ],
+   "pre_sat": 1.0,
+   "post_gain": 1.1,
+   "post_sat": 1.0,
+   "_note": "beta.77 gentle pipeline around fixed peva3 Superia X-TRA 400 parametric core (hald superseded, kept for provenance). Verified artifact-clean on owner's vivo DNGs @median/+0.5EV (rim abs 0.84-1.02, HF 1.07-1.11, skin hue 54.4deg, neutrals<=2.9, R-clip 0)."
+  }
  },
  "kodak_ektachrome_100": {
   "attrs": {
@@ -3854,5 +3867,8 @@
  },
  "_beta74_warp10": {
   "note": "kodak_gold_200 Mode B core replaced (beta.74): 64^3 LUT sampled from _warp10_eval (FE + OKLCh warp: g5 lightness spline slope<=1.354, Fourier gain/shift, notched f(h) lift, blue caps/bumps). Engine loadSimPack accepts res 16-64 header-driven. Sidecar: anchorEv0, fade/split/unsharp0, fx/chrome/color/bloom0, deltas0, whiteEv sentinel 9. DigitalSimDefaults gold/portra whiteEv->9, drEv->0 (capture metering legacy target; verified transforms fitted at metered exposure, no DR bias). Portra 400 unchanged (beta.73 density). Gates: Patch-Gold 7.83 via LUT, his-DNG (0046/0047/0006/0007) all pass @+1EV incl roof rim abs 1.094, dirt 1.43, skin 53.6deg; HF-panel 1.304@med (Gold73 ref 1.394 same metric); absolutes placement-documented (zenith@+1.8EV 16.5)."
+ },
+ "_beta77_peva": {
+  "note": "Digital lineup beta.77 (owner choice): Portra 400 (beta.73 density, unchanged) + Fuji Superia X-TRA 400 (pevaPipe, NEW simVerified) visible in Digital; Classic Chrome NOT shipped (no artifact-clean ship-ok source found: peva fails rim/HF, Yahia gentle fails rim/neutrals+license-murky, official Fuji cube test-only fails HF/rim intrinsic); Gold 200 hidden in Digital (beta.74 warp10 pack still baked but not selectable; Mode A Gold unchanged). peva3 MIT provenance per-stock in modeb_yahia REPORT_peva.md (scratch)."
  }
 }

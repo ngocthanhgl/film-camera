@@ -371,7 +371,12 @@ def build_params(entry: dict, pid: str):
         "defaultScannerBlurUm": 0.0, "defaultVeil": 0.0,
         "shoulderStart": 0.92,
     }
-    if entry.get("warp10"):
+    if entry.get("pevaPipe"):
+        # beta.77: gentle pipeline around fixed peva parametric core (hald
+        # stripped by elif precedence; pipeline knobs in entry["pevaPipe"]).
+        P["pevaPipe"] = entry["pevaPipe"]
+        P["anchorEv"] = 0.0
+    elif entry.get("warp10"):
         # beta.74: Loop10 OKLCh warp (FE + g5 spline + Fourier gain/shift +
         # notched f(h) + blue caps/bumps), fitted placement-invariant to the
         # sculpture reference + Gold patches. Precedence over density/hald.
@@ -400,7 +405,7 @@ def build_params(entry: dict, pid: str):
               "colorStep", "bloomAmt", "targetH", "targetS", "targetDREv", "packClaritySteps"):
         P[k] = float(entry.get(k, 0.0))
     P["whiteEv"] = probe_white_ev(P)
-    if P.get("density") is not None or P.get("warp10") is not None:
+    if P.get("density") is not None or P.get("warp10") is not None or P.get("pevaPipe") is not None:
         # beta.73/74: the fitted transform IS the whole look -- zero every
         # runtime stage that would stack on top of it (inventory deltas,
         # FX/Chrome/Color, fade/split/unsharp). Split amount is hardcoded
@@ -679,8 +684,62 @@ def _warp10_eval(rgb_pro: np.ndarray, D: dict) -> np.ndarray:
     return out.reshape(shp)
 
 
+# --- beta.77 pevaPipe (gentle pipeline around fixed peva parametric core) ---
+# Chain (peva_lib.peva_pipe, verified SHIP-READY on his DNGs for X-TRA 400):
+# sRGB lin (from ProPhoto node) -> wb gains * 2^ev -> optional FE ratio curve
+# (pow 2.209, grey-normalized so 0.18 -> 0.18) -> pre_sat (W709 luma mix) ->
+# ProPhoto -> parametric eval (knots/matrix/twist, hald stripped) -> sRGB lin
+# clip -> post_gain -> post_sat -> clip -> ProPhoto out.
+_W709 = np.array([0.2126, 0.7152, 0.0722])
+
+
+def _fe_pow_arr(rgb, pow_=2.209):
+    rgb = np.clip(np.asarray(rgb, dtype=np.float64), 0, None)
+    n = rgb.max(axis=-1, keepdims=True)
+    x = np.clip(np.log2(np.maximum(n, 1e-9) / 0.18), -6.0, 6.6)
+    t = (x + 6.0) / 12.6
+    s = t * t * (3.0 - 2.0 * t)
+    dout = 0.98 * np.power(s, pow_)
+    return rgb * np.where(n > 1e-9, dout / np.maximum(n, 1e-9), 0.0)
+
+
+_FE_SCALE = float(0.18 / _fe_pow_arr(np.array([[0.18, 0.18, 0.18]]))[0, 0])
+
+
+def _satmix(codes, sat):
+    lum = np.sum(codes * _W709, axis=-1, keepdims=True)
+    return lum + sat * (codes - lum)
+
+
+def _peva_pipe_eval(rgb_pro: np.ndarray, P: dict) -> np.ndarray:
+    D = P["pevaPipe"]
+    arr = np.asarray(rgb_pro, dtype=np.float64)
+    shp = arr.shape
+    flat = arr.reshape(-1, 3)
+    lin = np.clip(flat @ M_PRO_TO_SRGB_LIN.T, 0.0, None)
+    lin = np.clip(lin * np.asarray(D.get("wb", [1.0, 1.0, 1.0]), dtype=np.float64) * (2.0 ** float(D.get("ev", 0.0))), 0, None)
+    if D.get("fam") == "FE":
+        lin = _fe_pow_arr(lin, 2.209) * _FE_SCALE
+    if float(D.get("pre_sat", 1.0)) != 1.0:
+        lin = np.clip(_satmix(lin, float(D["pre_sat"])), 0, None)
+    pro = np.clip(lin @ M_SRGB_TO_PRO_LIN.T, 0, None)
+    P2 = dict(P)
+    for _k in ("pevaPipe", "warp10", "density"):
+        P2.pop(_k, None)
+    po = eval_model(pro, P2)
+    out = np.clip(po @ M_PRO_TO_SRGB_LIN.T, 0, 1)
+    if float(D.get("post_gain", 1.0)) != 1.0:
+        out = out * float(D["post_gain"])
+    if float(D.get("post_sat", 1.0)) != 1.0:
+        out = _satmix(out, float(D["post_sat"]))
+    out = np.clip(out, 0, 1)
+    return np.clip(out @ M_SRGB_TO_PRO_LIN.T, 0, None).reshape(shp)
+
+
 def eval_model(rgb: np.ndarray, P: dict) -> np.ndarray:
     """Parametric model: linear ProPhoto (...,3) -> display-linear out."""
+    if P.get("pevaPipe") is not None:
+        return _peva_pipe_eval(rgb, P)
     if P.get("warp10") is not None:
         return _warp10_eval(rgb, P["warp10"])
     if P.get("density") is not None:
@@ -808,7 +867,7 @@ def bake_slot(pid: str, entry: dict, out_root: Path):
         "twistSatMean": float(P["twist_sat"].mean()),
         "sidecar": {k: (v if not isinstance(v, np.ndarray) else v.tolist())
                     for k, v in P.items() if k not in ("knots_x", "knots_y", "twist_sat", "twist_lum", "twist_hue", "matrix", "haldGrid", "haldFile")},
-        "coreSource": "warp10 OKLCh transform beta.74 (FE + g5/ Fourier warp; placement-invariant fit to sculpture reference + Gold patches, see sim_sources _beta74_warp10)" if P.get("warp10") is not None else ("density-domain verified transform beta.73 (FE + log-matrix/spline + OKLab; fitted to measured print patches, see sim_sources _beta73_density)" if P.get("density") is not None else (("t3mujinpack HaldCLUT domain-correct conversion (beta.65): " + P["haldFile"]) if P.get("haldGrid") is not None else "parametric peva3 model (beta.61)")),
+        "coreSource": "pevaPipe gentle pipeline beta.77 (fixed peva3 parametric core + FE/WB/sat pipeline knobs; artifact-gate verified on owner DNGs, see sim_sources _beta77_peva)" if P.get("pevaPipe") is not None else ("warp10 OKLCh transform beta.74 (FE + g5/ Fourier warp; placement-invariant fit to sculpture reference + Gold patches, see sim_sources _beta74_warp10)" if P.get("warp10") is not None else ("density-domain verified transform beta.73 (FE + log-matrix/spline + OKLab; fitted to measured print patches, see sim_sources _beta73_density)" if P.get("density") is not None else (("t3mujinpack HaldCLUT domain-correct conversion (beta.65): " + P["haldFile"]) if P.get("haldGrid") is not None else "parametric peva3 model (beta.61)"))),
     }
     if entry.get("hald"):
         scalars["hald"] = entry["hald"]
