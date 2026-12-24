@@ -1063,6 +1063,12 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
           }
         }
     });
+    {  // T0 audit dump (env-gated, inert unless FC_STAGE_DUMP set): post-exposure linear
+      if (const char* dd = std::getenv("FC_STAGE_DUMP")) {
+        std::ofstream o(std::string(dd) + "/postexp.raw", std::ios::binary);
+        o.write((const char*)img.px.data(), img.px.size() * sizeof(float));
+      }
+    }
     // beta.82 Fuji DR100/200/400 highlight compression (bastibe cores only;
     // peva slots keep Stage-1 DR delta). Bastibe-measured anchors (tone-
     // equalizer style equivalents vs Fuji OOC JPEGs): lift EV by scene EV
@@ -1159,6 +1165,12 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
             }
           }
         });
+      }
+    }
+    {  // T0 audit dump (env-gated): post-DR linear
+      if (const char* dd = std::getenv("FC_STAGE_DUMP")) {
+        std::ofstream o(std::string(dd) + "/postdr.raw", std::ios::binary);
+        o.write((const char*)img.px.data(), img.px.size() * sizeof(float));
       }
     }
     progress(0.25f);
