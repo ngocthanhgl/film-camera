@@ -43,7 +43,10 @@ Java_com_filmcamera_engine_NativeFilmEngine_nativeDevelop(
     jint starFilterType, jint engineMode, jint drMode, jfloat drGainEv, jfloat wbShiftR, jfloat wbShiftB, jfloat claritySteps) {
   (void)paperProfileId;  // pack selection is by film profile dir; paper encoded in pack choice
   if (!dngPath || !outputPath || !profileId || !assetsDir) return -2;
-  const int modeClamped = std::clamp((int)engineMode, 0, 1);
+  // Modes: 0 Spektra (physics packs), 1 Digital (sim packs), 2 Spektra Beta
+  // (physics packs + scanner finish). Clamping to 1 previously routed Scanner
+  // captures into Digital and made the native scanner stage unreachable.
+  const int modeClamped = std::clamp((int)engineMode, 0, 2);
   std::string packDir = jstr(env, assetsDir) + (modeClamped == 1 ? "/packs_sim/" : "/packs/") + jstr(env, profileId);
   // Progress callback via thiz.onNativeProgress(float) — best effort.
   jmethodID progressMid = nullptr;
