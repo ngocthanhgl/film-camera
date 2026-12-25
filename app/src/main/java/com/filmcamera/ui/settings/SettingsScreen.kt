@@ -109,13 +109,13 @@ fun SettingsScreen(onBack: () -> Unit, onGridChanged: (GridType) -> Unit = {}) {
             IosGroup(stringResource(R.string.output_section), displayFont) {
                 IosRow(label = "Engine", last = false) {
                     IosSegmented(
-                        options = listOf("Physics Film", "Digital"),
+                        options = listOf("Physics Film", "Digital", "Scanner"),
                         selected = engineMode.ordinal,
                         accent = accent,
                         reduceMotion = reduceMotion,
                         description = "Engine",
                     ) { index ->
-                        engineMode = com.filmcamera.engine.EngineMode.entries[index.coerceIn(0, 1)]
+                        engineMode = com.filmcamera.engine.EngineMode.entries[index.coerceIn(0, com.filmcamera.engine.EngineMode.entries.lastIndex)]
                         Prefs.engineMode = engineMode
                         tick()
                     }

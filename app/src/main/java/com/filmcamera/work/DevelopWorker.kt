@@ -101,7 +101,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         // jobs and legacy records leave it blank and insert a new photo.
         val targetUri = inputData.getString(KEY_TARGET_URI)?.takeIf { it.isNotBlank() }
         val engineMode = com.filmcamera.engine.EngineMode.entries
-            .getOrElse(inputData.getInt(KEY_ENGINE_MODE, 0).coerceIn(0, 1)) { com.filmcamera.engine.EngineMode.SPEKTRAFILM }
+            .getOrElse(inputData.getInt(KEY_ENGINE_MODE, 0).coerceIn(0, com.filmcamera.engine.EngineMode.entries.lastIndex)) { com.filmcamera.engine.EngineMode.SPEKTRAFILM }
         val drMode = inputData.getInt(KEY_DR_MODE, 0)
         val drGainEv = inputData.getFloat(KEY_DR_GAIN, 0f)
         val wbShiftR = inputData.getFloat(KEY_WB_R, 1f)
@@ -442,7 +442,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 ?.removePrefix("frame:")
                 ?.toIntOrNull()
 
-        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = -1f, grainScale: Float = -1f, bloomScale: Float = 0f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = -1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = -1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = -1f, printGammaR: Float = -1f, printGammaG: Float = -1f, printGammaB: Float = -1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = -1f, viewGlare: Float = DEFAULT_VIEW_GLARE, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, starFilterType: Int = DEFAULT_STAR_FILTER_TYPE, paperProfileId: String = "", targetUri: String? = null, engineMode: Int = 0, drMode: Int = 0, drGainEv: Float = 0f, wbShiftR: Float = 1f, wbShiftB: Float = 1f, claritySteps: Float = 0f) {
+        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = -1f, grainScale: Float = -1f, bloomScale: Float = -1f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = -1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = -1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = -1f, printGammaR: Float = -1f, printGammaG: Float = -1f, printGammaB: Float = -1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = -1f, viewGlare: Float = DEFAULT_VIEW_GLARE, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, starFilterType: Int = DEFAULT_STAR_FILTER_TYPE, paperProfileId: String = "", targetUri: String? = null, engineMode: Int = 0, drMode: Int = 0, drGainEv: Float = 0f, wbShiftR: Float = 1f, wbShiftB: Float = 1f, claritySteps: Float = 0f) {
             // Per-film halation default; sentinel -1 = film default, resolved
             // mode-aware (post-beta.83 local): Physics uses
             // film.halationScaleDefault (Gold 200 = 3.0, owner autoshot
@@ -453,13 +453,23 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 else if (simModeEff) film.digitalHalationScaleEff
                 else film.halationScaleDefault
             val grainScaleEff = if (grainScale < 0f) {
-                if (simModeEff) com.filmcamera.domain.DigitalSimDefaults.forFilm(film).grainScale else film.grainScaleDefault
+                when {
+                    simModeEff -> com.filmcamera.domain.DigitalSimDefaults.forFilm(film).grainScale
+                    engineMode == 2 -> (film.grainScaleDefault * 3.2f).coerceAtMost(2f) // Mode C scanner: coarser grain (test-newscan v1 calibration)
+                    else -> film.grainScaleDefault
+                }
             } else grainScale
             val grainSizeEff = if (grainSize < 0f) {
-                if (simModeEff) com.filmcamera.domain.DigitalSimDefaults.forFilm(film).grainSize else film.grainSizeDefault
+                when {
+                    simModeEff -> com.filmcamera.domain.DigitalSimDefaults.forFilm(film).grainSize
+                    engineMode == 2 -> (film.grainSizeDefault * 2.0f).coerceAtMost(2f)
+                    else -> film.grainSizeDefault
+                }
             } else grainSize
-            // Scanner blur sentinel (beta.61): -1 = mode default (A: 6um film-scan, B: 0 digital-sharp).
-            val scannerBlurEff = if (scannerBlurUm < 0f) (if (simModeEff) 0f else 6f) else scannerBlurUm
+            // Scanner blur sentinel (beta.61): -1 = mode default (A: 6um film-scan, B: 0 digital-sharp, C: 10um scanner MTF).
+            val scannerBlurEff = if (scannerBlurUm < 0f) (if (simModeEff) 0f else if (engineMode == 2) 6f else 6f) else scannerBlurUm
+            // Bloom sentinel (test-newscan): -1 = mode default (C: 0.8 scanner bloom, else 0). Explicit passes through.
+            val bloomScaleEff = if (bloomScale >= 0f) bloomScale else if (engineMode == 2) 0.8f else 0f
             val scatterScaleEff = if (scatterScale < 0f) film.scatterScaleDefault else scatterScale
             val printGammaEff = if (printGamma < 0f) film.printGammaDefault else printGamma
             val printGammaREff = if (printGammaR < 0f) 1f else printGammaR
@@ -481,7 +491,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 KEY_REDEVELOP to isRedevelop,
                 KEY_HALATION to halationScaleEff,
                 KEY_GRAIN to grainScaleEff,
-                KEY_BLOOM to bloomScale,
+                KEY_BLOOM to bloomScaleEff,
                 KEY_CA to caScale,
                 KEY_PRINT_EXP_EV to printExposureCompensationEv,
                 KEY_AUTO_PRINT to autoPrintExposure,
@@ -499,7 +509,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 KEY_PRINT_GAMMA_B to printGammaBEff,
                 KEY_LENS_BLUR to lensBlurUm,
                 KEY_SCANNER_BLUR to scannerBlurEff,
-                KEY_ENGINE_MODE to engineMode.coerceIn(0, 1),
+                KEY_ENGINE_MODE to engineMode.coerceIn(0, com.filmcamera.engine.EngineMode.entries.lastIndex),
                 KEY_DR_MODE to drMode,
                 KEY_DR_GAIN to drGainEv,
                 KEY_WB_R to wbShiftR,

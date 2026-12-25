@@ -958,9 +958,13 @@ private fun RedevelopSheet(
     var rotationIndex by remember { mutableStateOf(saved?.rotationIndex ?: 0) } // 0 = Auto (from capture), else 0/90/180/270
     var halationScale by remember { mutableStateOf(engPick(saved?.halationScale, selected.halationScaleDefault)) }
     var grainScale by remember {
-        mutableStateOf(saved?.grainScale ?: if (effectiveMode == EngineMode.DIGITAL_SIM) simDefsInit.grainScale else selected.grainScaleDefault)
+        mutableStateOf(saved?.grainScale ?: when (effectiveMode) {
+            EngineMode.DIGITAL_SIM -> simDefsInit.grainScale
+            EngineMode.SCANNER -> (selected.grainScaleDefault * 3.2f).coerceAtMost(2f)
+            else -> selected.grainScaleDefault
+        })
     }
-    var bloomScale by remember { mutableStateOf(saved?.bloomScale ?: 0f) }
+    var bloomScale by remember { mutableStateOf(saved?.bloomScale ?: if (effectiveMode == EngineMode.SCANNER) 0.8f else 0f) }
     var caScale by remember { mutableStateOf(saved?.caScale ?: 0f) }
     // Wave 1-3 controls (defaults = stock behaviour):
     var printExpEv by remember { mutableStateOf(saved?.printExposureCompensationEv ?: 0f) }
@@ -969,7 +973,11 @@ private fun RedevelopSheet(
     var halationSize by remember { mutableStateOf(engPick(saved?.halationSize, 1f)) }
     var boostScale by remember { mutableStateOf(engPick(saved?.boostScale, 1f)) }
     var grainSize by remember {
-        mutableStateOf(saved?.grainSize ?: if (effectiveMode == EngineMode.DIGITAL_SIM) simDefsInit.grainSize else selected.grainSizeDefault)
+        mutableStateOf(saved?.grainSize ?: when (effectiveMode) {
+            EngineMode.DIGITAL_SIM -> simDefsInit.grainSize
+            EngineMode.SCANNER -> (selected.grainSizeDefault * 2.0f).coerceAtMost(2f)
+            else -> selected.grainSizeDefault
+        })
     }
     var dirAmount by remember { mutableStateOf(engPick(saved?.dirAmount, 1f)) }
     var dirSpread by remember { mutableStateOf(engPick(saved?.dirSpread, 1f)) }
@@ -981,7 +989,11 @@ private fun RedevelopSheet(
     var printGammaB by remember { mutableStateOf(engPick(saved?.printGammaB, 1f)) }
     var lensBlurUm by remember { mutableStateOf(saved?.lensBlurUm ?: 0f) }
     var scannerBlurUm by remember {
-        mutableStateOf(saved?.scannerBlurUm ?: if (effectiveMode == EngineMode.DIGITAL_SIM) 0f else 6f)
+        mutableStateOf(saved?.scannerBlurUm ?: when (effectiveMode) {
+            EngineMode.DIGITAL_SIM -> 0f
+            EngineMode.SCANNER -> 6f
+            else -> 6f
+        })
     }
     var viewGlare by remember { mutableStateOf(engPick(saved?.viewGlare, if (effectiveMode == EngineMode.DIGITAL_SIM) 0f else DEFAULT_VIEW_GLARE)) }
     var preflashExposure by remember { mutableStateOf(engPick(saved?.preflashExposure, 0f)) }
@@ -1019,6 +1031,21 @@ private fun RedevelopSheet(
                 scannerBlurUm = 0f
                 viewGlare = 0f
                 autoPrint = false
+            } else if (effectiveMode == EngineMode.SCANNER) {
+                // Mode C scanner defaults (test-newscan): physics halation/grain
+                // bases with scanner grain/blur/bloom boosts (mirror worker sentinels).
+                halationScale = selected.halationScaleDefault
+                grainScale = (selected.grainScaleDefault * 3.2f).coerceAtMost(2f)
+                grainSize = (selected.grainSizeDefault * 2.0f).coerceAtMost(2f)
+                scatterScale = selected.scatterScaleDefault
+                printGamma = selected.printGammaDefault
+                printGammaR = 1f
+                printGammaG = 1f
+                printGammaB = 1f
+                scannerBlurUm = 6f
+                bloomScale = 0.8f
+                viewGlare = DEFAULT_VIEW_GLARE
+                autoPrint = true
             } else {
                 halationScale = selected.halationScaleDefault
                 grainScale = selected.grainScaleDefault
@@ -1159,24 +1186,36 @@ private fun RedevelopSheet(
                 } else {
                     if (modeMismatch) {
                         Text(
-                            "Originally developed in ${if (savedMode == EngineMode.DIGITAL_SIM) "Digital" else "Physics Film"} — engine-specific sliders reset",
+                            "Originally developed in ${when (savedMode) { EngineMode.DIGITAL_SIM -> "Digital"; EngineMode.SCANNER -> "Scanner"; else -> "Physics Film" }} — engine-specific sliders reset",
                             color = Muted55, style = FilmTokens.CaptionStyle,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp), maxLines = 2,
                         )
                     }
                     // beta.83: cross-mode re-develop toggle (same DNG, either engine)
                     IosSegmented(
-                        options = listOf("Physics Film", "Digital"),
-                        selected = if (effectiveMode == EngineMode.DIGITAL_SIM) 1 else 0,
+                        options = listOf("Physics Film", "Digital", "Scanner"),
+                        selected = when (effectiveMode) {
+                            EngineMode.DIGITAL_SIM -> 1
+                            EngineMode.SCANNER -> 2
+                            else -> 0
+                        },
                         accent = accent,
                         reduceMotion = reduceMotion,
                         description = "Engine mode",
                     ) { idx ->
-                        val toDigital = idx == 1
-                        val target = if (toDigital) EngineMode.DIGITAL_SIM else EngineMode.SPEKTRAFILM
+                        val target = when (idx) {
+                            1 -> EngineMode.DIGITAL_SIM
+                            2 -> EngineMode.SCANNER
+                            else -> EngineMode.SPEKTRAFILM
+                        }
                         if (target != effectiveMode) {
                             effectiveMode = target
-                            selected = selected.counterpartForMode(toDigital)
+                            // Scanner shares the Physics film list/packs: same stock.
+                            if (target == EngineMode.DIGITAL_SIM) {
+                                selected = selected.counterpartForMode(true)
+                            } else if (target == EngineMode.SPEKTRAFILM && selected.simOnly) {
+                                selected = selected.counterpartForMode(false)
+                            }
                             paperIndex = 0
                         }
                     }

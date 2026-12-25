@@ -2041,6 +2041,32 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
       });
     }
   }
+  if (prm.engineMode == 2) {
+    // Mode C scanner stage (test-newscan): veiling flare like a film
+    // scanner -- refl_c = refl_c*(1-f) + f*frameMean_c (per-channel means,
+    // sampled). f=0.035 starting calibration from C41 sample shadow
+    // percentiles (see docs/VERIFY.md). Print reflectance domain, before
+    // scanner blur/unsharp below. Mode A/B paths untouched.
+    const float flare = 0.035f;
+    double acc[3] = {0.0, 0.0, 0.0};
+    long cnt = 0;
+    for (size_t i = 0; i + 2 < img.px.size(); i += 3 * 16) {
+      acc[0] += img.px[i]; acc[1] += img.px[i + 1]; acc[2] += img.px[i + 2];
+      cnt++;
+    }
+    if (cnt > 0) {
+      const float meanC[3] = {(float)(acc[0] / cnt), (float)(acc[1] / cnt), (float)(acc[2] / cnt)};
+      parallelBlocks(img.h, [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y)
+          for (int x = 0; x < img.w; ++x) {
+            const size_t i = ((size_t)y * img.w + x) * 3;
+            for (int c = 0; c < 3; ++c) {
+              img.px[i + c] = img.px[i + c] * (1.f - flare) + flare * meanC[c];
+            }
+          }
+      });
+    }
+  }
   progress(0.80f);
 
   // Star filter / glints (deliberate camera-filter look; default 8-point):
