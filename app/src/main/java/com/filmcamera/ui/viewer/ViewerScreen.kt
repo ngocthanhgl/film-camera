@@ -975,7 +975,7 @@ private fun RedevelopSheet(
     var grainSize by remember {
         mutableStateOf(saved?.grainSize ?: when (effectiveMode) {
             EngineMode.DIGITAL_SIM -> simDefsInit.grainSize
-            EngineMode.SCANNER -> (selected.grainSizeDefault * 0.93f).coerceAtMost(3f)
+            EngineMode.SCANNER -> (selected.grainSizeDefault * 2.8f).coerceAtMost(3f)
             else -> selected.grainSizeDefault
         })
     }
@@ -991,8 +991,7 @@ private fun RedevelopSheet(
     var scannerBlurUm by remember {
         mutableStateOf(saved?.scannerBlurUm ?: when (effectiveMode) {
             EngineMode.DIGITAL_SIM -> 0f
-            EngineMode.SCANNER -> 6f
-            else -> 0f
+            else -> 6f
         })
     }
     var viewGlare by remember { mutableStateOf(engPick(saved?.viewGlare, if (effectiveMode == EngineMode.DIGITAL_SIM) 0f else DEFAULT_VIEW_GLARE)) }
@@ -1037,7 +1036,7 @@ private fun RedevelopSheet(
                 // bases with scanner grain/blur/bloom boosts (mirror worker sentinels).
                 halationScale = selected.halationScaleDefault
                 grainScale = (selected.grainScaleDefault * 2.0f).coerceAtMost(3f)
-                grainSize = (selected.grainSizeDefault * 0.93f).coerceAtMost(3f)
+                grainSize = (selected.grainSizeDefault * 2.8f).coerceAtMost(3f)
                 scatterScale = selected.scatterScaleDefault
                 printGamma = selected.printGammaDefault
                 printGammaR = 1f
@@ -1058,10 +1057,9 @@ private fun RedevelopSheet(
                 printGammaB = 1f
                 // Mode-differentiated resets (post-beta.87 audit fix #1):
                 // without these, switching Scanner->Spektra kept bloom 0.8.
-                // Scanner blur Spektra default 0 (reference lens_blur=0;
-                // owner pick after ablation on FC_Portra160_0088: 6um was
-                // suppressing grain bands 40-50% vs reference ranges).
-                scannerBlurUm = 0f
+                // Conservative default restored after beta.90: size-3 grain
+                // at 0um produced severe chroma speckle on all five test DNGs.
+                scannerBlurUm = 6f
                 viewGlare = DEFAULT_VIEW_GLARE
                 bloomScale = 0f
             }

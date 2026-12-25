@@ -36,7 +36,7 @@ struct EngineParams {
   float printGamma = 1.f;
   float printGammaR = 1.f, printGammaG = 1.f, printGammaB = 1.f;
   float lensBlurUm = 0.f;
-  float scannerBlurUm = 0.f;  // reference default (lens_blur=0); Mode C scanner default 6um resolved in worker/sheet
+  float scannerBlurUm = 6.f;  // conservative Mode A/C default; Digital explicitly resolves 0
   /** Veiling glare added as a constant neutral veil in linear ProPhoto after
    *  B/W correction (Path N only; reference add_glare mean = percent/100,
    *  default 0.1% lifts the black floor like a real scan; 0 = off). */

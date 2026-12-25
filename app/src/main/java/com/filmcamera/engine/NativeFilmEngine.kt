@@ -174,7 +174,7 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
                 gam(request.params.printGammaG),
                 gam(request.params.printGammaB),
                 fin(request.params.lensBlurUm, 0f).coerceIn(0f, 100f),
-                fin(request.params.scannerBlurUm, 0f).coerceIn(0f, 100f),
+                fin(request.params.scannerBlurUm, 6f).coerceIn(0f, 100f),
                 fin(request.params.viewGlare, DEFAULT_VIEW_GLARE).coerceIn(0f, 0.5f),
                 fin(request.params.preflashExposure, 0f).coerceIn(0f, 2f),
                 fin(request.params.preflashM, 0f).coerceIn(-200f, 200f),

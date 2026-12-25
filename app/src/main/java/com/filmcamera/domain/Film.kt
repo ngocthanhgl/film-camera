@@ -49,7 +49,7 @@ enum class Film(
     /** Per-stock default grain particle size multiplier (real granularity:
      *  finest emulsions Ektar/Kodachrome/Provia/Ektachrome <1, crunchy
      *  consumer stocks Gold/X-Tra >1). 1 = pack particle size. */
-    val grainSizeDefault: Float = 3.0f,  // post-beta.88 loop: 1.0 -> 2.5 -> 3.0 coarser particles (own-DNG ablation: shadow bands into reference range at 3.0; Mode C multiplier compensates to keep its absolute ~2.8)
+    val grainSizeDefault: Float = 1.0f,  // beta.90 five-DNG regression: size 3 gives 9x particle area and 7-11x flat-patch chroma residuals; restore pack particle size
     /** Print gamma default (paper-curve morph, Path N). Universal 1.0: the
      *  reference print morph is inactive by default and negative slopes are
      *  near-equal across stocks (already baked); per-film values were tried
