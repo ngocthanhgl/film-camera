@@ -2046,7 +2046,7 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     // film scanner -- refl_c = refl_c*(1-f) + f*localMean_c, localMean =
     // gaussian(quarter-res) blur of the print at sigma 0.8% of long edge.
     // v1 global frame-mean flare faded all shadows to grey (owner
-    // feedback; Raw1 p1 0.131 vs C41 sample range max 0.081); local flare
+    // feedback; Raw1 p1 0.131 vs reference sample range max 0.081); local flare
     // lifts only shadows near brights -- deep shadows far from light keep
     // depth. f=0.04. Print reflectance domain, before scanner blur below.
     const float flare = 0.04f;

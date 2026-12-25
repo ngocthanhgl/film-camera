@@ -455,14 +455,14 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             val grainScaleEff = if (grainScale < 0f) {
                 when {
                     simModeEff -> com.filmcamera.domain.DigitalSimDefaults.forFilm(film).grainScale
-                    engineMode == 2 -> (film.grainScaleDefault * 3.2f).coerceAtMost(2f) // Mode C scanner: coarser grain (test-newscan v1 calibration)
+                    engineMode == 2 -> (film.grainScaleDefault * 4.0f).coerceAtMost(3f) // Mode C scanner: coarse grain (test-newscan calibration)
                     else -> film.grainScaleDefault
                 }
             } else grainScale
             val grainSizeEff = if (grainSize < 0f) {
                 when {
                     simModeEff -> com.filmcamera.domain.DigitalSimDefaults.forFilm(film).grainSize
-                    engineMode == 2 -> (film.grainSizeDefault * 2.0f).coerceAtMost(2f)
+                    engineMode == 2 -> (film.grainSizeDefault * 2.8f).coerceAtMost(3f)
                     else -> film.grainSizeDefault
                 }
             } else grainSize

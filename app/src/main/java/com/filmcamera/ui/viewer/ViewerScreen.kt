@@ -960,7 +960,7 @@ private fun RedevelopSheet(
     var grainScale by remember {
         mutableStateOf(saved?.grainScale ?: when (effectiveMode) {
             EngineMode.DIGITAL_SIM -> simDefsInit.grainScale
-            EngineMode.SCANNER -> (selected.grainScaleDefault * 3.2f).coerceAtMost(2f)
+            EngineMode.SCANNER -> (selected.grainScaleDefault * 4.0f).coerceAtMost(3f)
             else -> selected.grainScaleDefault
         })
     }
@@ -975,7 +975,7 @@ private fun RedevelopSheet(
     var grainSize by remember {
         mutableStateOf(saved?.grainSize ?: when (effectiveMode) {
             EngineMode.DIGITAL_SIM -> simDefsInit.grainSize
-            EngineMode.SCANNER -> (selected.grainSizeDefault * 2.0f).coerceAtMost(2f)
+            EngineMode.SCANNER -> (selected.grainSizeDefault * 2.8f).coerceAtMost(3f)
             else -> selected.grainSizeDefault
         })
     }
@@ -1035,8 +1035,8 @@ private fun RedevelopSheet(
                 // Mode C scanner defaults (test-newscan): physics halation/grain
                 // bases with scanner grain/blur/bloom boosts (mirror worker sentinels).
                 halationScale = selected.halationScaleDefault
-                grainScale = (selected.grainScaleDefault * 3.2f).coerceAtMost(2f)
-                grainSize = (selected.grainSizeDefault * 2.0f).coerceAtMost(2f)
+                grainScale = (selected.grainScaleDefault * 4.0f).coerceAtMost(3f)
+                grainSize = (selected.grainSizeDefault * 2.8f).coerceAtMost(3f)
                 scatterScale = selected.scatterScaleDefault
                 printGamma = selected.printGammaDefault
                 printGammaR = 1f
@@ -1367,7 +1367,7 @@ private fun RedevelopSheet(
                             RedevelopLabelRow("Halation", "%.1f×".format(halationScale))
                             RedevelopScaleSlider(halationScale, { halationScale = it }, accent, Prefs.haptics, "Halation ${"%.1f".format(halationScale)} times", max = 4f)
                             RedevelopLabelRow("Grain", "%.1f×".format(grainScale))
-                            RedevelopScaleSlider(grainScale, { grainScale = it }, accent, Prefs.haptics, "Grain ${"%.1f".format(grainScale)} times")
+                            RedevelopScaleSlider(grainScale, { grainScale = it }, accent, Prefs.haptics, "Grain ${"%.1f".format(grainScale)} times", max = 3f)
                             RedevelopLabelRow("Bloom", "%.1f×".format(bloomScale))
                             RedevelopScaleSlider(bloomScale, { bloomScale = it }, accent, Prefs.haptics, "Bloom ${"%.1f".format(bloomScale)} times")
                             RedevelopLabelRow("Chromatic aberration", "%.1f×".format(caScale))
@@ -1387,7 +1387,7 @@ private fun RedevelopSheet(
                             RedevelopLabelRow(if (effectiveMode == EngineMode.DIGITAL_SIM) "Color Chrome" else "DIR spread", "%.2f×".format(dirSpread))
                             RedevelopRangeSlider(dirSpread, 0.25f, 3f, 55, { dirSpread = it }, accent, Prefs.haptics, "DIR spread ${"%.2f".format(dirSpread)}")
                             RedevelopLabelRow("Grain size", "%.2f×".format(grainSize))
-                            RedevelopRangeSlider(grainSize, 0.5f, 2f, 30, { grainSize = it }, accent, Prefs.haptics, "Grain size ${"%.2f".format(grainSize)}")
+                            RedevelopRangeSlider(grainSize, 0.5f, 3f, 50, { grainSize = it }, accent, Prefs.haptics, "Grain size ${"%.2f".format(grainSize)}")
                         }
                         Spacer(Modifier.height(10.dp))
 
