@@ -423,7 +423,7 @@ fun RollScreen(
                                     Box(Modifier.fillMaxSize().background(FilmTokens.SurfaceHigh))
                                 }
                                 // Slim film bar: solid film colour strip with the stock name
-                                // and shooting focal length in white handwriting (Caveat).
+                                // and shooting focal length in white sans (DataTextStyle).
                                 Row(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
@@ -436,8 +436,7 @@ fun RollScreen(
                                 ) {
                                     Text(
                                         text = photo.filmLabel ?: "Film Camera",
-                                        fontFamily = FilmTokens.displayFont(),
-                                        fontSize = 14.sp,
+                                        style = FilmTokens.DataTextStyle,
                                         color = Color.White,
                                         maxLines = 1, softWrap = false,
                                     )
@@ -445,8 +444,7 @@ fun RollScreen(
                                         if (photo.modeLabel != null) {
                                             Text(
                                                 text = photo.modeLabel,
-                                                fontFamily = FilmTokens.displayFont(),
-                                                fontSize = 14.sp,
+                                        style = FilmTokens.DataTextStyle,
                                                 color = Color.White,
                                                 maxLines = 1, softWrap = false,
                                             )
@@ -455,8 +453,7 @@ fun RollScreen(
                                         if (photo.focalMm > 0) {
                                             Text(
                                                 text = "${photo.focalMm}mm",
-                                                fontFamily = FilmTokens.displayFont(),
-                                                fontSize = 14.sp,
+                                        style = FilmTokens.DataTextStyle,
                                                 color = Color.White,
                                                 maxLines = 1, softWrap = false,
                                             )
