@@ -960,7 +960,7 @@ private fun RedevelopSheet(
     var grainScale by remember {
         mutableStateOf(saved?.grainScale ?: when (effectiveMode) {
             EngineMode.DIGITAL_SIM -> simDefsInit.grainScale
-            EngineMode.SCANNER -> (selected.grainScaleDefault * 4.0f).coerceAtMost(3f)
+            EngineMode.SCANNER -> (selected.grainScaleDefault * 2.0f).coerceAtMost(3f)
             else -> selected.grainScaleDefault
         })
     }
@@ -1036,7 +1036,7 @@ private fun RedevelopSheet(
                 // Mode C scanner defaults (test-newscan): physics halation/grain
                 // bases with scanner grain/blur/bloom boosts (mirror worker sentinels).
                 halationScale = selected.halationScaleDefault
-                grainScale = (selected.grainScaleDefault * 4.0f).coerceAtMost(3f)
+                grainScale = (selected.grainScaleDefault * 2.0f).coerceAtMost(3f)
                 grainSize = (selected.grainSizeDefault * 2.8f).coerceAtMost(3f)
                 scatterScale = selected.scatterScaleDefault
                 printGamma = selected.printGammaDefault

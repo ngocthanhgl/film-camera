@@ -27,7 +27,7 @@ fun EngineMode.displayLabel(): String = when (this) {
     EngineMode.SCANNER -> "Spektra Beta"
 }
 
-/** Default veiling glare: neutral linear ProPhoto veil on Path N prints (0.1%). */
+/** Default veiling glare: neutral linear ProPhoto veil on Path N prints (0.03%; matches reference glare mean percent 0.03/100). */
 const val DEFAULT_VIEW_GLARE = 0.0003f
 
 /** Star filter / glints type values (camera-filter look, automatic on normal shots). */

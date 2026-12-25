@@ -457,7 +457,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             val grainScaleEff = if (grainScale < 0f) {
                 when {
                     simModeEff -> com.filmcamera.domain.DigitalSimDefaults.forFilm(film).grainScale
-                    engineMode == 2 -> (film.grainScaleDefault * 4.0f).coerceAtMost(3f) // Mode C scanner: coarse grain (test-newscan calibration)
+                    engineMode == 2 -> (film.grainScaleDefault * 2.0f).coerceAtMost(3f) // Mode C scanner: coarse grain (absolute 2.0 for Gold after grainScaleDefault 0.5->1.0)
                     else -> film.grainScaleDefault
                 }
             } else grainScale
