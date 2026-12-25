@@ -425,7 +425,7 @@ fun CameraScreen(
                     }
                     HorizontalPager(
                         state = infoPager,
-                        modifier = Modifier.fillMaxWidth().height(340.dp),
+                        modifier = Modifier.fillMaxWidth().height(300.dp),
                         flingBehavior = PagerDefaults.flingBehavior(
                             state = infoPager,
                             snapAnimationSpec = spring(dampingRatio = 1f, stiffness = 400f),
@@ -1254,7 +1254,7 @@ private fun FilmInfoContent(film: Film, digitalSim: Boolean = false) {
             LevelBars(grainLevel.coerceIn(1, 3), Color(film.accentArgb))
         }
         Text(stringResource(R.string.simulated_from_data), style = FilmTokens.CaptionStyle,
-            color = FilmTokens.OnSurfaceMuted, modifier = Modifier.padding(top = 16.dp, bottom = 32.dp))
+            color = FilmTokens.OnSurfaceMuted, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
     }
 }
 
