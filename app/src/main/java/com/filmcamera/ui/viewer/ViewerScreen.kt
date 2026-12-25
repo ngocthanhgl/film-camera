@@ -1030,6 +1030,7 @@ private fun RedevelopSheet(
                 printGammaB = 1f
                 scannerBlurUm = 0f
                 viewGlare = 0f
+                bloomScale = 0f
                 autoPrint = false
             } else if (effectiveMode == EngineMode.SCANNER) {
                 // Mode C scanner defaults (test-newscan): physics halation/grain
@@ -1055,6 +1056,12 @@ private fun RedevelopSheet(
                 printGammaR = 1f
                 printGammaG = 1f
                 printGammaB = 1f
+                // Mode-differentiated resets (post-beta.87 audit fix #1):
+                // without these, switching Scanner->Spektra kept bloom 0.8,
+                // and Digital->Spektra kept scannerBlur 0 / veil 0.
+                scannerBlurUm = 6f
+                viewGlare = DEFAULT_VIEW_GLARE
+                bloomScale = 0f
             }
         }
     }
