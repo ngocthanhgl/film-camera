@@ -224,6 +224,25 @@ class Camera2Controller(
         val step = (current?.aeStep ?: 0.1f).coerceAtLeast(0.01f)
         return (ev / step).roundToInt()
     }
+
+    /** OIS support for this lens (post-beta.85 local fix): physical-sensor
+     *  characteristics often omit LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION
+     *  (published on the logical parent) -- check stored chars, then the
+     *  logical parent. This is why periscope OIS never engaged while the
+     *  main lens (its own logical camera) worked. */
+    private fun oisSupported(info: LensInfo): Boolean {
+        val modes = runCatching { info.characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) }.getOrNull()
+            ?: info.logicalId?.let {
+                runCatching { manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) }.getOrNull()
+            }
+        return modes?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
+    }
+
+    private fun applyOis(r: CaptureRequest.Builder, info: LensInfo) {
+        if (oisSupported(info)) {
+            runCatching { r.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) }
+        }
+    }
     @Volatile var zoomRatio: Float = 1f
         private set
     var onFocusResult: ((Boolean) -> Unit)? = null
@@ -457,6 +476,7 @@ class Camera2Controller(
         applyFocusRegions(b)
         b.set(CaptureRequest.FLASH_MODE,
             if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+        current?.let { applyOis(b, it) }
         return b
     }
 
@@ -775,19 +795,6 @@ class Camera2Controller(
                 runCatching { img?.close() }
             }
         }, handler)
-        fun applyOis(r: CaptureRequest.Builder) {
-            // OIS was never enabled before (post-beta.85 local): enable for
-            // stills when the sensor supports it (preview untouched). Per-frame
-            // blur drops; inter-frame OIS drift is translation-aligned by the
-            // HDR merge. Silent no-op when unsupported.
-            runCatching {
-                val modes = manager.getCameraCharacteristics(info.cameraId)
-                    .get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
-                if (modes?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) == true) {
-                    r.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
-                }
-            }
-        }
         fun buildLegacyStill(): CaptureRequest.Builder {
             val r = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
             previewSurface?.let { r.addTarget(it) }
@@ -796,7 +803,7 @@ class Camera2Controller(
             r.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
             r.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
             r.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, baseCompSteps() + stillCompExtraSteps)
-            applyOis(r)
+            applyOis(r, info)
             applyFocusRegions(r)
             r.set(CaptureRequest.FLASH_MODE,
                 if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
@@ -817,7 +824,7 @@ class Camera2Controller(
             r.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
             r.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
             r.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, pp.compSteps + stillCompExtraSteps)
-            applyOis(r)
+            applyOis(r, info)
             // AF/AE/AWB regions from the snapshot (same set legacy applies).
             focusSnap?.let { rect ->
                 val arr = arrayOf(rect)

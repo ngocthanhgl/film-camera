@@ -20,6 +20,13 @@ enum class OutputGamut { SRGB, DISPLAY_P3 }
 /** Dual-engine mode (beta.61): 0 = Spektrafilm film simulation (default, bit-exact legacy), 1 = Digital Sim (log-domain LUT sims). */
 enum class EngineMode { SPEKTRAFILM, DIGITAL_SIM, SCANNER }
 
+/** User-facing mode label (Roll EXIF + pickers). Single source of truth. */
+fun EngineMode.displayLabel(): String = when (this) {
+    EngineMode.SPEKTRAFILM -> "Spektra"
+    EngineMode.DIGITAL_SIM -> "Digital"
+    EngineMode.SCANNER -> "Spektra Beta"
+}
+
 /** Default veiling glare: neutral linear ProPhoto veil on Path N prints (0.1%). */
 const val DEFAULT_VIEW_GLARE = 0.0003f
 

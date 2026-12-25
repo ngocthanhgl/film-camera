@@ -31,7 +31,9 @@ import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridS
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -87,6 +89,8 @@ data class PhotoItem(
     val heightPx: Int = 0,
     /** Effective focal length in mm from EXIF (0 = unknown). */
     val focalMm: Int = 0,
+    /** Engine mode label from EXIF description segment 4 (null = legacy photo). */
+    val modeLabel: String? = null,
 )
 
 /** One in-flight develop job (running or queued). One Roll loading tile is shown per job. */
@@ -107,6 +111,12 @@ data class PendingJobUi(
 
 fun parseFilmLabel(description: String?): String? =
     description?.split(Regex("[·?|]"))?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+
+/** Engine mode label from EXIF description segment 4 (post-beta.85 writes). */
+fun parseModeLabel(description: String?): String? {
+    val seg = description?.split(Regex("[·?|]"))?.getOrNull(4)?.trim()
+    return seg?.takeIf { it == "Spektra" || it == "Digital" || it == "Spektra Beta" }
+}
 
 /** Effective focal length (mm) from EXIF FocalLength rational, falling back to LensModel digits. */
 private fun parseFocalMm(exif: androidx.exifinterface.media.ExifInterface): Int {
@@ -154,13 +164,16 @@ private fun queryPhotosInner(context: android.content.Context): List<PhotoItem> 
             val id = cur.getLong(idCol)
             val itemUri = Uri.withAppendedPath(uri, id.toString())
             var film: String? = null
+            var modeLabel: String? = null
             var focalMm = 0
             var exifW = 0
             var exifH = 0
             runCatching {
                 context.contentResolver.openInputStream(itemUri)?.use { input ->
                     val exif = androidx.exifinterface.media.ExifInterface(input)
-                    film = parseFilmLabel(exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_IMAGE_DESCRIPTION))
+                    val desc = exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_IMAGE_DESCRIPTION)
+                    film = parseFilmLabel(desc)
+                    modeLabel = parseModeLabel(desc)
                     focalMm = parseFocalMm(exif)
                     exifW = exif.getAttributeInt(androidx.exifinterface.media.ExifInterface.TAG_IMAGE_WIDTH, 0)
                     exifH = exif.getAttributeInt(androidx.exifinterface.media.ExifInterface.TAG_IMAGE_LENGTH, 0)
@@ -175,6 +188,7 @@ private fun queryPhotosInner(context: android.content.Context): List<PhotoItem> 
                 widthPx = if (mediaW > 0) mediaW else exifW,
                 heightPx = if (mediaH > 0) mediaH else exifH,
                 focalMm = focalMm,
+                modeLabel = modeLabel,
             )
         }
     }
@@ -395,6 +409,7 @@ fun RollScreen(
                                     )
                                     .semantics {
                                         contentDescription = "Photo ${index + 1}, ${photo.filmLabel ?: "Film Camera"}" +
+                                            (photo.modeLabel?.let { ", $it" } ?: "") +
                                             if (photo.focalMm > 0) ", ${photo.focalMm}mm" else ""
                                         this.selected = isSel
                                     },
@@ -426,14 +441,26 @@ fun RollScreen(
                                         color = Color.White,
                                         maxLines = 1, softWrap = false,
                                     )
-                                    if (photo.focalMm > 0) {
-                                        Text(
-                                            text = "${photo.focalMm}mm",
-                                            fontFamily = FilmTokens.displayFont(),
-                                            fontSize = 14.sp,
-                                            color = Color.White,
-                                            maxLines = 1, softWrap = false,
-                                        )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (photo.modeLabel != null) {
+                                            Text(
+                                                text = photo.modeLabel,
+                                                fontFamily = FilmTokens.displayFont(),
+                                                fontSize = 14.sp,
+                                                color = Color.White,
+                                                maxLines = 1, softWrap = false,
+                                            )
+                                            if (photo.focalMm > 0) Spacer(Modifier.width(8.dp))
+                                        }
+                                        if (photo.focalMm > 0) {
+                                            Text(
+                                                text = "${photo.focalMm}mm",
+                                                fontFamily = FilmTokens.displayFont(),
+                                                fontSize = 14.sp,
+                                                color = Color.White,
+                                                maxLines = 1, softWrap = false,
+                                            )
+                                        }
                                     }
                                 }
                                 if (isSel) {

@@ -194,6 +194,9 @@ object MediaSaver {
         // True when rgbFile is already a final JPEG (native libjpeg-turbo
         // encode, beta.51 C4b): stage-copy it instead of FCIMG1+Skia.
         preEncoded: Boolean = false,
+        // Engine mode label (Spektra/Digital/Spektra Beta) appended as EXIF
+        // description segment 4 for the Roll badge; null = omit (legacy).
+        modeLabel: String? = null,
     ): Uri {
         // Encode + tag in a real temp file, THEN copy into MediaStore. The previous
         // implementation tagged the JPEG through a ContentResolver "rw" file descriptor
@@ -227,10 +230,13 @@ object MediaSaver {
             }
             val stamp = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(epochMs))
             val exif = ExifInterface(staged.absolutePath)
-            // Provenance string is parsed by RollScreen/ViewerScreen: film · engine · pack.
+            // Provenance string is parsed by RollScreen/ViewerScreen:
+            // film(1) · engineVersion(2) · pack(3) · modeLabel(4, optional).
+            val description = "FilmCamera · $filmLabel · $engineVersion · pack ${dataPackHash.take(16)}" +
+                (modeLabel?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
             exif.setAttribute(
                 ExifInterface.TAG_IMAGE_DESCRIPTION,
-                "FilmCamera · $filmLabel · $engineVersion · pack ${dataPackHash.take(16)}"
+                description,
             )
             exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, stamp)
             exif.setAttribute(ExifInterface.TAG_DATETIME, stamp)

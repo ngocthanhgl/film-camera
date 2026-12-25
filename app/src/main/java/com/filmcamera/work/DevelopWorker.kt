@@ -20,6 +20,7 @@ import com.filmcamera.engine.DEFAULT_VIEW_GLARE
 import com.filmcamera.engine.DevelopRequest
 import com.filmcamera.engine.EngineNotBakedException
 import com.filmcamera.engine.EngineParams
+import com.filmcamera.engine.displayLabel
 import com.filmcamera.engine.NativeFilmEngine
 import com.filmcamera.engine.OutputGamut
 import kotlinx.coroutines.CancellationException
@@ -310,6 +311,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                         evCompensationEv = sceneEv,
                         replaceUri = if (isRedevelop && targetUri != null) Uri.parse(targetUri) else null,
                         preEncoded = true,  // native engine writes final encoded JPEG; neutral compare never reaches here
+                        modeLabel = engineMode.displayLabel(),
                     )
                 }
                 Prefs.init(applicationContext)
