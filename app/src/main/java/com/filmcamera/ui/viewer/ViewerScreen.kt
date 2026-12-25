@@ -1186,14 +1186,14 @@ private fun RedevelopSheet(
                 } else {
                     if (modeMismatch) {
                         Text(
-                            "Originally developed in ${when (savedMode) { EngineMode.DIGITAL_SIM -> "Digital"; EngineMode.SCANNER -> "Scanner"; else -> "Physics Film" }} — engine-specific sliders reset",
+                            "Originally developed in ${when (savedMode) { EngineMode.DIGITAL_SIM -> "Digital"; EngineMode.SCANNER -> "Spektra Beta"; else -> "Spektra" }} — engine-specific sliders reset",
                             color = Muted55, style = FilmTokens.CaptionStyle,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp), maxLines = 2,
                         )
                     }
                     // beta.83: cross-mode re-develop toggle (same DNG, either engine)
                     IosSegmented(
-                        options = listOf("Physics Film", "Digital", "Scanner"),
+                        options = listOf("Spektra", "Digital", "Spektra Beta"),
                         selected = when (effectiveMode) {
                             EngineMode.DIGITAL_SIM -> 1
                             EngineMode.SCANNER -> 2
@@ -1219,6 +1219,15 @@ private fun RedevelopSheet(
                             paperIndex = 0
                         }
                     }
+                    Text(
+                        when (effectiveMode) {
+                            EngineMode.DIGITAL_SIM -> "Digital film recipes: measured color LUT cores on a neutral digital base — no virtual negative."
+                            EngineMode.SCANNER -> "Experimental scanner look: same physical negative and print as Spektra, finished like a film-scanner output — lifted flare shadows, coarser grain, bloom."
+                            else -> "Physical film simulation: RAW exposes a virtual negative (measured film curves), then prints and scans — grain and halation formed in the negative."
+                        },
+                        color = Muted55, style = FilmTokens.CaptionStyle,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                    )
                     Spacer(Modifier.height(8.dp))
                     // Film picker stays pinned so changing stock never loses your place.
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(84.dp)) {

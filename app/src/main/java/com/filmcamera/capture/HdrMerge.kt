@@ -264,33 +264,60 @@ object HdrMerge {
         val gains = DoubleArray(frames.size) { Math.pow(2.0, gainEv[it].toDouble()) }
         val w = refInfo.width; val h = refInfo.height
         val merged = ShortArray(w * h)
-        val white = refInfo.whiteLevel.toDouble()
-        for (y in 0 until h) {
-            for (x in 0 until w) {
-                var sumW = 0.0
-                var sum = 0.0
-                val blkRef = blackAt(refInfo, x, y)
-                for (i in frames.indices) {
-                    val sx = x + shifts[i][0]
-                    val sy = y + shifts[i][1]
-                    if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue
-                    val raw = (mosaics[i][sy * w + sx].toInt() and 0xFFFF).toDouble()
-                    val blk = blackAt(infos[i], sx, sy)
-                    val z = ((raw - blk) / (white - blk))
-                    if (raw >= white * 0.999) continue // clipped in this frame
-                    val zc = z.coerceIn(0.0, 1.0)
-                    val wt = zc * (1.0 - zc)
-                    if (wt <= 0.0) continue
-                    sumW += wt
-                    sum += wt * (zc / gains[i])
+        // Per-frame per-phase black + inverse range tables (hot loop stays
+        // allocation-free; rows are independent so chunking is exact).
+        val blkTab = Array(frames.size) { fi ->
+            val bl = infos[fi].blackLevels
+            DoubleArray(4) { ph -> if (bl.size == 1) bl[0] else bl[minOf(ph, bl.lastIndex)] }
+        }
+        val invTab = Array(frames.size) { fi ->
+            val wh = infos[fi].whiteLevel.toDouble()
+            DoubleArray(4) { ph -> 1.0 / (wh - blkTab[fi][ph]) }
+        }
+        val whiteRef = refInfo.whiteLevel.toDouble()
+        val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(threads)
+        try {
+            val chunkRows = maxOf(1, h / (threads * 4))
+            val futures = mutableListOf<java.util.concurrent.Future<*>>()
+            var y0 = 0
+            while (y0 < h) {
+                val ys = y0
+                val ye = minOf(h, y0 + chunkRows)
+                futures += pool.submit {
+                    for (y in ys until ye) {
+                        for (x in 0 until w) {
+                            var sumW = 0.0
+                            var sum = 0.0
+                            val phRef = (y and 1) * 2 + (x and 1)
+                            val blkRef = blkTab[refIndex][phRef]
+                            for (i in frames.indices) {
+                                val sx = x + shifts[i][0]
+                                val sy = y + shifts[i][1]
+                                if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue
+                                val raw = (mosaics[i][sy * w + sx].toInt() and 0xFFFF).toDouble()
+                                if (raw >= infos[i].whiteLevel * 0.999) continue // clipped in this frame
+                                val ph = (sy and 1) * 2 + (sx and 1)
+                                val zc = ((raw - blkTab[i][ph]) * invTab[i][ph]).coerceIn(0.0, 1.0)
+                                val wt = zc * (1.0 - zc)
+                                if (wt <= 0.0) continue
+                                sumW += wt
+                                sum += wt * (zc / gains[i])
+                            }
+                            val norm = if (sumW > 0.0) sum / sumW else {
+                                val rv = (mosaics[refIndex][y * w + x].toInt() and 0xFFFF).toDouble()
+                                ((rv - blkRef) * invTab[refIndex][phRef]).coerceIn(0.0, 1.0)
+                            }
+                            val v = (blkRef + norm * (whiteRef - blkRef)).roundToInt().coerceIn(0, 65535)
+                            merged[y * w + x] = v.toShort()
+                        }
+                    }
                 }
-                val norm = if (sumW > 0.0) sum / sumW else {
-                    val rv = (mosaics[refIndex][y * w + x].toInt() and 0xFFFF).toDouble()
-                    ((rv - blkRef) / (white - blkRef)).coerceIn(0.0, 1.0)
-                }
-                val v = (blkRef + norm * (white - blkRef)).roundToInt().coerceIn(0, 65535)
-                merged[y * w + x] = v.toShort()
+                y0 = ye
             }
+            futures.forEach { it.get() }
+        } finally {
+            pool.shutdown()
         }
         // Write template with replaced strips.
         val template = frames[refIndex].copyOf()

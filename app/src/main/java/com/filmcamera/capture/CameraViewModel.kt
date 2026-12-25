@@ -459,6 +459,12 @@ class CameraViewModel : ViewModel() {
 
     /** Capture one RAW frame to [file] from the currently open lens session. */
     suspend fun captureRaw(file: File): RawCaptureOutcome {
+        applyCaptureSetup()
+        return controller?.captureRaw(file) ?: RawCaptureOutcome(false)
+    }
+
+    /** Shared capture setup (metering target + DR bias) for single/bracket. */
+    private fun applyCaptureSetup() {
         // Beta.35 metering v2 (design 3.5): highlight target by pack class.
         controller?.rawMeterTarget = if (_uiState.value.film.path == com.filmcamera.domain.FilmPath.POSITIVE_SCAN) {
             com.filmcamera.domain.Exposure.RAW_METER_TARGET_SLIDE
@@ -484,41 +490,17 @@ class CameraViewModel : ViewModel() {
             controller?.drCaptureGainEv = 0f
             controller?.meterWhiteTarget = 0f
         }
-        return controller?.captureRaw(file) ?: RawCaptureOutcome(false)
     }
 
     /**
-     * HDR bracket (post-beta.85 local): capture [files] at [evOffsets] EV
-     * sequentially through the single-frame path (stillCompExtraSteps added
-     * to still AE comp only; preview untouched, metering per frame).
-     * Actual gains are derived from RESULT exposure products relative to
-     * the 0 EV frame, falling back to requested offsets when absent.
+     * HDR bracket (post-beta.85 local v2): meter once in the controller, then
+     * N stills at [evOffsets] EV reusing the plan (stillCompExtraSteps per
+     * still; preview untouched). Gains from RESULT exposure products.
      */
     suspend fun captureBracket(files: List<File>, evOffsets: List<Float>): BracketCaptureOutcome {
-        val refIdx = evOffsets.indexOf(0f).let { if (it < 0) 0 else it }
-        val outcomes = mutableListOf<RawCaptureOutcome>()
-        try {
-            for ((i, ev) in evOffsets.withIndex()) {
-                if (i >= files.size) break
-                controller?.stillCompExtraSteps = controller?.compStepsForEv(ev) ?: 0
-                outcomes += captureRaw(files[i])
-            }
-        } finally {
-            controller?.stillCompExtraSteps = 0
-        }
-        val ref = outcomes.getOrNull(refIdx) ?: RawCaptureOutcome(false)
-        val refProd = ref.exposureProduct
-        val gains = evOffsets.mapIndexed { i, ev ->
-            val p = outcomes.getOrNull(i)?.exposureProduct ?: 0.0
-            if (p > 0 && refProd > 0) (Math.log(p / refProd) / Math.log(2.0)).toFloat() else ev
-        }
-        val firstOk = outcomes.firstOrNull { it.ok }
-        return BracketCaptureOutcome(
-            ok = ref.ok || firstOk != null,
-            ref = if (ref.ok) ref else (firstOk ?: ref),
-            gainEv = gains,
-            outcomes = outcomes,
-        )
+        applyCaptureSetup()
+        return controller?.captureBrackets(files, evOffsets)
+            ?: BracketCaptureOutcome(false, RawCaptureOutcome(false), evOffsets)
     }
 
     fun currentZoomRatio(): Float = (lensZoomBase * _uiState.value.zoom).coerceAtLeast(0.1f)

@@ -238,21 +238,23 @@ fun IosSegmented(
             .semantics { contentDescription = description },
     ) {
         val sel = selected.coerceIn(0, (options.size - 1).coerceAtLeast(0))
-        val segW = maxWidth / options.size
+        // Inset pill (4dp all around, lens-capsule language): the selected
+        // segment floats inside the track instead of bleeding to its edges.
+        val segW = (maxWidth - 8.dp) / options.size
         val offset by animateDpAsState(
-            targetValue = segW * sel,
+            targetValue = 4.dp + segW * sel,
             animationSpec = if (reduceMotion) tween(100) else spring(dampingRatio = 0.75f, stiffness = 320f),
             label = "segmentSlide",
         )
         Box(
             modifier = Modifier
-                .offset(x = offset)
+                .offset(x = offset, y = 4.dp)
                 .width(segW)
-                .height(48.dp)
+                .height(40.dp)
                 .clip(RoundedCornerShape(50))
                 .background(accent),
         )
-        Row(modifier = Modifier.matchParentSize()) {
+        Row(modifier = Modifier.matchParentSize().padding(horizontal = 4.dp)) {
             options.forEachIndexed { index, label ->
                 Box(
                     modifier = Modifier

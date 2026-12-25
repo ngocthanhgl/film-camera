@@ -109,7 +109,7 @@ fun SettingsScreen(onBack: () -> Unit, onGridChanged: (GridType) -> Unit = {}) {
             IosGroup(stringResource(R.string.output_section), displayFont) {
                 IosRow(label = "Engine", last = false) {
                     IosSegmented(
-                        options = listOf("Physics Film", "Digital", "Scanner"),
+                        options = listOf("Spektra", "Digital", "Spektra Beta"),
                         selected = engineMode.ordinal,
                         accent = accent,
                         reduceMotion = reduceMotion,

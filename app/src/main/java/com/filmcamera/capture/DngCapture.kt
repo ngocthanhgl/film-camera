@@ -95,6 +95,8 @@ object DngCapture {
         val lsm = File(dir, nameFor(".lsm"))
         runCatching { lsm.delete() }
         var hdrGains: List<Float> = emptyList()
+        var hdrCaptureMs = 0L
+        var hdrMergeMs = 0L
         val outcome: RawCaptureOutcome = if (bracketEv != null && captureBracket != null) {
             // HDR bracket path (post-beta.85 local): capture burst frames to
             // temp files, merge into the reserved frame file (template =
@@ -112,9 +114,12 @@ object DngCapture {
                 val chosenPos = okIdx.indexOf(wantRef).let { if (it < 0) 0 else it }
                 val chosen = okIdx[chosenPos]
                 val gains = okIdx.map { bRes.gainEv[it] - bRes.gainEv[chosen] }
+                hdrCaptureMs = bRes.captureMs
                 try {
                     val bytes = okIdx.map { bFiles[it].readBytes() }
+                    val m0 = System.nanoTime()
                     dng.outputStream().use { out -> HdrMerge.merge(bytes, gains, chosenPos, out) }
+                    hdrMergeMs = (System.nanoTime() - m0) / 1_000_000
                     hdrGains = gains
                 } catch (e: Exception) {
                     bFiles[chosen].copyTo(dng, overwrite = true)
@@ -161,7 +166,7 @@ object DngCapture {
                  "zoomRatio":$zoomRatio,"lensMm":$lensMm,"sensorRotation":$sensorRotation,
                  "lensShading":${if (lsm.exists()) 1 else 0},
                  "meteringBiasEv":${outcome.meteringBiasEv},"meteringManual":${if (outcome.manual) 1 else 0},
-                 "meteringFail":"${outcome.meteringFail.replace("\"", "'")}","meteringP999":${outcome.meteringP999},"meteringBiasPlan":${outcome.meteringBiasPlan},"drGainEv":${outcome.drGainEv},"hdrBracket":${if (hdrGains.isNotEmpty()) 1 else 0},"hdrGainsEv":[${hdrGains.joinToString(",")}],
+                 "meteringFail":"${outcome.meteringFail.replace("\"", "'")}","meteringP999":${outcome.meteringP999},"meteringBiasPlan":${outcome.meteringBiasPlan},"drGainEv":${outcome.drGainEv},"hdrBracket":${if (hdrGains.isNotEmpty()) 1 else 0},"hdrGainsEv":[${hdrGains.joinToString(",")}],"hdrCaptureMs":$hdrCaptureMs,"hdrMergeMs":$hdrMergeMs,
                  "noiseProfile":[${outcome.noiseProfile.joinToString(",") { "[${it.first},${it.second}]" }}],"noiseSensitivity":${outcome.noiseSensitivity},
                  "timestampEpochMs":${System.currentTimeMillis()},"rotation":$rotation}
                 """.trimIndent()

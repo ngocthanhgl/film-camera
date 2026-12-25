@@ -78,6 +78,8 @@ data class BracketCaptureOutcome(
     val gainEv: List<Float>,
     /** Per-frame outcomes aligned with the requested frame list. */
     val outcomes: List<RawCaptureOutcome> = emptyList(),
+    /** Wall time of the whole bracket capture loop (ms), for sidecar diag. */
+    val captureMs: Long = 0L,
 )
 
 /** Metering frame facts (beta.35): sensor exposure of the meter frame + RAW stats. */
@@ -749,6 +751,19 @@ class Camera2Controller(
             meteringFail = "zoom_discard"
         }
         // ---- Phase S (still) ----
+        return captureStillOnce(info, dev, ses, rdr, plan, meterFrame, focusSnap, torchSnap, zoomSnap,
+            meteringFail, meteringP999, meteringBiasPlan, file)
+    }
+
+    /** Single still submission (extracted from captureRaw Phase S, post-beta.85 local HDR):
+     *  builds metered-or-legacy still (+stillCompExtraSteps), awaits result+image, writes DNG. */
+    private suspend fun captureStillOnce(
+        info: LensInfo, dev: CameraDevice, ses: CameraCaptureSession, rdr: ImageReader,
+        plan: ManualPlan?, meterFrame: MeterFrame?, focusSnap: MeteringRectangle?,
+        torchSnap: Boolean, zoomSnap: Float, meteringFail0: String,
+        meteringP999: Float, meteringBiasPlan: Float, file: File,
+    ): RawCaptureOutcome {
+        var meteringFail = meteringFail0
         val resultDeferred = CompletableDeferred<CaptureResult?>()
         val imageDeferred = CompletableDeferred<android.media.Image?>()
         rdr.setOnImageAvailableListener({ reader ->
@@ -927,6 +942,78 @@ class Camera2Controller(
         } finally {
             runCatching { image.close() }
         }
+    }
+
+    /**
+     * HDR bracket (post-beta.85 local v2): meter ONCE (Phase M), then N stills
+     * at EV offsets reusing the plan (saves 2 metering captures vs looping
+     * captureRaw). Gains from RESULT exposure products vs the 0 EV frame.
+     * Zoom/token change mid-burst aborts remaining frames (failed outcomes).
+     */
+    suspend fun captureBrackets(files: List<File>, evOffsets: List<Float>): BracketCaptureOutcome {
+        val t0 = System.nanoTime()
+        fun failOutcome(reason: String) = BracketCaptureOutcome(
+            ok = false, ref = RawCaptureOutcome(false, meteringFail = reason),
+            gainEv = evOffsets, outcomes = emptyList(),
+            captureMs = (System.nanoTime() - t0) / 1_000_000,
+        )
+        val info = current ?: return failOutcome("no_session")
+        val dev = device ?: return failOutcome("no_session")
+        val ses = session ?: return failOutcome("no_session")
+        val rdr = reader ?: return failOutcome("no_session")
+        val zoomSnap = zoomRatio
+        val focusSnap = focusRect
+        val torchSnap = torchOn
+        val tokenSnap = openToken
+        val metered = runCatching { meterAndPlan(info, focusSnap) }
+            .getOrElse { e ->
+                Log.w("Camera2Controller", "raw bracket meter fail: exception:${e.javaClass.simpleName}", e)
+                MeterOutcome(null, null, "exception:${e.javaClass.simpleName}")
+            }
+        var plan: ManualPlan? = metered.plan
+        val meterFrame: MeterFrame? = metered.frame
+        var meteringFail = metered.fail
+        val meteringP999 = metered.p999
+        val meteringBiasPlan = metered.biasPlan
+        if (plan != null && (tokenSnap != openToken || zoomSnap != zoomRatio)) {
+            plan = null
+            meteringFail = "zoom_discard"
+        }
+        val refIdx = evOffsets.indexOf(0f).let { if (it < 0) 0 else it }
+        val outcomes = mutableListOf<RawCaptureOutcome>()
+        try {
+            for ((idx, ev) in evOffsets.withIndex()) {
+                if (idx >= files.size) break
+                if (tokenSnap != openToken || zoomSnap != zoomRatio) {
+                    outcomes += RawCaptureOutcome(
+                        false, meteringFail = "zoom_discard",
+                        meteringP999 = meteringP999, meteringBiasPlan = meteringBiasPlan,
+                    )
+                    continue
+                }
+                stillCompExtraSteps = compStepsForEv(ev)
+                outcomes += captureStillOnce(
+                    info, dev, ses, rdr, plan, meterFrame, focusSnap, torchSnap, zoomSnap,
+                    meteringFail, meteringP999, meteringBiasPlan, files[idx],
+                )
+            }
+        } finally {
+            stillCompExtraSteps = 0
+        }
+        val ref = outcomes.getOrNull(refIdx) ?: RawCaptureOutcome(false)
+        val refProd = ref.exposureProduct
+        val gains = evOffsets.mapIndexed { i, ev ->
+            val p = outcomes.getOrNull(i)?.exposureProduct ?: 0.0
+            if (p > 0 && refProd > 0) log2(p / refProd).toFloat() else ev
+        }
+        val firstOk = outcomes.firstOrNull { it.ok }
+        return BracketCaptureOutcome(
+            ok = ref.ok || firstOk != null,
+            ref = if (ref.ok) ref else (firstOk ?: ref),
+            gainEv = gains,
+            outcomes = outcomes,
+            captureMs = (System.nanoTime() - t0) / 1_000_000,
+        )
     }
 
     /**
