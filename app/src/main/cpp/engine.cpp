@@ -547,6 +547,79 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float calibE
   return c;
 }
 
+// Positive-path calibration for Scene-HDR placement: neutral ramp through the
+// pack's real positive chain (LUT-A -> film curves -> LUT-C -> B/W). Path P has
+// no paper/print factor, so this response replaces the negative print chain.
+// Anchors use the same target shapes as the negative calibrator (mid-tone 0.22
+// linear, highlight stops below the pack's own white), preventing both the
+// crushed shadows (47-71% near-black on 0093/0096) and extra highlight clipping.
+SceneHdrCalib buildPositiveSceneHdrCalib(const Pack& pack, float dirAmount) {
+  SceneHdrCalib c;
+  constexpr int N = 1024;
+  Image3 ramp(N, 1);
+  c.x.resize(N);
+  c.y.resize(N);
+  for (int i = 0; i < N; ++i) {
+    const double ls = -14.0 + 17.0 * (double)i / (double)(N - 1);
+    c.x[i] = ls;
+    const float v = (float)std::exp2(ls);
+    ramp.px[3 * i] = v;
+    ramp.px[3 * i + 1] = v;
+    ramp.px[3 * i + 2] = v;
+  }
+  for (float& v : ramp.px) v = std::log10(std::max(v, 1e-10f));
+  float loA[3] = {pack.f[0], pack.f[0], pack.f[0]};
+  float hiA[3] = {pack.f[1], pack.f[1], pack.f[1]};
+  sampleLut(ramp, pack.lutA, (int)pack.resA, loA, hiA);
+  if (pack.filmingFactor != 1.0f)
+    for (float& v : ramp.px) v *= pack.filmingFactor;
+  for (float& v : ramp.px) v = std::log10(std::max(v, 0.f) + 1e-10f);
+  if (pack.f[23] > 0.5f && dirAmount > 0.f) {
+    int nf = pack.nFilm();
+    float dmax[3] = {-1e30f, -1e30f, -1e30f};
+    for (int i = 0; i < nf; ++i)
+      for (int ch = 0; ch < 3; ++ch)
+        dmax[ch] = std::max(dmax[ch], pack.filmCurves[(size_t)i * 4 + 1 + ch]);
+    const std::vector<float> logF = ramp.px;
+    Image3 dFinal = ramp;
+    interpCurvesInPlace(dFinal, pack.filmCurves, nullptr, &pack.filmTab);
+    const float da = std::clamp(dirAmount, 0.f, 1.f);
+    for (int i = 0; i < N; ++i) {
+      const size_t j = (size_t)i * 3;
+      float sil[3] = {dmax[0] - dFinal.px[j], dmax[1] - dFinal.px[j + 1], dmax[2] - dFinal.px[j + 2]};
+      for (int m = 0; m < 3; ++m) {
+        float corr = 0.f;
+        for (int k = 0; k < 3; ++k) corr += sil[k] * (pack.f[14 + k * 3 + m] * da);
+        ramp.px[j + m] = logF[j + m] - corr;
+      }
+    }
+  }
+  interpCurvesInPlace(ramp, pack.filmCurves0, nullptr, &pack.film0Tab);
+  float loC[3] = {pack.f[2], pack.f[3], pack.f[4]};
+  float hiC[3] = {pack.f[5], pack.f[6], pack.f[7]};
+  sampleLut(ramp, pack.lutC, (int)pack.resBC, loC, hiC);
+  Mat3 pp2xyz = proPhotoToXyz();
+  const float wy0 = pp2xyz[1][0], wy1 = pp2xyz[1][1], wy2 = pp2xyz[1][2];
+  for (int i = 0; i < N; ++i) {
+    double Y = wy0 * ramp.px[3 * i] + wy1 * ramp.px[3 * i + 1] + wy2 * ramp.px[3 * i + 2];
+    if (pack.f[72] > 0.5f) Y = std::clamp(pack.f[73] * (float)Y + pack.f[74], 0.f, 1.f);
+    c.y[i] = Y;
+  }
+  c.s50 = std::exp2(c.sceneForY(0.22));
+  c.whiteY = c.y.back();
+  const double sWhite = std::exp2(c.sceneForY(c.whiteY * 0.999));
+  auto band = [&](double stops, double lo, double hi) {
+    return std::clamp(c.yAt(std::log2(sWhite) - stops), lo, hi);
+  };
+  const double y98 = band(1.25, 0.68, 0.82);
+  const double y995 = std::max(band(0.75, 0.76, 0.87), y98 + 0.02);
+  c.s98 = std::exp2(c.sceneForY(y98));
+  c.s995 = std::exp2(c.sceneForY(y995));
+  c.stail = std::exp2(c.sceneForY(c.whiteY));
+  c.ok = std::isfinite(c.s50) && std::isfinite(c.s98) && c.s50 > 0.0 && c.s98 > c.s50 && c.stail > c.s98;
+  return c;
+}
+
 // postScale (beta.34 fusion): the caller's filmScale (2^filmEv) is folded into
 // the placement apply loop with identical float rounding (intermediate float
 // store per channel, then float multiply), saving one full-image pass.
@@ -557,12 +630,15 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   // Retained provisionally after the five-DNG beta.90 regression: disabling
   // placement left the indoor/backlit scenes unusably dark (0093/0096). Its
   // calibration must include the complete runtime print chain; do not relax
-  // caps/pins again without a cross-scene regression.
+  // caps/pins again without a cross-scene regression. Path P slides use their
+  // own film->LUT-C calibration below; the negative path is unchanged.
   if (img.w < 8 || img.h < 8) return 1.0f;
   // ADJ-1: calib EV frozen at the DEFAULT_DEVELOP_EV baseline (0.0f), separate
   // from runtime filmEv (applied post-placement via filmScale in developFilm),
   // so re-develop rescue EV (+1/+2) actually moves p50 instead of being cancelled.
-  const SceneHdrCalib calib = buildSceneHdrCalib(pack, dirAmount, 0.0f, calibMul);
+  const SceneHdrCalib calib = pack.positive
+      ? buildPositiveSceneHdrCalib(pack, dirAmount)
+      : buildSceneHdrCalib(pack, dirAmount, 0.0f, calibMul);
   if (!calib.ok) return 1.0f;
   const size_t npix = (size_t)img.w * img.h;
   const int step = (int)std::max(1.0, std::ceil(std::sqrt((double)npix / 262144.0)));
@@ -900,13 +976,17 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
   const float filmScale = std::pow(2.f, prm.filmEv);
   float starWhiteScale = 1.0f;
   bool filmScaleApplied = false;
-  // Scene-HDR placement RESTORED (beta.58 S1, adapted from beta.41):
-  // negatives + Auto print exposure only (slides/manual/neutral untouched),
-  // after aeScale restore, before filmScale (fused into the apply loop).
-  if (!neutral && !digitalSim && !pack.positive && prm.autoPrintExposure) {
+  // Scene-HDR placement (beta.58 S1, adapted from beta.41):
+  // negatives AND positive slides with Auto print exposure ON; manual/neutral
+  // untouched. Runs after aeScale restore, before filmScale (fused). For Path N
+  // calibMul is the relative print factor; positive Path P uses filmCurves0/
+  // LUT-C calibration with no print factor (calibMul=1).
+  if (!neutral && !digitalSim && prm.autoPrintExposure) {
     const float pf0Cal = printFactorAt(pack, 0.f);
-    const float calibMul = (printFactorAt(pack, prm.sceneEv) / (pf0Cal > 0.f ? pf0Cal : 1.f)) *
-                           std::pow(2.f, prm.printExposureCompensationEv);
+    const float calibMul = pack.positive
+        ? 1.f
+        : (printFactorAt(pack, prm.sceneEv) / (pf0Cal > 0.f ? pf0Cal : 1.f)) *
+          std::pow(2.f, prm.printExposureCompensationEv);
     const auto tHdr0 = std::chrono::steady_clock::now();
     starWhiteScale = applySceneHdrBalance(img, pack, prm.dirAmount, filmScale, &filmScaleApplied, prm.sceneEv, calibMul);
     msHdr = msSince(tHdr0);
