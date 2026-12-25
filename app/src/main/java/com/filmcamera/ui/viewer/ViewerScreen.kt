@@ -475,7 +475,7 @@ fun ViewerScreen(
                 onReleased = releaseNeutral,
             )
             ViewerToolButton(
-                glyph = ToolbarGlyph.REDEVELOP, caption = stringResource(R.string.redevelop_as),
+                glyph = ToolbarGlyph.REDEVELOP, caption = stringResource(R.string.develop),
                 tint = Color.White, modifier = Modifier.weight(1f),
                 enabled = !showInfo,
             ) {

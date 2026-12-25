@@ -43,6 +43,7 @@
     <string name="back_action">Back</string>
     <string name="share">Share</string>
     <string name="delete">Delete</string>
+    <string name="develop">Develop</string>
     <string name="compare_hold">Tap to compare raw</string>
     <string name="redevelop_as">Re-develop</string>
     <string name="redevelop_unavailable">Original RAW not kept for this photo.</string>
