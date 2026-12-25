@@ -71,7 +71,6 @@ internal fun AppleSlider(
     bipolar: Boolean = false,
     reduceMotion: Boolean = false,
 ) {
-    val haptic = LocalHapticFeedback.current
     val view = LocalView.current
     // pointerInput(Unit) never relaunches: always read the latest value/callback,
     // or returning a slider to its initial value compares against the stale
