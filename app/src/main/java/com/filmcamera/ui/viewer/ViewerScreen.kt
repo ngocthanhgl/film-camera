@@ -975,7 +975,7 @@ private fun RedevelopSheet(
     var grainSize by remember {
         mutableStateOf(saved?.grainSize ?: when (effectiveMode) {
             EngineMode.DIGITAL_SIM -> simDefsInit.grainSize
-            EngineMode.SCANNER -> (selected.grainSizeDefault * 2.8f).coerceAtMost(3f)
+            EngineMode.SCANNER -> (selected.grainSizeDefault * 1.12f).coerceAtMost(3f)
             else -> selected.grainSizeDefault
         })
     }
@@ -1037,7 +1037,7 @@ private fun RedevelopSheet(
                 // bases with scanner grain/blur/bloom boosts (mirror worker sentinels).
                 halationScale = selected.halationScaleDefault
                 grainScale = (selected.grainScaleDefault * 2.0f).coerceAtMost(3f)
-                grainSize = (selected.grainSizeDefault * 2.8f).coerceAtMost(3f)
+                grainSize = (selected.grainSizeDefault * 1.12f).coerceAtMost(3f)
                 scatterScale = selected.scatterScaleDefault
                 printGamma = selected.printGammaDefault
                 printGammaR = 1f
