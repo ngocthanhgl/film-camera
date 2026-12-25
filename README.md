@@ -146,7 +146,7 @@ Film and paper names are plain descriptive labels. Their trademarks belong to th
 
 The film tables are baked offline from the [spektrafilm](https://github.com/andreavolpato/spektrafilm) reference, pinned at `3bb2c2d2801ff68b92019cf1dbcbb133d60832bc`. CI validates them against the reference with a ΔE gate before they are allowed into a build.
 
-Nothing about the look is hand-tuned per photo. It is film physics, factorized for a phone.
+The core film and paper responses are factorized film physics, validated pointwise against the pinned reference. Runtime exposure placement, grain/scan defaults and the scanner-mode finish are additional calibrated stages and are **not** covered by that bake-time ΔE gate. Real-film scans supplied during development are look references (unknown stock/process), not matched ground truth; exact reproduction of an unknown film and scanner is not claimed.
 
 ## Install
 
