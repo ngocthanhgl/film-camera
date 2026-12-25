@@ -29,7 +29,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import android.view.HapticFeedbackConstants
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -71,12 +72,14 @@ internal fun AppleSlider(
     reduceMotion: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
     // pointerInput(Unit) never relaunches: always read the latest value/callback,
     // or returning a slider to its initial value compares against the stale
     // first-composition value and never fires.
     val currentValue by rememberUpdatedState(value)
     val currentOnValue by rememberUpdatedState(onValue)
     var dragging by remember { mutableStateOf(false) }
+    var lastHapticValue by remember { mutableStateOf<Float?>(null) }
 
     val start = valueRange.start
     val end = valueRange.endInclusive
@@ -92,7 +95,10 @@ internal fun AppleSlider(
     fun emit(newValue: Float) {
         if (newValue != currentValue) {
             currentOnValue(newValue)
-            if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            if (hapticsOn && lastHapticValue != newValue) {
+                lastHapticValue = newValue
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
         }
     }
 
@@ -197,10 +203,8 @@ internal fun AppleSlider(
                     )
                 }
                 .pointerInput(Unit) {
-                    val radius = 14.dp.toPx()
                     detectTapGestures { offset ->
-                        val travelPx = (size.width.toFloat() - 2f * radius).coerceAtLeast(1f)
-                        applyFraction(((offset.x - radius) / travelPx).coerceIn(0f, 1f))
+                        applyFraction((offset.x / size.width.toFloat()).coerceIn(0f, 1f))
                     }
                 },
         )
