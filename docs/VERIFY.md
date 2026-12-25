@@ -345,3 +345,104 @@ This Termux host (aarch64) has Python3/git/clang but initially no JDK/Android SD
 Pure-Kotlin `domain/`+`engine/` code is compiled and tested on JVM here
 (`tools/run_core_tests.sh`). APK assembly requires a desktop or CI x86_64/arm64-linux
 host with Android SDK — scaffold is standard Gradle so it builds unchanged there.
+
+## Post-beta.90 audit fixes + verification (LOCAL, unpushed)
+Scope: corrective stack after beta.90 (`v1.0.11-beta.90` @ `a2771e4`, remote master
+still at beta.90; the commits below are local only). Every item is a separate commit;
+all evidence is from explicit native-harness renders on the five owner DNGs
+(FC_Gold200_0093–0095, FC_FujiC200_0096–0097) in `/data/data/com.termux/files/usr/tmp/opencode/beta90_diag/`.
+
+### Corrective commits (beta.90 stack rejected on measurement)
+- `15fd287` fix(modea): removed the uncalibrated post-print toe stretch and restored
+  reference shoulder bounds (beta.90 toe/gamma stack had crushed or yellowed scenes).
+- `8eb8893` fix(grain): restored grain size default 1.0 and 6 µm scanner blur after
+  beta.90 size-3/chroma-grain (7–11× chroma) and blur-0 regressions.
+- `81a980b` fix(print): restored reference print gamma 1.0 and veil 0.0003 (Mode B
+  default veil stays 0 via mode-aware sentinel).
+- `c5e3a82` fix(jni): Scanner mode 2 (Spektra Beta) is no longer clamped into Digital;
+  engine mode clamp 0..2 and physics packs selected for modes 0/2.
+- `e7da13f` test(regression): explicit native `film_harness`/`modeb_harness`, all-stock
+  `run_film_regression.py`, and flat-tile `film_regression_metrics.py`.
+- `a93bce7` docs: README states which stages are bake-gated vs runtime and that exact
+  matching to unknown real-film stocks/scanners is not guaranteed.
+
+### Positive-slide placement fix (`1d880c0`)
+Path P slides (Provia 100F, Velvia 100, Ektachrome 100, Kodachrome 64) had been
+excluded from Scene-HDR placement, leaving indoor/backlit scenes crushed. Added
+`buildPositiveSceneHdrCalib`: neutral ramp through the pack's real positive chain
+(LUT-A → filming factor → film curves/DIR → filmCurves0 → LUT-C → B/W Y) with the same
+mid-tone/highlight anchor shapes as the negative calibrator; negative path untouched.
+
+Measured before → after on the four slide stocks (near-black fraction <0.02; p50/p99
+encoded luminance; 20 renders, failures[]):
+- 0096 (backlit): near-black 47.6–70.6% → 0.3–3.5%; p50 0.004–0.024 → 0.241–0.282;
+  p99 0.949–0.988 → 0.855–0.869; near-white 0–4.1% → 0%.
+- 0093 (indoor high-ISO): near-black 52.7–67.4% → 0–1.6%; p50 0.004–0.018 →
+  0.170–0.227; p99 0.984–0.996 → 0.877–0.888; near-white 1.7–2.0% → 0%.
+- 0094/0095/0097: p50 0.273–0.356 → 0.472–0.502; p99 0.667–0.754 → 0.817–0.864;
+  near-white remains 0%.
+Cross-checks (sha256, pre-fix `film_harness_final` vs post-fix binary):
+- negative Mode A gold0094 `6777ec0e…` identical; C2000097 `ca5ab90a…` identical;
+- positive prototype (Provia 0093) `c2dc43f8…` identical;
+- Mode C negative gold0097 `5b6009bd…` identical;
+- Mode B positive Provia0096 `72dea372…` identical (Mode B path unaffected).
+Core tests ALL PASS and `-fsyntax-only` PASS.
+
+### Full matrices (current engine, `libturbojpeg` harness, 1000 px long edge)
+- Mode A (`--mode 0`, 18 physics stocks × 5 DNGs): baseline pre-fix full matrix
+  90/90 renders failures[] (`matrix_modea/`). Because `1d880c0` changes only
+  `pack.positive`, the 14 negative stocks (70 renders) keep the baseline outputs
+  (proved by the byte-identical harness checks above); all 4 positive stocks × 5 DNGs
+  were re-rendered after the fix: 20/20 renders failures[] (`posfinal_modea/`).
+  Final positive metrics are identical to the validated `posprobe` prototype
+  (all 20 p50/p99/near-black/near-white fields compare equal); 0093 all-18 visual
+  sheet `modea_final_0093_sheet.jpg` shows all four slides opened without clipping.
+- Mode B (`--mode 1`, 7 visible Digital packs × 5 DNGs): 35/35 renders,
+  failures[] (`matrix_modeb/`, contact sheet `modeb_35_sheet.jpg`). Routing verified;
+  non-Gold Digital stocks on 0093/0096 stay dark/low-key because Mode B placement is
+  opt-in OFF by default (T4). Toggle check (harness `autoPrint=1`): Provia0096 p50
+  0.063→0.095, near-white 0→6.0% (highlights pushed to near-clip); Velvia0093 p50
+  0.046→0.077. Default therefore deliberately unchanged; the sheet toggle is available
+  per photo. Post-fix Mode B output is byte-identical (`72dea372…`) for Provia0096.
+- Mode C (`--mode 2`, 18 physics stocks × 5 DNGs): baseline pre-fix full matrix
+  90/90 renders failures[] (`matrix_modec/`), but that binary had the same
+  positive-slide crush as Mode A (baseline positives 0096 near-black 45.4–68.2% /
+  0093 50.9–67.0%). Negative path unchanged by `1d880c0` (Gold0097 byte-identical
+  `5b6009bd…`); after the fix all 4 positive stocks × 5 DNGs were re-rendered:
+  20/20 renders failures[] (`posfinal_modec/`). Positive metrics move consistently
+  with the Mode A + scanner stage: Mode C − Mode A p50 +0.004..+0.021, p99
+  +0.039..+0.072 (negative baseline C − A mean p50 +0.0048, range 0..+0.0144;
+  mean p99 +0.0264, range +0.0092..+0.0392), near-white 0% and near-black ≤3.5% on
+  all 20 positive renders.
+- Documentation of the final verification is deliberately composed (baseline full
+  matrix + byte-identical negative invariants + post-fix 20-render positive sweeps)
+  rather than claiming a full 90-run final sweep; the interrupted partial final
+  folders are not used as evidence.
+
+### Display P3 ICC export fix (`f8b8681`, harness arg `9daed0b`)
+- `tools/make_display_p3_icc.py` generates deterministic ICC v2 matrix/TRC Display P3
+  (D50 PCS, Bradford-adapted P3 primaries, sRGB 1024-entry TRC) →
+  `app/src/main/assets/display_p3.icc` (6728 bytes).
+- `JpegIcc` pure-Kotlin injects APP2 `ICC_PROFILE` after leading APP0/APP1 and before
+  SOS (chunk splitting, idempotent); `MediaSaver.saveJpeg(gamut=...)` embeds it only
+  for pre-encoded P3 (`preEncoded && gamut==1`), after `ExifInterface.saveAttributes()`;
+  `DevelopWorker` passes `gamutInt`. sRGB output stays untagged.
+- Validation: Pillow/LittleCMS recognizes Display P3 matrix-shaper; sRGB→P3 patches:
+  (255,0,0)→(234,51,35), (0,255,0)→(117,251,76), (0,0,255)→(0,0,245), neutral
+  128→128. A real native P3 JPEG (Gold 0094, harness gamut=1) injected by the Kotlin
+  code has identical decoded pixels, 6728-byte ICC detected, and ICC→sRGB transform
+  changes pixels (mean 1.05 codes, p99 8, max 34).
+- Core tests ALL PASS including 7 new JpegIcc cases and the asset header check.
+- Not device-tested: local host has no Android SDK, so MediaStore/ExifInterface
+  rewrite path and the APK build remain CI/device verification items.
+
+### Remaining limits
+- Exact per-stock/per-scanner match to real film scans cannot be guaranteed without
+  known stock/scanner/process and registered RAW+scan pairs; the eight reference scans
+  are unknown-stock high-key vibes.
+- Mode C still omits toe morph and depth-aware bokeh (no depth map); scanner stage is
+  local flare/grain/blur/bloom only.
+- Mode B non-Gold default dark indoor/backlit look is the T4 placement-off design, not
+  a routing bug; opt-in toggle trades lift for highlight clipping as measured above.
+- Device feedback still needed for beta.91 candidate: actual Android MediaStore ICC
+  handling, HDR/OIS/DR100–400 captures, five-scene daytime tests in all modes.
