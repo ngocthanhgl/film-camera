@@ -661,15 +661,15 @@ float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float
   ky[6] = kx[6] + g;
   ky[7] = kx[7] + g;
   const double S98 = std::log2(calib.s98), S995 = std::log2(calib.s995), Stail = std::log2(calib.stail);
-  // S1 shoulder (beta.58, sim-validated): pin p98/p99.5 to 0.45 stops BELOW
-  // the calib anchors (never up to them), slope-cap ky9 <= ky8+0.15 (the
+  // S1 shoulder (beta.58, sim-validated; relaxed post-beta.89 loop): pin
+  // p98/p99.5 to 0.10 stops BELOW the calib anchors, slope-cap ky9 <= ky8+0.45 (the
   // sky-blob fix: p99.5 cannot run away from p98), caps ky75/ky90 at
   // S98-0.90/-0.75. Order before monotone fixups: ky90 cap (S98-0.75) sits
   // 0.30 below pin98 (S98-0.45), so no inversion is introduced.
-  const double pin98 = S98 - 0.45, pin995 = S995 - 0.45;
+  const double pin98 = S98 - 0.10, pin995 = S995 - 0.10;  // relaxed from -0.45 (post-beta.89 loop: measured highlights +0.02 p99 toward reference scans; sky-blob slope cap below retained at +0.45)
   ky[8] = std::min(kx[8] + g, pin98);
   ky[9] = std::min(kx[9] + g, pin995);
-  ky[9] = std::min(ky[9], ky[8] + 0.15);
+  ky[9] = std::min(ky[9], ky[8] + 0.45);
   ky[6] = std::min(ky[6], S98 - 0.90);
   ky[7] = std::min(ky[7], S98 - 0.75);
   for (int k = 1; k < 10; ++k) {
@@ -2044,6 +2044,22 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
           }
       });
     }
+  }
+  { // Scanner black stretch (post-beta.89 loop): refl' = refl^2/(refl+0.01) in
+    // linear print reflectance -- measured on own DNGs FC_Portra160_0088/
+    // FC_Gold200_0092: black floor p0.1 0.039->0.005 / 0.037->0.004 into the
+    // real-film reference range (0.000-0.017) with midtones ~unchanged.
+    const float toeC = 0.01f;
+    parallelBlocks(img.h, [&](int y0, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < img.w; ++x) {
+          const size_t i = ((size_t)y * img.w + x) * 3;
+          for (int c = 0; c < 3; ++c) {
+            float r = img.px[i + c];
+            img.px[i + c] = r * r / (r + toeC);
+          }
+        }
+    });
   }
   if (prm.engineMode == 2) {
     // Mode C scanner stage (test-newscan v2): LOCAL veiling flare like a

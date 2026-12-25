@@ -55,7 +55,7 @@ enum class Film(
      *  near-equal across stocks (already baked); per-film values were tried
      *  in beta.44 and reverted in beta.47 as unsourced. Field retained so the
      *  sheet/worker wiring stays uniform. */
-    val printGammaDefault: Float = 1f,
+    val printGammaDefault: Float = 1.15f,  // post-beta.89 loop: 1.0 -> 1.15 (own-DNG ablation: saturation C*>40 3.9%->7.0% / 4.9%->8.2% toward real-film reference range; greens yellowing +1.7/+2.4 b* accepted trade-off)
     /** In-emulsion scatter default. Universal 1.0 = reference scatter_amount
      *  (identical for every film in spektrafilm; per-film deviations tried in
      *  beta.44 were unsourced and reverted in beta.47). */
