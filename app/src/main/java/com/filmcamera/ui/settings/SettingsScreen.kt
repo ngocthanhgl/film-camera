@@ -202,9 +202,9 @@ fun SettingsScreen(onBack: () -> Unit, onGridChanged: (GridType) -> Unit = {}) {
                         context.startActivity(
                             Intent(
                                 Intent.ACTION_VIEW,
-                                // Latest incl. pre-releases (beta tags): /releases lists newest first;
-                                // /releases/latest would skip prereleases (all our tags are beta).
-                                Uri.parse("https://github.com/ngocthanhgl/film-camera/releases"),
+                                // Latest stable only: GitHub /releases/latest skips pre-releases,
+                                // so beta builds stay hidden from normal users.
+                                Uri.parse("https://github.com/ngocthanhgl/film-camera/releases/latest"),
                             )
                         )
                     }

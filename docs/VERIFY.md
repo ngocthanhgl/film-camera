@@ -457,3 +457,7 @@ Core tests ALL PASS and `-fsyntax-only` PASS.
   stroke geometry with no centre dot; no camera/behavior code touched. Full
   Android/Compose compile and device check happen in CI/on-device for 1.2.00 (no local
   Android SDK).
+- Post-1.2.00 (local commit, next release): Settings → "Check for updates" now opens
+  `https://github.com/ngocthanhgl/film-camera/releases/latest` instead of the full
+  `/releases` page, so normal users only see the latest stable release and not
+  prereleases/betas. GitHub `/releases/latest` skips prereleases by design.
