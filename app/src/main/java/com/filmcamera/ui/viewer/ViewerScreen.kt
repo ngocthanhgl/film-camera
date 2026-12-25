@@ -451,7 +451,7 @@ fun ViewerScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = bottomSystemInset() + 12.dp)
-                .glass(RoundedCornerShape(24.dp))
+                .glass(RoundedCornerShape(50))
                 .height(68.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
