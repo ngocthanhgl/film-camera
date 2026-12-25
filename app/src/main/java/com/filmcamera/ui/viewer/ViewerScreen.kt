@@ -1199,31 +1199,33 @@ private fun RedevelopSheet(
                         )
                     }
                     // beta.83: cross-mode re-develop toggle (same DNG, either engine)
-                    IosSegmented(
-                        options = listOf("Spektra", "Digital", "Spektra Beta"),
-                        selected = when (effectiveMode) {
-                            EngineMode.DIGITAL_SIM -> 1
-                            EngineMode.SCANNER -> 2
-                            else -> 0
-                        },
-                        accent = accent,
-                        reduceMotion = reduceMotion,
-                        description = "Engine mode",
-                    ) { idx ->
-                        val target = when (idx) {
-                            1 -> EngineMode.DIGITAL_SIM
-                            2 -> EngineMode.SCANNER
-                            else -> EngineMode.SPEKTRAFILM
-                        }
-                        if (target != effectiveMode) {
-                            effectiveMode = target
-                            // Scanner shares the Physics film list/packs: same stock.
-                            if (target == EngineMode.DIGITAL_SIM) {
-                                selected = selected.counterpartForMode(true)
-                            } else if (target == EngineMode.SPEKTRAFILM && selected.simOnly) {
-                                selected = selected.counterpartForMode(false)
+                    Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+                        IosSegmented(
+                            options = listOf("Spektra", "Digital", "Spektra Beta"),
+                            selected = when (effectiveMode) {
+                                EngineMode.DIGITAL_SIM -> 1
+                                EngineMode.SCANNER -> 2
+                                else -> 0
+                            },
+                            accent = accent,
+                            reduceMotion = reduceMotion,
+                            description = "Engine mode",
+                        ) { idx ->
+                            val target = when (idx) {
+                                1 -> EngineMode.DIGITAL_SIM
+                                2 -> EngineMode.SCANNER
+                                else -> EngineMode.SPEKTRAFILM
                             }
-                            paperIndex = 0
+                            if (target != effectiveMode) {
+                                effectiveMode = target
+                                // Scanner shares the Physics film list/packs: same stock.
+                                if (target == EngineMode.DIGITAL_SIM) {
+                                    selected = selected.counterpartForMode(true)
+                                } else if (target == EngineMode.SPEKTRAFILM && selected.simOnly) {
+                                    selected = selected.counterpartForMode(false)
+                                }
+                                paperIndex = 0
+                            }
                         }
                     }
                     Text(
