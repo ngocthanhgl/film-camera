@@ -464,7 +464,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             val grainSizeEff = if (grainSize < 0f) {
                 when {
                     simModeEff -> com.filmcamera.domain.DigitalSimDefaults.forFilm(film).grainSize
-                    engineMode == 2 -> (film.grainSizeDefault * 1.12f).coerceAtMost(3f) // absolute ~2.8 preserved after field 1.0->2.5
+                    engineMode == 2 -> (film.grainSizeDefault * 0.93f).coerceAtMost(3f) // absolute ~2.8 preserved after field 1.0->2.5->3.0
                     else -> film.grainSizeDefault
                 }
             } else grainSize
