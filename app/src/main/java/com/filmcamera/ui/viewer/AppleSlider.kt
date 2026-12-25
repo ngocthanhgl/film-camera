@@ -117,8 +117,6 @@ internal fun AppleSlider(
         label = "appleSliderFraction",
     )
 
-    val thumbDiameter = 28.dp
-    val thumbRadius = thumbDiameter / 2
     val trackHeight = 4.dp
     val unfilled = Color(0xFF48484A)
 
@@ -135,10 +133,10 @@ internal fun AppleSlider(
                 )
             },
     ) {
-        // Thumb centre travel: [thumbRadius, maxWidth - thumbRadius]. At the
-        // extremes the thumb is flush with the track edges, never outside.
-        val travel = (maxWidth - thumbDiameter).coerceAtLeast(0.dp)
-        val thumbCenterX: Dp = thumbRadius + travel * fraction
+        // Value position along the full track (no thumb inset now that the
+        // thumb circle is gone): at min the fill starts at the left edge, at
+        // max it reaches the right edge.
+        val thumbCenterX: Dp = maxWidth * fraction
 
         // Unfilled track (muted tertiary fill), full content width.
         Box(
@@ -176,26 +174,14 @@ internal fun AppleSlider(
                     .background(Color.White.copy(alpha = 0.55f), RoundedCornerShape(50)),
             )
         }
-        // Thumb: 28dp white circle, soft subtle shadow, hairline edge. No
-        // scale-up while dragging so it always stays inside the content margins.
-        Box(
-            Modifier.align(Alignment.CenterStart)
-                .offset(x = thumbCenterX - thumbRadius)
-                .size(thumbDiameter)
-                .shadow(4.dp, CircleShape, clip = false)
-                .background(Color.White, CircleShape)
-                .border(0.5.dp, Color.Black.copy(alpha = 0.08f), CircleShape),
-        )
-        // Gesture surface: the finger sits under the thumb centre, so the usable
-        // gesture range is the same [thumbRadius, width - thumbRadius] travel
-        // (taps near the edges clamp to min/max).
+        // Gesture surface: the finger sits under the value position, so the usable
+        // gesture range is the full track width (taps near the edges clamp to
+        // min/max).
         Box(
             Modifier.matchParentSize()
                 .pointerInput(Unit) {
-                    val radius = 14.dp.toPx()
                     fun fractionForX(x: Float): Float {
-                        val travelPx = (size.width.toFloat() - 2f * radius).coerceAtLeast(1f)
-                        return ((x - radius) / travelPx).coerceIn(0f, 1f)
+                        return (x / size.width.toFloat()).coerceIn(0f, 1f)
                     }
                     detectHorizontalDragGestures(
                         onDragStart = {
