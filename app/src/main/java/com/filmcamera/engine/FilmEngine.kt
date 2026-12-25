@@ -82,7 +82,7 @@ data class EngineParams(
     /** Camera lens blur sigma in µm (0 = off). */
     val lensBlurUm: Float = 0f,
     /** Scanner lens blur sigma in µm (0 = off). */
-    val scannerBlurUm: Float = 6f,
+    val scannerBlurUm: Float = 0f,
     /** Veiling glare: constant neutral linear veil added after the print B/W correction (Path N only; 0 = off, default 0.1% lifts blacks like a real scan). */
     val viewGlare: Float = DEFAULT_VIEW_GLARE,
     /** Paper preflash exposure (linear, relative mid-grey ≈1; 0 = off; Path N). */

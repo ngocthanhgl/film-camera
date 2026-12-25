@@ -85,7 +85,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val printGammaG = inputData.getFloat(KEY_PRINT_GAMMA_G, 1f)
         val printGammaB = inputData.getFloat(KEY_PRINT_GAMMA_B, 1f)
         val lensBlurUm = inputData.getFloat(KEY_LENS_BLUR, 0f)
-        val scannerBlurUm = inputData.getFloat(KEY_SCANNER_BLUR, 6f)
+        val scannerBlurUm = inputData.getFloat(KEY_SCANNER_BLUR, 0f)
         val viewGlare = inputData.getFloat(KEY_VIEW_GLARE, DEFAULT_VIEW_GLARE)
         val preflashExposure = inputData.getFloat(KEY_PREFLASH, 0f)
         val preflashM = inputData.getFloat(KEY_PREFLASH_M, 0f)
@@ -468,8 +468,8 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                     else -> film.grainSizeDefault
                 }
             } else grainSize
-            // Scanner blur sentinel (beta.61): -1 = mode default (A: 6um film-scan, B: 0 digital-sharp, C: 10um scanner MTF).
-            val scannerBlurEff = if (scannerBlurUm < 0f) (if (simModeEff) 0f else if (engineMode == 2) 6f else 6f) else scannerBlurUm
+            // Scanner blur sentinel: -1 = mode default (A: 0 reference lens_blur, B: 0 digital-sharp, C: 6um scanner MTF).
+            val scannerBlurEff = if (scannerBlurUm < 0f) (if (simModeEff) 0f else if (engineMode == 2) 6f else 0f) else scannerBlurUm
             // Bloom sentinel (test-newscan): -1 = mode default (C: 0.8 scanner bloom, else 0). Explicit passes through.
             val bloomScaleEff = if (bloomScale >= 0f) bloomScale else if (engineMode == 2) 0.8f else 0f
             val scatterScaleEff = if (scatterScale < 0f) film.scatterScaleDefault else scatterScale

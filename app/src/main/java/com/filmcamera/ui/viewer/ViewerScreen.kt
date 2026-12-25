@@ -992,7 +992,7 @@ private fun RedevelopSheet(
         mutableStateOf(saved?.scannerBlurUm ?: when (effectiveMode) {
             EngineMode.DIGITAL_SIM -> 0f
             EngineMode.SCANNER -> 6f
-            else -> 6f
+            else -> 0f
         })
     }
     var viewGlare by remember { mutableStateOf(engPick(saved?.viewGlare, if (effectiveMode == EngineMode.DIGITAL_SIM) 0f else DEFAULT_VIEW_GLARE)) }
@@ -1057,9 +1057,11 @@ private fun RedevelopSheet(
                 printGammaG = 1f
                 printGammaB = 1f
                 // Mode-differentiated resets (post-beta.87 audit fix #1):
-                // without these, switching Scanner->Spektra kept bloom 0.8,
-                // and Digital->Spektra kept scannerBlur 0 / veil 0.
-                scannerBlurUm = 6f
+                // without these, switching Scanner->Spektra kept bloom 0.8.
+                // Scanner blur Spektra default 0 (reference lens_blur=0;
+                // owner pick after ablation on FC_Portra160_0088: 6um was
+                // suppressing grain bands 40-50% vs reference ranges).
+                scannerBlurUm = 0f
                 viewGlare = DEFAULT_VIEW_GLARE
                 bloomScale = 0f
             }
