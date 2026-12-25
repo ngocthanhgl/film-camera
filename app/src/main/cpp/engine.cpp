@@ -554,6 +554,16 @@ SceneHdrCalib buildSceneHdrCalib(const Pack& pack, float dirAmount, float calibE
 // early-return paths, where the caller applies filmScale itself as before).
 float applySceneHdrBalance(Image3& img, const Pack& pack, float dirAmount, float postScale = 1.f, bool* appliedPost = nullptr, float sceneEv = 0.f, float calibMul = 1.f) {
   if (appliedPost) *appliedPost = false;
+  // Placement DISABLED (post-beta.88, owner decision after ablation): the
+  // per-image quantile placement lifted every frame whose median sat below
+  // the pack anchor -- sunlit foliage rendered washed/pale with print hue
+  // pushed into the paper shoulder (owner shots 0084-0087, beta.88). Capture
+  // metering (grey-card calibrated) + the relative print factor in SegC now
+  // carry exposure; filmScale is consumed by the caller's fallback path
+  // (appliedPost stays false). Function retained intact below for possible
+  // restoration. Ablation (Raw1/Raw3/Raw5): placement-off p50 0.444/0.081/0.288
+  // vs cap0.5 0.444/0.108/0.386 vs cap2.6 0.444/0.382/0.499, neutral meanRGB.
+  return 1.0f;
   if (img.w < 8 || img.h < 8) return 1.0f;
   // ADJ-1: calib EV frozen at the DEFAULT_DEVELOP_EV baseline (0.0f), separate
   // from runtime filmEv (applied post-placement via filmScale in developFilm),
