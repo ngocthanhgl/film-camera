@@ -6,8 +6,10 @@ import com.filmcamera.domain.Exposure
 import com.filmcamera.domain.Film
 import com.filmcamera.domain.FilmPath
 import com.filmcamera.domain.FrameFit
+import com.filmcamera.domain.JpegIcc
 import com.filmcamera.domain.Stage
 import com.filmcamera.domain.stageLabel
+import java.io.ByteArrayOutputStream
 import kotlin.math.abs
 import kotlin.system.exitProcess
 
@@ -186,6 +188,80 @@ fun main() {
     check("metering ladder 0120 neg", approx(Exposure.meteringBiasEv(0.2253f, 0.2118f, Exposure.RAW_METER_TARGET_NEG), 1.97f, 0.02f))
     check("metering ladder saturated p98", approx(Exposure.meteringBiasEv(1.0f, 0.94f, Exposure.RAW_METER_TARGET_NEG), -0.60f, 0.02f))
     check("metering ladder hard slide", approx(Exposure.meteringBiasEv(1.0f, 1.0f, Exposure.RAW_METER_TARGET_SLIDE), -1.83f, 0.02f))
+
+    // --- Display P3 JPEG ICC embedding (APP2 ICC_PROFILE) ---
+    fun jpegSeg(marker: Int, payload: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write(0xFF); out.write(marker)
+        val len = payload.size + 2
+        out.write((len ushr 8) and 0xFF); out.write(len and 0xFF)
+        out.write(payload)
+        return out.toByteArray()
+    }
+    val soi = byteArrayOf(0xFF.toByte(), 0xD8.toByte())
+    val eoi = byteArrayOf(0xFF.toByte(), 0xD9.toByte())
+    val app0 = jpegSeg(0xE0, "JFIF\u0000".toByteArray())
+    val app1 = jpegSeg(0xE1, "Exif\u0000\u0000".toByteArray())
+    val dqt = jpegSeg(0xDB, byteArrayOf(1, 2, 3, 4))
+    val sos = jpegSeg(0xDA, byteArrayOf(1, 2, 3, 4, 5, 6))
+    val fakeJpeg = soi + app0 + app1 + dqt + sos + byteArrayOf(0x12, 0x34) + eoi
+    val icc = ByteArray(64) { it.toByte() }
+    val insertAt = soi.size + app0.size + app1.size
+    val sig = byteArrayOf(0x49, 0x43, 0x43, 0x5F, 0x50, 0x52, 0x4F, 0x46, 0x49, 0x4C, 0x45, 0x00)
+    val tagged = JpegIcc.inject(fakeJpeg, icc)
+    check("JpegIcc keeps leading APP0/APP1 before ICC", tagged.copyOfRange(0, insertAt).contentEquals(fakeJpeg.copyOfRange(0, insertAt)))
+    check("JpegIcc inserts valid APP2 ICC segment", run {
+        val off = insertAt
+        val len = ((tagged[off + 2].toInt() and 0xFF) shl 8) or (tagged[off + 3].toInt() and 0xFF)
+        (tagged[off].toInt() and 0xFF) == 0xFF && (tagged[off + 1].toInt() and 0xFF) == 0xE2 &&
+            len == 2 + 12 + 2 + icc.size &&
+            tagged.copyOfRange(off + 4, off + 16).contentEquals(sig) &&
+            tagged[off + 16].toInt() == 1 && tagged[off + 17].toInt() == 1 &&
+            tagged.copyOfRange(off + 18, off + 18 + icc.size).contentEquals(icc) &&
+            tagged.copyOfRange(off + 18 + icc.size, tagged.size).contentEquals(fakeJpeg.copyOfRange(insertAt, fakeJpeg.size))
+    })
+    check("JpegIcc idempotent on already tagged JPEG", run {
+        val again = JpegIcc.inject(tagged, icc)
+        again === tagged && again.contentEquals(tagged)
+    })
+    check("JpegIcc ignores non-ICC APP2 and still inserts", run {
+        val otherApp2 = jpegSeg(0xE2, "not-an-icc".toByteArray())
+        val jpeg2 = soi + app0 + app1 + otherApp2 + dqt + sos + eoi
+        val tagged2 = JpegIcc.inject(jpeg2, icc)
+        val at = soi.size + app0.size + app1.size
+        tagged2.copyOfRange(at + 4, at + 16).contentEquals(sig) &&
+            tagged2.copyOfRange(at + 18, at + 18 + icc.size).contentEquals(icc) &&
+            tagged2.copyOfRange(at + 18 + icc.size, tagged2.size).contentEquals(jpeg2.copyOfRange(at, jpeg2.size))
+    })
+    check("JpegIcc splits ICC larger than one APP2 segment", run {
+        val big = ByteArray(JpegIcc.MAX_CHUNK + 100) { (it * 7).toByte() }
+        val out = JpegIcc.inject(fakeJpeg, big)
+        val firstLen = ((out[insertAt + 2].toInt() and 0xFF) shl 8) or (out[insertAt + 3].toInt() and 0xFF)
+        val secondOff = insertAt + 2 + firstLen
+        val secondLen = ((out[secondOff + 2].toInt() and 0xFF) shl 8) or (out[secondOff + 3].toInt() and 0xFF)
+        val combined = out.copyOfRange(insertAt + 18, insertAt + 18 + JpegIcc.MAX_CHUNK) +
+            out.copyOfRange(secondOff + 18, secondOff + 18 + 100)
+        firstLen == 65535 && secondLen == 116 &&
+            out[insertAt + 16].toInt() == 1 && out[insertAt + 17].toInt() == 2 &&
+            out[secondOff + 16].toInt() == 2 && out[secondOff + 17].toInt() == 2 &&
+            combined.contentEquals(big)
+    })
+    check("JpegIcc rejects non-JPEG and empty ICC", runCatching { JpegIcc.inject(byteArrayOf(1, 2, 3, 4), icc) }.isFailure &&
+        runCatching { JpegIcc.inject(fakeJpeg, ByteArray(0)) }.isFailure)
+    check("display P3 ICC asset is a sane ICC v2 display profile and embeds", run {
+        val asset = java.io.File("app/src/main/assets/display_p3.icc").readBytes()
+        val declared = ((asset[0].toInt() and 0xFF) shl 24) or ((asset[1].toInt() and 0xFF) shl 16) or
+            ((asset[2].toInt() and 0xFF) shl 8) or (asset[3].toInt() and 0xFF)
+        val headerOk = asset.size > 132 && declared == asset.size &&
+            asset[36].toInt() == 'a'.code && asset[37].toInt() == 'c'.code &&
+            asset[38].toInt() == 's'.code && asset[39].toInt() == 'p'.code &&
+            asset[16].toInt() == 'R'.code && asset[17].toInt() == 'G'.code &&
+            asset[18].toInt() == 'B'.code && asset[19].toInt() == ' '.code &&
+            asset[8].toInt() == 0x02 && asset[12].toInt() == 'm'.code
+        val out = JpegIcc.inject(fakeJpeg, asset)
+        val embedded = out.copyOfRange(insertAt + 18, insertAt + 18 + asset.size)
+        headerOk && embedded.contentEquals(asset)
+    })
 
     println(if (failures == 0) "\nALL PASS" else "\n$failures FAILURES")
     exitProcess(if (failures == 0) 0 else 1)

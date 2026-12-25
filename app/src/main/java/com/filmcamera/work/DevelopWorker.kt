@@ -312,6 +312,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                         replaceUri = if (isRedevelop && targetUri != null) Uri.parse(targetUri) else null,
                         preEncoded = true,  // native engine writes final encoded JPEG; neutral compare never reaches here
                         modeLabel = engineMode.displayLabel(),
+                        gamut = gamutInt,
                     )
                 }
                 Prefs.init(applicationContext)

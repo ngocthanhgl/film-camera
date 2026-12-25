@@ -197,6 +197,10 @@ object MediaSaver {
         // Engine mode label (Spektra/Digital/Spektra Beta) appended as EXIF
         // description segment 4 for the Roll badge; null = omit (legacy).
         modeLabel: String? = null,
+        // Output gamut of the native JPEG (0 = sRGB, 1 = Display P3). When a
+        // pre-encoded Display P3 JPEG is saved, embed the asset ICC profile as
+        // APP2 so viewers interpret the P3 pixels correctly; sRGB stays untagged.
+        gamut: Int = 0,
     ): Uri {
         // Encode + tag in a real temp file, THEN copy into MediaStore. The previous
         // implementation tagged the JPEG through a ContentResolver "rw" file descriptor
@@ -254,6 +258,16 @@ object MediaSaver {
             val evNum = kotlin.math.round(evCompensationEv * 100f).toInt()
             exif.setAttribute("ExposureBiasValue", "$evNum/100")
             exif.saveAttributes()
+
+            // Display P3 output: ExifInterface does not carry the ICC profile, so
+            // inject APP2 ICC_PROFILE after EXIF is written. Only final native
+            // JPEGs in P3 get a profile; sRGB output intentionally stays untagged.
+            if (preEncoded && gamut == 1) {
+                val original = staged.readBytes()
+                val icc = context.assets.open("display_p3.icc").use { it.readBytes() }
+                val tagged = com.filmcamera.domain.JpegIcc.inject(original, icc)
+                if (tagged !== original) staged.writeBytes(tagged)
+            }
 
             // In-place re-develop: overwrite the current photo's bytes through its
             // existing MediaStore row (same URI, same DATE_ADDED -> no duplicate in
