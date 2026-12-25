@@ -64,7 +64,7 @@ Film Camera takes the opposite approach: it starts from the RAW sensor data and 
 - **Eighteen film stocks:** negatives developed onto print paper (colour negatives onto RA-4 paper; movie negatives onto Kodak Vision 2383 print film) and positive (slide) scans, simulated from measured film curves (see the table below).
 - **RAW-first pipeline:** every shot starts as a full-sensor DNG. Keep it (Settings → Keep RAW) to re-develop the same frame on another stock later.
 - **Real exposure compensation:** the EV chip (±2.0 EV, ⅓-stop steps) drives the camera's own AE compensation, with haptic ticks and double-tap reset.
-- **Tap to focus:** a corner-bracket reticle sets focus and metering at the tap point. Pinch to zoom.
+- **Tap to focus:** a slim square outline reticle sets focus and metering at the tap point. Pinch to zoom.
 - **Phone-native interface:** an immersive full-bleed viewfinder, iOS-style glass controls, and grid overlays (thirds, golden ratio, 4×4, crosshair). The film roll has a paged viewer, pinch and double-tap zoom, hold-to-compare against the neutral RAW render, and re-develop.
 
 <p align="center">

@@ -1124,7 +1124,7 @@ private fun EvChip(
     }
 }
 
-/** Focus reticle — rounded corner brackets centred exactly on the tap point (iOS-style yellow when focused). */
+/** Focus reticle — slim square outline centred exactly on the tap point (iOS-style yellow when focused, no centre dot). */
 @Composable
 private fun FocusReticle(xFraction: Float, yFraction: Float, focused: Boolean, failed: Boolean) {
     val color = when {
@@ -1136,45 +1136,22 @@ private fun FocusReticle(xFraction: Float, yFraction: Float, focused: Boolean, f
         val density = LocalDensity.current
         val cx = with(density) { (xFraction * maxWidth.toPx()) }
         val cy = with(density) { (yFraction * maxHeight.toPx()) }
-        val boxPx = with(density) { 72.dp.toPx() }
+        val boxPx = with(density) { 64.dp.toPx() }
         Canvas(
             modifier = Modifier
                 .absoluteOffset(
                     x = with(density) { (cx - boxPx / 2).toDp() },
                     y = with(density) { (cy - boxPx / 2).toDp() },
                 )
-                .size(72.dp),
+                .size(64.dp),
         ) {
-            val sw = 2.5.dp.toPx()
-            val arm = 19.dp.toPx() // corner arm length along each edge
-            val r = 11.dp.toPx() // corner radius (beta.83: rounded brackets, owner pick A)
-            val w = size.width; val h = size.height
-            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            // One continuous path per corner (arm -> arc -> arm): no joins to mismatch.
-            val paths = listOf(
-                androidx.compose.ui.graphics.Path().apply {
-                    moveTo(arm, 0f); lineTo(r, 0f)
-                    arcTo(androidx.compose.ui.geometry.Rect(0f, 0f, 2 * r, 2 * r), -90f, -90f, false)
-                    lineTo(0f, arm)
-                },
-                androidx.compose.ui.graphics.Path().apply {
-                    moveTo(w - arm, 0f); lineTo(w - r, 0f)
-                    arcTo(androidx.compose.ui.geometry.Rect(w - 2 * r, 0f, 2 * r, 2 * r), -90f, 90f, false)
-                    lineTo(w, arm)
-                },
-                androidx.compose.ui.graphics.Path().apply {
-                    moveTo(w, h - arm); lineTo(w, h - r)
-                    arcTo(androidx.compose.ui.geometry.Rect(w - 2 * r, h - 2 * r, 2 * r, 2 * r), 0f, 90f, false)
-                    lineTo(w - arm, h)
-                },
-                androidx.compose.ui.graphics.Path().apply {
-                    moveTo(0f, h - arm); lineTo(0f, h - r)
-                    arcTo(androidx.compose.ui.geometry.Rect(0f, h - 2 * r, 2 * r, 2 * r), 90f, 90f, false)
-                    lineTo(arm, h)
-                },
+            val sw = 1.5.dp.toPx()
+            drawRect(
+                color = color,
+                topLeft = Offset(sw / 2, sw / 2),
+                size = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw),
+                style = Stroke(width = sw),
             )
-            paths.forEach { drawPath(it, color, style = stroke) }
-            drawCircle(color, radius = 2.dp.toPx(), center = Offset(w / 2, h / 2))
         }
     }
 }

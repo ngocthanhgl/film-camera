@@ -446,3 +446,14 @@ Core tests ALL PASS and `-fsyntax-only` PASS.
   a routing bug; opt-in toggle trades lift for highlight clipping as measured above.
 - Device feedback still needed for beta.91 candidate: actual Android MediaStore ICC
   handling, HDR/OIS/DR100–400 captures, five-scene daytime tests in all modes.
+
+## 1.2.00 (stable, focus reticle)
+
+- Focus reticle shape changed (owner request): rounded 72dp corner-bracket reticle with
+  centre dot replaced by a slim 64dp square outline (1.5dp stroke, square corners, no
+  centre dot) in `CameraScreen.kt` `FocusReticle`. Tap position and colour states
+  unchanged (white searching / iOS yellow focused / red failed); box size 72dp → 64dp.
+- Local verification: static 3x-density PIL mockup confirms the 64dp square / 1.5dp
+  stroke geometry with no centre dot; no camera/behavior code touched. Full
+  Android/Compose compile and device check happen in CI/on-device for 1.2.00 (no local
+  Android SDK).
