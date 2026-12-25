@@ -214,9 +214,9 @@ fun SettingsScreen(onBack: () -> Unit, onGridChanged: (GridType) -> Unit = {}) {
                 if (showLicenses) {
                     Text(
                         stringResource(R.string.licenses_text),
-                        color = Color.White.copy(alpha = 0.55f),
-                        style = FilmTokens.CaptionStyle,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        color = Color.White.copy(alpha = 0.72f),
+                        style = FilmTokens.CaptionStyle.copy(lineHeight = 20.sp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                     )
                 }
             }

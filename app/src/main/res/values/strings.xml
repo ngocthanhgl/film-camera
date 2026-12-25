@@ -64,7 +64,22 @@
     <string name="preview_section">Preview</string>
     <string name="about_section">About</string>
     <string name="version_format">Version %1$s</string>
-    <string name="licenses_text">Film modeling powered by spektrafilm (GPLv3 code; profiles/data CC BY-SA 4.0 with attribution — see docs/adr/0001 in the source repository). This app is GPLv3. AndroidX / Jetpack Compose / CameraX (Apache-2.0). Kotlin (Apache-2.0). libjpeg-turbo (BSD-style/Zlib/IJG, vendored in third_party). Icons: Lucide (ISC License, https://lucide.dev). Kodak, Portra, Gold and Fujifilm are trademarks of their owners; film names are used as plain descriptive labels only.</string>
+    <string name="licenses_text">Film Camera is licensed under the GNU General Public License v3.0 (see LICENSE).
+
+Third-party code and data:
+• spektrafilm — GPL v3 (code), CC BY-SA 4.0 (profiles/data), with attribution.
+• bastibe LUTs (Digital Sim) — GPL-3.0.
+• t3mujinpack HaldCLUTs — MIT (Copyright (c) 2017 Joao Almeida).
+• PoLUT Kodak Gold 200 cascade LUT — GPL-3.0.
+• Halation model follows koellmann/film-lab — MIT, with coefficients recalibrated from published data.
+• AndroidX / Jetpack Compose / CameraX — Apache License 2.0.
+• Kotlin — Apache License 2.0.
+• libjpeg-turbo — IJG + Modified (3-clause) BSD.
+• Lucide icons — ISC License (https://lucide.dev).
+
+Kodak, Portra, Gold, Fujifilm and other film names are trademarks of their owners; used as plain descriptive labels only.
+
+Source: https://github.com/ngocthanhgl/film-camera</string>
 
     <!-- Film info sheets (S2, owner copy §11.4) -->
     <string name="film_portra_desc">Natural skin, soft contrast, gentle colour, very little glow.</string>
