@@ -2042,28 +2042,58 @@ int developFilm(const std::string& dngPath, const std::string& outPath,
     }
   }
   if (prm.engineMode == 2) {
-    // Mode C scanner stage (test-newscan): veiling flare like a film
-    // scanner -- refl_c = refl_c*(1-f) + f*frameMean_c (per-channel means,
-    // sampled). f=0.035 starting calibration from C41 sample shadow
-    // percentiles (see docs/VERIFY.md). Print reflectance domain, before
-    // scanner blur/unsharp below. Mode A/B paths untouched.
-    const float flare = 0.035f;
-    double acc[3] = {0.0, 0.0, 0.0};
-    long cnt = 0;
-    for (size_t i = 0; i + 2 < img.px.size(); i += 3 * 16) {
-      acc[0] += img.px[i]; acc[1] += img.px[i + 1]; acc[2] += img.px[i + 2];
-      cnt++;
-    }
-    if (cnt > 0) {
-      const float meanC[3] = {(float)(acc[0] / cnt), (float)(acc[1] / cnt), (float)(acc[2] / cnt)};
+    // Mode C scanner stage (test-newscan v2): LOCAL veiling flare like a
+    // film scanner -- refl_c = refl_c*(1-f) + f*localMean_c, localMean =
+    // gaussian(quarter-res) blur of the print at sigma 0.8% of long edge.
+    // v1 global frame-mean flare faded all shadows to grey (owner
+    // feedback; Raw1 p1 0.131 vs C41 sample range max 0.081); local flare
+    // lifts only shadows near brights -- deep shadows far from light keep
+    // depth. f=0.04. Print reflectance domain, before scanner blur below.
+    const float flare = 0.04f;
+    const float flareSigPx = 0.008f * (float)std::max(img.w, img.h);
+    if (img.w >= 64 && img.h >= 64 && flareSigPx > 0.2f) {
+      const int sw = (img.w + 3) / 4, sh = (img.h + 3) / 4;
+      Image3 smallF(sw, sh), blurF(sw, sh);
+      parallelBlocks(sh, [&](int y0, int y1) {
+        for (int sy = y0; sy < y1; ++sy) {
+          const int by0 = sy * 4, by1 = std::min(img.h, by0 + 4);
+          for (int sx = 0; sx < sw; ++sx) {
+            const int bx0 = sx * 4, bx1 = std::min(img.w, bx0 + 4);
+            float acc[3] = {0.f, 0.f, 0.f};
+            for (int yy = by0; yy < by1; ++yy)
+              for (int xx = bx0; xx < bx1; ++xx) {
+                const size_t ii = ((size_t)yy * img.w + xx) * 3;
+                acc[0] += img.px[ii]; acc[1] += img.px[ii + 1]; acc[2] += img.px[ii + 2];
+              }
+            const float inv = 1.f / (float)((by1 - by0) * (bx1 - bx0));
+            const size_t oo = ((size_t)sy * sw + sx) * 3;
+            smallF.px[oo] = acc[0] * inv; smallF.px[oo + 1] = acc[1] * inv; smallF.px[oo + 2] = acc[2] * inv;
+          }
+        }
+      });
+      float sigS[3] = {flareSigPx * 0.25f, flareSigPx * 0.25f, flareSigPx * 0.25f};
+      gaussianFilter(smallF, blurF, sigS);
       parallelBlocks(img.h, [&](int y0, int y1) {
-        for (int y = y0; y < y1; ++y)
+        for (int y = y0; y < y1; ++y) {
+          const float gy = std::clamp((y + 0.5f) * 0.25f - 0.5f, 0.f, (float)(sh - 1));
+          const int iy0 = (int)std::floor(gy);
+          const int iy1 = std::min(iy0 + 1, sh - 1);
+          const float fy = gy - (float)iy0;
           for (int x = 0; x < img.w; ++x) {
+            const float gx = std::clamp((x + 0.5f) * 0.25f - 0.5f, 0.f, (float)(sw - 1));
+            const int ix0 = (int)std::floor(gx);
+            const int ix1 = std::min(ix0 + 1, sw - 1);
+            const float fx = gx - (float)ix0;
+            const size_t i00 = ((size_t)iy0 * sw + ix0) * 3, i10 = ((size_t)iy0 * sw + ix1) * 3;
+            const size_t i01 = ((size_t)iy1 * sw + ix0) * 3, i11 = ((size_t)iy1 * sw + ix1) * 3;
             const size_t i = ((size_t)y * img.w + x) * 3;
             for (int c = 0; c < 3; ++c) {
-              img.px[i + c] = img.px[i + c] * (1.f - flare) + flare * meanC[c];
+              const float lm = (blurF.px[i00 + c] * (1 - fx) + blurF.px[i10 + c] * fx) * (1 - fy) +
+                               (blurF.px[i01 + c] * (1 - fx) + blurF.px[i11 + c] * fx) * fy;
+              img.px[i + c] = img.px[i + c] * (1.f - flare) + flare * lm;
             }
           }
+        }
       });
     }
   }
