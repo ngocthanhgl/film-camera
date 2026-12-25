@@ -188,6 +188,34 @@ fun main() {
     check("metering ladder 0120 neg", approx(Exposure.meteringBiasEv(0.2253f, 0.2118f, Exposure.RAW_METER_TARGET_NEG), 1.97f, 0.02f))
     check("metering ladder saturated p98", approx(Exposure.meteringBiasEv(1.0f, 0.94f, Exposure.RAW_METER_TARGET_NEG), -0.60f, 0.02f))
     check("metering ladder hard slide", approx(Exposure.meteringBiasEv(1.0f, 1.0f, Exposure.RAW_METER_TARGET_SLIDE), -1.83f, 0.02f))
+    // Shadow-floor soft guard after the highlight anchor.
+    check("shadow floor leaves positive/inside biases untouched",
+        Exposure.shadowFloorBias(0.8f, Exposure.RAW_METER_TARGET_NEG) == 0.8f &&
+            Exposure.shadowFloorBias(-1.2f, Exposure.RAW_METER_TARGET_NEG) == -1.2f &&
+            Exposure.shadowFloorBias(-1.7f, Exposure.RAW_METER_TARGET_SLIDE) == -1.7f)
+    check("shadow floor softly caps deep negative bias (neg)",
+        approx(Exposure.shadowFloorBias(-2f, Exposure.RAW_METER_TARGET_NEG), -1.48755f, 0.001f) &&
+            Exposure.shadowFloorBias(-2f, Exposure.RAW_METER_TARGET_NEG) > -1.5f)
+    check("shadow floor slide looser than negative",
+        approx(Exposure.shadowFloorBias(-2f, Exposure.RAW_METER_TARGET_SLIDE), -1.90803f, 0.001f) &&
+            Exposure.shadowFloorBias(-2f, Exposure.RAW_METER_TARGET_SLIDE) < Exposure.shadowFloorBias(-2f, Exposure.RAW_METER_TARGET_NEG))
+    check("shadow floor monotone, continuous and bounded", run {
+        val a = Exposure.shadowFloorBias(-2f, Exposure.RAW_METER_TARGET_NEG)
+        val b = Exposure.shadowFloorBias(-1.5f, Exposure.RAW_METER_TARGET_NEG)
+        val c = Exposure.shadowFloorBias(-1.25f, Exposure.RAW_METER_TARGET_NEG)
+        val deep = Exposure.shadowFloorBias(-4f, Exposure.RAW_METER_TARGET_NEG)
+        val eps = Exposure.shadowFloorBias(-1.24999f, Exposure.RAW_METER_TARGET_NEG)
+        a < b && b < c && c == -1.25f && eps < -1.2499f &&
+            deep > -1.5001f && approx(deep, -1.5f, 0.001f)
+    })
+    check("shadow floor pipeline hard negative/slide cases", run {
+        val negRaw = Exposure.meteringBiasEv(1.0f, 1.0f, Exposure.RAW_METER_TARGET_NEG)
+        val slideRaw = Exposure.meteringBiasEv(1.0f, 1.0f, Exposure.RAW_METER_TARGET_SLIDE)
+        approx(negRaw, -1.5f, 0.01f) && approx(slideRaw, -1.83f, 0.02f) &&
+            approx(Exposure.shadowFloorBias(negRaw, Exposure.RAW_METER_TARGET_NEG), -1.40803f, 0.001f) &&
+            Exposure.shadowFloorBias(slideRaw, Exposure.RAW_METER_TARGET_SLIDE) < Exposure.shadowFloorBias(negRaw, Exposure.RAW_METER_TARGET_NEG) &&
+            Exposure.shadowFloorBias(slideRaw, Exposure.RAW_METER_TARGET_SLIDE) > slideRaw
+    })
 
     // --- Display P3 JPEG ICC embedding (APP2 ICC_PROFILE) ---
     fun jpegSeg(marker: Int, payload: ByteArray): ByteArray {

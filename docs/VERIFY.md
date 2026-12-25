@@ -461,3 +461,19 @@ Core tests ALL PASS and `-fsyntax-only` PASS.
   `https://github.com/ngocthanhgl/film-camera/releases/latest` instead of the full
   `/releases` page, so normal users only see the latest stable release and not
   prereleases/betas. GitHub `/releases/latest` skips prereleases by design.
+- Post-1.2.00 metering dual-anchor (local commit, next release): highlight anchor
+  unchanged, followed by a soft shadow-floor guard `Exposure.shadowFloorBias(rawBias,
+  rawMeterTarget)` in `Camera2Controller.meterAndPlan`. Positive biases and biases
+  already above the floor are bit-identical to before. Deeper negative biases use a C1
+  asymptotic knee (knee 0.25 EV): negative path floor -1.25 EV → bounded above
+  -1.5 EV; slide path floor -1.75 EV → bounded above -2.0 EV. At the old -2.0 EV raw
+  limit the guard gives approx -1.488 EV (negative) and -1.908 EV (slide), i.e.
+  negatives are stricter, slides looser. Log now records `rawBias` + guarded `bias`
+  and true `meterTarget`; deadband/comp-delta use the guarded bias. Mode B uses the
+  film path via `rawMeterTarget` (slide target 0.70 / negative 0.88).
+  Core tests ALL PASS incl. 5 new shadow-floor cases (untouched above floor,
+  numeric caps, slide>negative looseness, monotonicity/continuity/bound, hard
+  pipeline cases). Not device-tested yet; thresholds are conservative first-pass and
+  should be reviewed against future DNG metering logs (no DNGs currently in
+  `DCIM/FilmCamera` to back-test). Extreme high-contrast scenes can still trade some
+  highlight headroom for shadow lift; HDR bracket remains the fallback for those.

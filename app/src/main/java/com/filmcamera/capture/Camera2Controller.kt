@@ -1119,10 +1119,12 @@ class Camera2Controller(
             // when set (meterWhiteTarget>0); legacy target otherwise (Mode A
             // byte-identical). Ladder itself unchanged.
             val meterTarget = if (meterWhiteTarget > 0f) meterWhiteTarget else rawMeterTarget
-            val bias = com.filmcamera.domain.Exposure.meteringBiasEv(p999, p98, meterTarget)
+            val rawBias = com.filmcamera.domain.Exposure.meteringBiasEv(p999, p98, meterTarget)
+            // Soft shadow floor after the highlight anchor (neg stricter, slide looser).
+            val bias = com.filmcamera.domain.Exposure.shadowFloorBias(rawBias, rawMeterTarget)
             seenBiasPlan = bias
             if (abs(bias) < com.filmcamera.domain.Exposure.RAW_METER_DEADBAND_EV) {
-                return fail("deadband", "bias=$bias p999=$p999 p98=$p98")
+                return fail("deadband", "bias=$bias rawBias=$rawBias p999=$p999 p98=$p98")
             }
             // Beta.20-proven comp-delta method: steps from the device AE step,
             // total clamped to the AE range (range clamp may shrink the delta;
@@ -1140,8 +1142,8 @@ class Camera2Controller(
             val intendedBiasEv = deliveredSteps * aeStep
             Log.d(
                 "Camera2Controller",
-                "raw meter v3 p999=%.4f p98=%.4f clip=%.4f result=%s t_m=%d iso_m=%d target=%.2f bias=%.2f compSteps=%d intended=%.2f | $probeDump".format(
-                    p999, p98, stats[4], mres != null, tM, isoM, rawMeterTarget, bias, compSteps, intendedBiasEv,
+                "raw meter v3 p999=%.4f p98=%.4f clip=%.4f result=%s t_m=%d iso_m=%d target=%.2f rawBias=%.2f bias=%.2f compSteps=%d intended=%.2f | $probeDump".format(
+                    p999, p98, stats[4], mres != null, tM, isoM, meterTarget, rawBias, bias, compSteps, intendedBiasEv,
                 ),
             )
             return MeterOutcome(

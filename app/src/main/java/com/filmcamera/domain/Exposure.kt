@@ -131,6 +131,13 @@ object Exposure {
     const val RAW_METER_CLAMP_EV = 2f
     /** |bias| below this is not worth metering (legacy AE wins). */
     const val RAW_METER_DEADBAND_EV = 0.25f
+    /** Soft shadow-floor guard (dual-anchor): highlight anchor still computed first,
+     *  then negative bias is softly capped so shadows are not pushed arbitrarily
+     *  dark by a tiny highlight. Negatives are stricter than slides. */
+    const val RAW_METER_SHADOW_FLOOR_NEG_EV = -1.25f
+    const val RAW_METER_SHADOW_FLOOR_SLIDE_EV = -1.75f
+    /** Asymptotic knee: guarded bias approaches floor - knee, never goes below it. */
+    const val RAW_METER_SHADOW_FLOOR_KNEE_EV = 0.25f
 
     /**
      * Bias ladder (§3.3), clamped to ±[RAW_METER_CLAMP_EV], WITHOUT the
@@ -146,6 +153,27 @@ object Exposure {
             else -> -1.5 + log2((target / RAW_METER_TARGET_NEG).toDouble())
         }
         return bias.toFloat().coerceIn(-RAW_METER_CLAMP_EV, RAW_METER_CLAMP_EV)
+    }
+
+    /**
+     * Shadow-floor soft guard (post-highlight anchor). [biasEv] is the raw highlight
+     * bias; [pathTarget] is the path's rawMeterTarget (slide 0.70 / negative 0.88).
+     * Positive biases and biases above the floor are untouched. Deeper negative
+     * biases approach floor - knee asymptotically (C1 continuous, monotonic), so a
+     * small bright specular cannot force unlimited shadow underexposure while the
+     * hard negative cap becomes floor - knee (approx -1.5 EV neg / -2.0 EV slide).
+     */
+    fun shadowFloorBias(biasEv: Float, pathTarget: Float): Float {
+        if (!biasEv.isFinite()) return 0f
+        val floor = if (pathTarget <= RAW_METER_TARGET_SLIDE + 1e-3f) {
+            RAW_METER_SHADOW_FLOOR_SLIDE_EV
+        } else {
+            RAW_METER_SHADOW_FLOOR_NEG_EV
+        }
+        if (biasEv >= floor) return biasEv
+        val excess = (floor - biasEv).toDouble()
+        val guarded = floor - RAW_METER_SHADOW_FLOOR_KNEE_EV * (1.0 - kotlin.math.exp(-excess / RAW_METER_SHADOW_FLOOR_KNEE_EV))
+        return guarded.toFloat().coerceIn(-RAW_METER_CLAMP_EV, RAW_METER_CLAMP_EV)
     }
 
     /**
