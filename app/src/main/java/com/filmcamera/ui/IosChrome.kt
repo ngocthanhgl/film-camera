@@ -109,6 +109,8 @@ object AppIcons {
     val Zap = com.filmcamera.R.drawable.ic_lucide_zap
     val Grid = com.filmcamera.R.drawable.ic_lucide_layout_grid
     val Layers = com.filmcamera.R.drawable.ic_lucide_layers
+    val Search = com.filmcamera.R.drawable.ic_lucide_search
+    val X = com.filmcamera.R.drawable.ic_lucide_x
 }
 
 /** One Lucide glyph, tinted. Size comes from [modifier] (default 22dp). */
@@ -190,6 +192,7 @@ fun IosToggle(
     accent: Color,
     reduceMotion: Boolean,
     description: String,
+    interactive: Boolean = true,
     onChange: (Boolean) -> Unit,
 ) {
     val thumbOffset by animateDpAsState(
@@ -197,8 +200,8 @@ fun IosToggle(
         animationSpec = if (reduceMotion) tween(100) else spring(dampingRatio = 1f, stiffness = 420f),
         label = "iosToggle",
     )
-    Box(
-        modifier = Modifier
+    val base = if (interactive) {
+        Modifier
             .size(width = 51.dp, height = 31.dp)
             .clip(RoundedCornerShape(50))
             .background(if (checked) accent else Color(0xFF39393D))
@@ -207,8 +210,15 @@ fun IosToggle(
                 contentDescription = description
                 this.toggleableState = androidx.compose.ui.state.ToggleableState(checked)
                 role = Role.Switch
-            },
-    ) {
+            }
+    } else {
+        // Caller owns the clickable row and semantics.
+        Modifier
+            .size(width = 51.dp, height = 31.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (checked) accent else Color(0xFF39393D))
+    }
+    Box(modifier = base) {
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -227,6 +237,10 @@ fun IosSegmented(
     accent: Color,
     reduceMotion: Boolean,
     description: String,
+    trackColor: Color = GlassColor,
+    borderColor: Color = GlassBorder,
+    labelStyle: androidx.compose.ui.text.TextStyle = FilmTokens.DataTextStyle,
+    unselectedColor: Color = Muted55,
     onSelect: (Int) -> Unit,
 ) {
     BoxWithConstraints(
@@ -234,8 +248,8 @@ fun IosSegmented(
             .fillMaxWidth()
             .height(48.dp)
             .clip(RoundedCornerShape(50))
-            .background(GlassColor)
-            .border(1.dp, GlassBorder, RoundedCornerShape(50))
+            .background(trackColor)
+            .then(if (borderColor != Color.Transparent) Modifier.border(1.dp, borderColor, RoundedCornerShape(50)) else Modifier)
             .semantics { contentDescription = description },
     ) {
         val sel = selected.coerceIn(0, (options.size - 1).coerceAtLeast(0))
@@ -271,10 +285,12 @@ fun IosSegmented(
                 ) {
                     Text(
                         text = label,
-                        style = FilmTokens.DataTextStyle,
-                        color = if (index == sel) Color.Black else Muted55,
+                        style = labelStyle,
+                        color = if (index == sel) Color.Black else unselectedColor,
                         maxLines = 1,
                         softWrap = false,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }
             }

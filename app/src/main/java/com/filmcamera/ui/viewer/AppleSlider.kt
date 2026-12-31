@@ -123,12 +123,12 @@ internal fun AppleSlider(
     )
 
     val trackHeight = 4.dp
-    val unfilled = Color(0xFF48484A)
+    val unfilled = Color(0xFF5A5A5E)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(48.dp)
             .semantics {
                 contentDescription = description
                 progressBarRangeInfo = ProgressBarRangeInfo(value, valueRange, intervals)

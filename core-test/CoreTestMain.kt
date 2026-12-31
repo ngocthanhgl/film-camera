@@ -10,6 +10,10 @@ import com.filmcamera.domain.FrameFit
 import com.filmcamera.domain.JpegIcc
 import com.filmcamera.domain.Stage
 import com.filmcamera.domain.stageLabel
+import com.filmcamera.ui.viewer.ControlHelp
+import com.filmcamera.ui.viewer.contrastRatioArgb
+import com.filmcamera.ui.viewer.readableAccentArgb
+import com.filmcamera.ui.viewer.relativeLuminanceArgb
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
 import kotlin.system.exitProcess
@@ -350,6 +354,69 @@ fun main() {
     })
     check("AppVersion rejects malformed versions", listOf("", "v", "1.x.0", "1.2.3-", "1.2.3-beta..1", "1.2.3.4").all {
         AppVersion.parse(it) == null
+    })
+
+    // --- ControlHelp: WCAG contrast + readable accents ---
+    check("WCAG contrast black/white is 21:1", approx(contrastRatioArgb(0xFF000000.toInt(), 0xFFFFFFFF.toInt()).toFloat(), 21f, 1e-3f) &&
+        approx(relativeLuminanceArgb(0xFFFFFFFF.toInt()).toFloat(), 1f, 1e-4f) &&
+        approx(relativeLuminanceArgb(0xFF000000.toInt()).toFloat(), 0f, 1e-4f))
+    check("WCAG contrast is symmetric and keeps passing colors unchanged", run {
+        val white = 0xFFFFFFFF.toInt()
+        val accent = 0xFFE8A87C.toInt()
+        contrastRatioArgb(accent, white) == contrastRatioArgb(white, accent) &&
+            readableAccentArgb(0xFF000000.toInt(), white) == 0xFF000000.toInt()
+    })
+    check("readableAccentArgb reaches 4.5:1 for every film accent on sheet surfaces", run {
+        val surfaces = listOf(0xFF2C2C2E.toInt(), 0xFF1C1C1E.toInt(), 0xFFFFFFFF.toInt())
+        val bad = Film.entries.flatMap { f ->
+            surfaces.filter { surface ->
+                contrastRatioArgb(readableAccentArgb(f.accentArgb.toInt(), surface), surface) < 4.5
+            }.map { f.name to surface }
+        }
+        check("readableAccentArgb no low-contrast accents", bad.isEmpty(), "$bad")
+        true
+    })
+    // --- ControlHelp: tooltips, fallbacks, units ---
+    check("cleanTooltip strips markdown, collapses space and caps at two sentences", run {
+        val raw = "  **First** sentence is long enough. Second one here. Third is dropped.  "
+        ControlHelp.cleanTooltip(raw) == "First sentence is long enough. Second one here." &&
+            ControlHelp.cleanTooltip("too short") == null &&
+            ControlHelp.cleanTooltip("   ") == null &&
+            ControlHelp.cleanTooltip(null) == null
+    })
+    check("helpFor prefers curated line, then clean tooltip, then metadata fallback", run {
+        val curated = ControlHelp.helpFor("legacy.lens_blur", tooltip = "Raw tooltip long enough to be used.")
+        val tooltip = ControlHelp.helpFor("unknown.key", tooltip = "**Manifest** tooltip that is long enough. Keep it.")
+        val fallback = ControlHelp.helpFor(
+            "unknown.key", section = "camera", group = "Lens",
+            min = 0.0, max = 40.0, default = "6",
+        )
+        curated == ControlHelp.legacy["legacy.lens_blur"]!!.oneLine &&
+            tooltip == "Manifest tooltip that is long enough. Keep it." &&
+            fallback == "Part of camera › Lens. Range 0–40. Default 6." &&
+            ControlHelp.metadataFallback("unknown.key") == "No description written yet."
+    })
+    check("unitFor and suffixFor format units consistently", run {
+        ControlHelp.unitFor("legacy.halation") == "×" &&
+            ControlHelp.unitFor("legacy.view_glare") == "%" &&
+            ControlHelp.unitFor("legacy.lens_blur") == "µm" &&
+            ControlHelp.unitFor("legacy.exposure") == "EV" &&
+            ControlHelp.unitFor("legacy.filtration_m") == "CC" &&
+            ControlHelp.unitFor("no.such.key") == null &&
+            ControlHelp.suffixFor("×") == "×" &&
+            ControlHelp.suffixFor("%") == "%" &&
+            ControlHelp.suffixFor("µm") == "µm" &&
+            ControlHelp.suffixFor("µm²") == "µm²" &&
+            ControlHelp.suffixFor("CC") == " CC" &&
+            ControlHelp.suffixFor("EV") == " EV" &&
+            ControlHelp.formatRange("legacy.exposure", -2.0, 2.0) == "-2–2 EV" &&
+            ControlHelp.formatRange("unknown.key", 0.0, 1.0) == "0–1"
+    })
+    check("sectionIntros covers all Spektra sections and quick cards", run {
+        listOf("camera", "film", "print", "scan", "spectral", "output", "workflow", "advanced",
+            "exposure", "engine", "colour", "look", "optics").all {
+            !ControlHelp.sectionIntro(it).isNullOrBlank()
+        } && ControlHelp.sectionIntro("nope") == null
     })
 
     println(if (failures == 0) "\nALL PASS" else "\n$failures FAILURES")
