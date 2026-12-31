@@ -436,30 +436,98 @@ internal fun legacyGuideEntry(
 // Manifest-driven Spektra controls (inset-grouped rows, sliders, menus)
 // ---------------------------------------------------------------------------
 
+/** Renders a flat list of specs, grouped by manifest group with headers only when useful. */
 @Composable
-internal fun SpektraGroup(
-    groupName: String,
+private fun SpektraSpecList(
     specs: List<SpektraSpecUi>,
     values: Map<String, String>,
     defaults: Map<String, String>,
     accent: Color,
     accentText: Color,
     reduceMotion: Boolean,
+    showGroupHeaders: Boolean,
     first: Boolean,
+    headersAlreadyShown: Set<String>,
     onChange: (String, String) -> Unit,
 ) {
-    SheetGroupHeader(groupName, first = first)
-    for (spec in specs) {
-        SpektraControl(
-            spec = spec,
-            value = values[spec.path] ?: defaults[spec.path] ?: "",
-            defaultValue = defaults[spec.path],
-            accent = accent,
-            accentText = accentText,
-            reduceMotion = reduceMotion,
-            onChange = onChange,
+    val groups = LinkedHashMap<String, MutableList<SpektraSpecUi>>()
+    for (spec in specs) groups.getOrPut(spec.group) { mutableListOf() }.add(spec)
+    var firstGroup = first
+    for ((groupName, groupSpecs) in groups) {
+        val emitHeader = showGroupHeaders && groupName !in headersAlreadyShown
+        if (emitHeader) SheetGroupHeader(groupName, first = firstGroup)
+        for ((i, spec) in groupSpecs.withIndex()) {
+            SpektraControl(
+                spec = spec,
+                value = values[spec.path] ?: defaults[spec.path] ?: "",
+                defaultValue = defaults[spec.path],
+                accent = accent,
+                accentText = accentText,
+                reduceMotion = reduceMotion,
+                showDivider = !(firstGroup && i == 0),
+                onChange = onChange,
+            )
+        }
+        firstGroup = false
+    }
+}
+
+/**
+ * One Spektrafilm card: intro, basic controls up front, and advanced-tier controls
+ * behind a "More options" disclosure. During search (autoExpandAdvanced) advanced
+ * controls are shown immediately so hidden matches are visible.
+ */
+@Composable
+internal fun SpektraCardControls(
+    specs: List<SpektraSpecUi>,
+    values: Map<String, String>,
+    defaults: Map<String, String>,
+    accent: Color,
+    accentText: Color,
+    reduceMotion: Boolean,
+    autoExpandAdvanced: Boolean,
+    intro: String? = null,
+    footer: String? = null,
+    onChange: (String, String) -> Unit,
+) {
+    if (intro != null) SheetIntro(intro)
+    fun isBasic(spec: SpektraSpecUi): Boolean = spec.tier.isBlank() || spec.tier.equals("basic", ignoreCase = true)
+    val basic = specs.filter(::isBasic)
+    val advanced = specs.filterNot(::isBasic)
+    val showHeaders = (basic + advanced).map { it.group }.distinct().size > 1
+    val basicGroups = basic.map { it.group }.toSet()
+    if (basic.isNotEmpty()) {
+        SpektraSpecList(
+            basic, values, defaults, accent, accentText, reduceMotion,
+            showGroupHeaders = showHeaders, first = true, headersAlreadyShown = emptySet(), onChange = onChange,
         )
     }
+    if (advanced.isNotEmpty()) {
+        if (autoExpandAdvanced) {
+            SpektraSpecList(
+                advanced, values, defaults, accent, accentText, reduceMotion,
+                showGroupHeaders = showHeaders, first = basic.isEmpty(), headersAlreadyShown = basicGroups, onChange = onChange,
+            )
+        } else {
+            var moreOpen by remember { mutableStateOf(false) }
+            SheetRow(
+                label = stringResource(if (moreOpen) R.string.sheet_fewer_options else R.string.sheet_more_options),
+                valueText = "",
+                accentText = accentText,
+                onClick = { moreOpen = !moreOpen },
+                trailingChevron = true,
+                chevronUp = moreOpen,
+                showDivider = basic.isNotEmpty(),
+            )
+            if (moreOpen) {
+                SpektraSpecList(
+                    advanced, values, defaults, accent, accentText, reduceMotion,
+                    showGroupHeaders = showHeaders, first = false, headersAlreadyShown = basicGroups, onChange = onChange,
+                )
+            }
+        }
+    }
+    if (footer != null) SheetFooter(footer)
 }
 
 @Composable

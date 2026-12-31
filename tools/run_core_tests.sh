@@ -24,6 +24,7 @@ OUT="$(mktemp -d)/core-test.jar"
   app/src/main/java/com/filmcamera/domain/AppVersion.kt \
   app/src/main/java/com/filmcamera/engine/FilmEngine.kt \
   app/src/main/java/com/filmcamera/ui/viewer/ControlHelp.kt \
+  app/src/main/java/com/filmcamera/ui/viewer/SpektraLayout.kt \
   core-test/CoreTestMain.kt \
   -include-runtime -d "$OUT"
 java -jar "$OUT"

@@ -11,6 +11,7 @@ import com.filmcamera.domain.JpegIcc
 import com.filmcamera.domain.Stage
 import com.filmcamera.domain.stageLabel
 import com.filmcamera.ui.viewer.ControlHelp
+import com.filmcamera.ui.viewer.SpektraLayout
 import com.filmcamera.ui.viewer.contrastRatioArgb
 import com.filmcamera.ui.viewer.readableAccentArgb
 import com.filmcamera.ui.viewer.relativeLuminanceArgb
@@ -419,6 +420,48 @@ fun main() {
             "exposure", "engine", "colour", "look", "optics").all {
             !ControlHelp.sectionIntro(it).isNullOrBlank()
         } && ControlHelp.sectionIntro("nope") == null
+    })
+
+    // --- SpektraLayout: photo-oriented card routing for the Develop sheet ---
+    check("SpektraLayout cards have unique ids and valid tabs", run {
+        val ids = SpektraLayout.cards.map { it.id }
+        val tabs = setOf(SpektraLayout.TAB_LOOK, SpektraLayout.TAB_PRINT, SpektraLayout.TAB_SCAN, SpektraLayout.TAB_ADVANCED)
+        ids.distinct().size == ids.size &&
+            SpektraLayout.cards.all { it.tab in tabs && it.title.isNotBlank() && it.intro.isNotBlank() } &&
+            SpektraLayout.OTHER_CARD.id !in ids
+    })
+    check("SpektraLayout routes manifest paths to the right card", run {
+        SpektraLayout.cardIdFor("film_render.grain.blur") == "look-grain" &&
+            SpektraLayout.cardIdFor("film_render.halation.halation_amount") == "look-halation" &&
+            SpektraLayout.cardIdFor("enlarger.diffusion_filter.strength") == "look-diffusion" &&
+            SpektraLayout.cardIdFor("camera.film_format_mm") == "look-film" &&
+            SpektraLayout.cardIdFor("film_render.density_curve_gamma") == "look-film" &&
+            SpektraLayout.cardIdFor("enlarger.m_filter_shift") == "print-filtration" &&
+            SpektraLayout.cardIdFor("enlarger.print_exposure") == "print-exposure" &&
+            SpektraLayout.cardIdFor("print_render.glare.percent") == "scan-glare" &&
+            SpektraLayout.cardIdFor("camera.lens_blur_um") == "scan-scanner" &&
+            SpektraLayout.cardIdFor("scanner.unsharp_mask") == "scan-scanner" &&
+            SpektraLayout.cardIdFor("io.crop") == "scan-crop" &&
+            SpektraLayout.cardIdFor("settings.spectral_gaussian_blur") == "adv-spectral" &&
+            SpektraLayout.cardIdFor("io.input_gamut_compress.active") == "adv-gamut" &&
+            SpektraLayout.cardIdFor("film_channel_swap") == "adv-channels" &&
+            SpektraLayout.cardIdFor("workflow.auto_preview") == "adv-preview"
+    })
+    check("SpektraLayout leaves Quick/Scan-mode paths and unknown paths out of cards", run {
+        SpektraLayout.QUICK_PATHS.all { SpektraLayout.cardIdFor(it) == null } &&
+            SpektraLayout.cardIdFor(SpektraLayout.SCAN_MODE_PATH) == null &&
+            SpektraLayout.cardIdFor("no.such.path") == null
+    })
+    check("SpektraLayout hides print-only cards when the print stage is inactive", run {
+        val allCount = SpektraLayout.cards.count { !it.printOnly }
+        val withoutPrint = SpektraLayout.cardsFor(SpektraLayout.TAB_LOOK, false).map { it.id }
+        val withPrint = SpektraLayout.cardsFor(SpektraLayout.TAB_LOOK, true).map { it.id }
+        "look-diffusion" !in withoutPrint && "look-diffusion" in withPrint &&
+            SpektraLayout.cardsFor(SpektraLayout.TAB_PRINT, false).isEmpty() &&
+            SpektraLayout.cardsFor(SpektraLayout.TAB_PRINT, true).isNotEmpty() &&
+            SpektraLayout.cardsFor(SpektraLayout.TAB_SCAN, false).none { it.id == "scan-glare" } &&
+            SpektraLayout.cardsFor(SpektraLayout.TAB_SCAN, true).any { it.id == "scan-glare" } &&
+            SpektraLayout.cards.filter { !it.printOnly }.size == allCount
     })
 
     println(if (failures == 0) "\nALL PASS" else "\n$failures FAILURES")

@@ -177,4 +177,7 @@ Source: https://github.com/ngocthanhgl/film-camera</string>
     <string name="view_release">View release</string>
     <string name="update_open_failed">Couldn\'t open the release page.</string>
     <string name="sheet_copied_subtitle">From this photo</string>
+    <string name="sheet_more_options">More options</string>
+    <string name="sheet_fewer_options">Fewer options</string>
+    <string name="sheet_more_actions">Look actions</string>
 </resources>

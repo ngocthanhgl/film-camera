@@ -111,6 +111,7 @@ object AppIcons {
     val Layers = com.filmcamera.R.drawable.ic_lucide_layers
     val Search = com.filmcamera.R.drawable.ic_lucide_search
     val X = com.filmcamera.R.drawable.ic_lucide_x
+    val Ellipsis = com.filmcamera.R.drawable.ic_lucide_ellipsis
 }
 
 /** One Lucide glyph, tinted. Size comes from [modifier] (default 22dp). */
