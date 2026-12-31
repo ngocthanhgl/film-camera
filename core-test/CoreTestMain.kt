@@ -369,9 +369,11 @@ fun main() {
     check("readableAccentArgb reaches 4.5:1 for every film accent on sheet surfaces", run {
         val surfaces = listOf(0xFF2C2C2E.toInt(), 0xFF1C1C1E.toInt(), 0xFFFFFFFF.toInt())
         val bad = Film.entries.flatMap { f ->
-            surfaces.filter { surface ->
-                contrastRatioArgb(readableAccentArgb(f.accentArgb.toInt(), surface), surface) < 4.5
-            }.map { f.name to surface }
+            surfaces.mapNotNull { surface ->
+                if (contrastRatioArgb(readableAccentArgb(f.accentArgb.toInt(), surface), surface) < 4.5) {
+                    f.name to surface
+                } else null
+            }
         }
         check("readableAccentArgb no low-contrast accents", bad.isEmpty(), "$bad")
         true

@@ -163,9 +163,9 @@ Source: https://github.com/ngocthanhgl/film-camera</string>
     <string name="sheet_trust_spektra">Spektrafilm · %1$s print film · Preview approx</string>
     <string name="sheet_trust_digital">Digital · %1$s · Preview approx</string>
     <string name="sheet_engine_note">Switching engine reloads engine-specific controls from stock.</string>
-    <string name="sheet_auto_preview_footer">Preview renders at 18% scale after each change; Develop always renders full resolution.</string>
+    <string name="sheet_auto_preview_footer" formatted="false">Preview renders at 18% scale after each change; Develop always renders full resolution.</string>
     <string name="sheet_paper_footer">Changes the virtual print stock; defaults reload.</string>
-    <string name="sheet_preview_entry_help">Rendering at 18% scale without grain, glow, diffusion, glare or blur. Develop runs the full pipeline at full resolution.</string>
+    <string name="sheet_preview_entry_help" formatted="false">Rendering at 18% scale without grain, glow, diffusion, glare or blur. Develop runs the full pipeline at full resolution.</string>
     <string name="reset">Reset</string>
     <string name="check_for_updates">Check for updates</string>
     <string name="update_checking">Checking…</string>
