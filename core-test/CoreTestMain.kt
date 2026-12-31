@@ -387,17 +387,29 @@ fun main() {
             ControlHelp.cleanTooltip("   ") == null &&
             ControlHelp.cleanTooltip(null) == null
     })
-    check("helpFor prefers curated line, then clean tooltip, then metadata fallback", run {
+    check("helpFor prefers curated plain line and never shows the raw tooltip", run {
         val curated = ControlHelp.helpFor("legacy.lens_blur", tooltip = "Raw tooltip long enough to be used.")
-        val tooltip = ControlHelp.helpFor("unknown.key", tooltip = "**Manifest** tooltip that is long enough. Keep it.")
         val fallback = ControlHelp.helpFor(
-            "unknown.key", section = "camera", group = "Lens",
+            "unknown.key", tooltip = "**Manifest** tooltip that is long enough. Keep it.",
+            section = "camera", group = "Lens",
             min = 0.0, max = 40.0, default = "6",
         )
         curated == ControlHelp.legacy["legacy.lens_blur"]!!.oneLine &&
-            tooltip == "Manifest tooltip that is long enough. Keep it." &&
-            fallback == "Part of camera › Lens. Range 0–40. Default 6." &&
-            ControlHelp.metadataFallback("unknown.key") == "No description written yet."
+            fallback == "Brightness and softness before the film look is applied. " +
+                "Leave at the default unless you want a different look. " +
+                "Usual range: 0–40. Usual starting value: 6." &&
+            ControlHelp.metadataFallback("unknown.key") ==
+                "Changes how this part of the photo looks. Leave at the default unless you want a different look."
+    })
+    check("curated help text stays plain and jargon-free", run {
+        val jargon = listOf(
+            "emulsion", "spectral", "gamut", "coupler", "lut", "gaussian", "sigma",
+            "density curve", "chromaticity", "cctf", "inhibitor", "photon", "psf",
+        )
+        val allText = (ControlHelp.byPath.values + ControlHelp.legacy.values).map { it.oneLine } +
+            ControlHelp.sectionIntros.values.toList()
+        allText.all { line -> jargon.none { it in line.lowercase() } } &&
+            ControlHelp.byPath.size >= 111
     })
     check("unitFor and suffixFor format units consistently", run {
         ControlHelp.unitFor("legacy.halation") == "×" &&

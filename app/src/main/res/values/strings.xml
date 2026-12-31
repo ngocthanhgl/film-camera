@@ -148,9 +148,8 @@ Source: https://github.com/ngocthanhgl/film-camera</string>
     <string name="sheet_default">Default</string>
     <string name="sheet_changes_one">1 change</string>
     <string name="sheet_changes_many">%1$d changes</string>
-    <string name="sheet_develop_full">Develop full resolution</string>
+    <string name="sheet_develop_full">Make final photo</string>
     <string name="sheet_developing">Developing…</string>
-    <string name="sheet_preview_approx">Preview approx</string>
     <string name="sheet_refresh_preview">Refresh preview</string>
     <string name="sheet_search">Search settings</string>
     <string name="sheet_search_hint">Filter adjustments…</string>
@@ -160,12 +159,11 @@ Source: https://github.com/ngocthanhgl/film-camera</string>
     <string name="sheet_about">About %1$s</string>
     <string name="sheet_default_changed">Default %1$s</string>
     <string name="sheet_reset_value">Reset %1$s to %2$s (default)</string>
-    <string name="sheet_trust_spektra">Spektrafilm · %1$s print film · Preview approx</string>
-    <string name="sheet_trust_digital">Digital · %1$s · Preview approx</string>
-    <string name="sheet_engine_note">Switching engine reloads engine-specific controls from stock.</string>
-    <string name="sheet_auto_preview_footer" formatted="false">Preview renders at 18% scale after each change; Develop always renders full resolution.</string>
-    <string name="sheet_paper_footer">Changes the virtual print stock; defaults reload.</string>
-    <string name="sheet_preview_entry_help" formatted="false">Rendering at 18% scale without grain, glow, diffusion, glare or blur. Develop runs the full pipeline at full resolution.</string>
+    <string name="sheet_trust_spektra">Spektrafilm · %1$s print film</string>
+    <string name="sheet_trust_digital">Digital · %1$s</string>
+    <string name="sheet_engine_note">Switching type resets its settings to their usual starting values.</string>
+    <string name="sheet_auto_preview_footer" formatted="false">The preview updates by itself and is smaller and faster. Tap Develop for the full-quality photo.</string>
+    <string name="sheet_paper_footer">Changes the paper your print is made on. Settings return to that paper\'s usual starting values.</string>
     <string name="reset">Reset</string>
     <string name="check_for_updates">Check for updates</string>
     <string name="update_checking">Checking…</string>

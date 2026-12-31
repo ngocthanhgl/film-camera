@@ -1640,7 +1640,7 @@ private fun RedevelopSheet(
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 CrashReporter.diag(context, "preview: ${e.javaClass.simpleName}: ${e.message}")
-                previewError = "Preview failed — Develop still uses full resolution"
+                previewError = "Preview couldn't load. Tap Develop to make the full-quality photo."
             } finally {
                 previewBusy = false
                 out.delete()
@@ -1672,12 +1672,10 @@ private fun RedevelopSheet(
     val changesManyLabel = stringResource(R.string.sheet_changes_many)
     val developFullLabel = stringResource(R.string.sheet_develop_full)
     val developingLabel = stringResource(R.string.sheet_developing)
-    val previewApproxLabel = stringResource(R.string.sheet_preview_approx)
     val refreshPreviewLabel = stringResource(R.string.sheet_refresh_preview)
     val engineNote = stringResource(R.string.sheet_engine_note)
     val autoPreviewFooter = stringResource(R.string.sheet_auto_preview_footer)
     val paperFooter = stringResource(R.string.sheet_paper_footer)
-    val previewEntryHelp = stringResource(R.string.sheet_preview_entry_help)
     val exposureLabel = stringResource(R.string.redevelop_exposure)
     val filmLabel = selected.displayLabel(effectiveMode == EngineMode.DIGITAL_SIM)
     val accentText = readableAccent(accent, SheetTokens.Card)
@@ -1813,30 +1811,14 @@ private fun RedevelopSheet(
                         }
                         PreviewGlassPill("Close", description = "Close Develop") { onDismiss() }
                     }
-                    // Bottom-left: Refresh preview (only when Auto preview is off and a
-                    // change has not been previewed yet) + persistent Preview approx badge.
-                    Column(
-                        modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (!autoPreviewOn && autoPreviewRev != autoPreviewApplied) {
+                    // Bottom-left: Refresh preview only, when Auto preview is off and
+                    // a change has not been previewed yet. Nothing persistent
+                    // covers the photo itself.
+                    if (!autoPreviewOn && autoPreviewRev != autoPreviewApplied) {
+                        Box(modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)) {
                             PreviewGlassPill(refreshPreviewLabel, description = refreshPreviewLabel) {
                                 manualPreviewReq++
                             }
-                        }
-                        PreviewGlassPill(previewApproxLabel, description = previewApproxLabel) {
-                            guide = GuideContent(
-                                title = previewApproxLabel,
-                                subtitle = filmLabel,
-                                entries = listOf(
-                                    GuideEntry(
-                                        label = "Preview",
-                                        value = "Approx",
-                                        default = "Full resolution",
-                                        help = previewEntryHelp,
-                                    ),
-                                ),
-                            )
                         }
                     }
                     previewError?.let {
@@ -2186,8 +2168,8 @@ private fun RedevelopSheet(
                                 )
                                 SheetFooter(
                                     when (effectiveMode) {
-                                        EngineMode.DIGITAL_SIM -> "Digital film recipes: measured color LUT cores on a neutral digital base — no virtual negative."
-                                        else -> "Physical film simulation: RAW exposes a virtual negative (measured film curves), then prints and scans — grain and halation formed in the negative."
+                                        EngineMode.DIGITAL_SIM -> "Applies a ready-made film look directly. No pretend film negative, so it is usually faster."
+                                        else -> "Builds a pretend film negative from your original photo, then makes a print from it — like a real film photo, usually slower."
                                     },
                                 )
                                 if (modeMismatch) {
@@ -2527,7 +2509,7 @@ private fun RedevelopSheet(
                                                 )
                                             },
                                         ) {
-                                            SheetIntro("Show a scan of the developed negative directly instead of making a darkroom print.")
+                                            SheetIntro("Show the pretend film negative as the final photo, instead of turning it into a print.")
                                             SheetToggleRow(
                                                 label = "Scan the negative directly",
                                                 checked = scanOn,
@@ -2619,8 +2601,8 @@ private fun RedevelopSheet(
                             val showOpticsCard = showDigitalCard("scan", opticsKeywords)
 
                             val highlightLabel = if (effectiveMode == EngineMode.DIGITAL_SIM) "Highlight tone" else "Highlight boost"
-                            val dirLabel = if (effectiveMode == EngineMode.DIGITAL_SIM) "LUT amount" else "DIR couplers"
-                            val spreadLabel = if (effectiveMode == EngineMode.DIGITAL_SIM) "Color Chrome" else "DIR spread"
+                            val dirLabel = if (effectiveMode == EngineMode.DIGITAL_SIM) "Film look amount" else "Colour layers"
+                            val spreadLabel = if (effectiveMode == EngineMode.DIGITAL_SIM) "Color Chrome" else "Colour spread"
                             val fHalation = abs(halationScale - stock.halationScale) > 1e-4f
                             val fGrain = abs(grainScale - stock.grainScale) > 1e-4f
                             val fBloom = abs(bloomScale - 0f) > 1e-4f
@@ -2656,7 +2638,7 @@ private fun RedevelopSheet(
                                         guide = GuideContent(title = "Halation & glow", subtitle = filmLabel, entries = entries)
                                     },
                                 ) {
-                                    SheetIntro("Red glow around highlights, scatter in the emulsion, and lens bloom.")
+                                    SheetIntro("Warm glow around bright areas, light spreading inside the film, and extra brightness in highlights.")
                                     LegacySliderRow("Halation", halationScale, "%.1f×".format(halationScale), stock.halationScale, "%.1f×".format(stock.halationScale), 0f..4f, 40, accent, accentText, reduceMotion, "Halation ${"%.1f".format(halationScale)} times", showDivider = false) { halationScale = it }
                                     if (effectiveMode == EngineMode.SPEKTRAFILM) {
                                         LegacySliderRow("Scatter", scatterScale, "%.1f×".format(scatterScale), stock.scatterScale, "%.1f×".format(stock.scatterScale), 0f..2f, 20, accent, accentText, reduceMotion, "Scatter ${"%.1f".format(scatterScale)} times") { scatterScale = it }
@@ -2694,7 +2676,7 @@ private fun RedevelopSheet(
                                         )
                                     },
                                 ) {
-                                    SheetIntro("Film grain: how much grain appears and how coarse it is.")
+                                    SheetIntro("Tiny specks in the photo: how strong they are and how big they look.")
                                     LegacySliderRow("Grain", grainScale, "%.1f×".format(grainScale), stock.grainScale, "%.1f×".format(stock.grainScale), 0f..3f, 30, accent, accentText, reduceMotion, "Grain ${"%.1f".format(grainScale)} times", showDivider = false) { grainScale = it }
                                     if (digitalTokens.isEmpty()) {
                                         MoreOptionsRow(expanded = moreOpen, accentText = accentText, showDivider = true) { moreOpen = !moreOpen }
@@ -2728,7 +2710,7 @@ private fun RedevelopSheet(
                                         )
                                     },
                                 ) {
-                                    SheetIntro("How the film dyes and couplers shape highlights and colour.")
+                                    SheetIntro("How the red, green and blue layers affect each other, changing colour and contrast.")
                                     LegacySliderRow(highlightLabel, boostScale, "%.1f×".format(boostScale), 1f, "1.0×", 0f..2f, 20, accent, accentText, reduceMotion, "Highlight boost ${"%.1f".format(boostScale)} times", showDivider = false) { boostScale = it }
                                     LegacySliderRow(dirLabel, dirAmount, "%.2f×".format(dirAmount), 1f, "1.00×", 0f..1f, 20, accent, accentText, reduceMotion, "$dirLabel ${"%.2f".format(dirAmount)}") { dirAmount = it }
                                     if (digitalTokens.isEmpty()) {
