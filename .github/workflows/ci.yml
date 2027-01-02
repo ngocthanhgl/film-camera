@@ -133,6 +133,9 @@ jobs:
       - name: Verify film packs complete
         run: python3 bake/check_packs.py
 
+      - name: CFA phase fallback tests
+        run: bash tools/run_cfa_phase_tests.sh
+
       # Pure-Kotlin core tests (no SDK needed) — see tools/run_core_tests.sh.
       - name: Core domain tests (JVM)
         run: |

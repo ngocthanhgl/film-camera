@@ -165,6 +165,9 @@ jobs:
       - name: Verify film packs complete
         run: python3 bake/check_packs.py
 
+      - name: CFA phase fallback tests
+        run: bash tools/run_cfa_phase_tests.sh
+
       - name: Decode signing keystore (from secrets)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

@@ -1,6 +1,7 @@
 // DNG parser + develop (see dng.h). TIFF/DNG tag constants per DNG spec.
 #include "dng.h"
 
+#include "cfa_phase.h"
 #include "color.h"
 #include "spatial.h"
 
@@ -645,14 +646,24 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees, boo
   // patterns directly. (Anchoring at the full origin rotated R/B/G whenever the
   // ActiveArea origin was odd — a plausible root of the "writer lies" UW case.)
   int patRows = 2, patCols = 2;
+  bool cfaDimsKnown = false;
   {
     bool bad = false;
-    if (auto* a = tags.arr(33421); a && a->size() >= 2) {
-      double r0 = (*a)[0], c0 = (*a)[1];
-      if (!std::isfinite(r0) || !std::isfinite(c0) || r0 < 1 || r0 > 16 || c0 < 1 || c0 > 16) bad = true;
-      else { patRows = (int)r0; patCols = (int)c0; }
+    if (auto* a = tags.arr(33421); a) {
+      if (a->size() < 2) {
+        bad = true;
+      } else {
+        double r0 = (*a)[0], c0 = (*a)[1];
+        if (!std::isfinite(r0) || !std::isfinite(c0) || r0 < 1 || r0 > 16 || c0 < 1 || c0 > 16) {
+          bad = true;
+        } else {
+          patRows = (int)r0;
+          patCols = (int)c0;
+          cfaDimsKnown = true;
+        }
+      }
     }
-    if (bad) { result.error = "bad CFARepeatPatternDim"; return result; }
+    if (bad) { patRows = 2; patCols = 2; cfaDimsKnown = false; }
   }
   std::vector<uint8_t> pattern;
   if (auto it = tags.bytes.find(33422); it != tags.bytes.end()) pattern = it->second;
@@ -661,13 +672,36 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees, boo
       for (double v : *a) pattern.push_back(std::isfinite(v) ? (uint8_t)std::clamp((int)v, 0, 255) : 1);
     }
   }
-  if (pattern.size() < (size_t)(patRows * patCols)) { result.error = "missing/truncated CFAPattern"; return result; }
-  pattern.resize((size_t)patRows * patCols);
   std::vector<uint8_t> planeColor = {0, 1, 2};
   if (auto it = tags.bytes.find(50710); it != tags.bytes.end() && it->second.size() >= 3)
     planeColor = {it->second[0], it->second[1], it->second[2]};
   else if (auto* a = tags.arr(50710); a && a->size() >= 3)
     planeColor = {(uint8_t)a->at(0), (uint8_t)a->at(1), (uint8_t)a->at(2)};
+  if (*std::max_element(planeColor.begin(), planeColor.end()) > 2 ||
+      planeColor[0] == planeColor[1] || planeColor[0] == planeColor[2] ||
+      planeColor[1] == planeColor[2]) {
+    planeColor = {0, 1, 2};
+  }
+  const CfaPlaneColors planeColorArray = {planeColor[0], planeColor[1], planeColor[2]};
+  const bool hasPattern = !pattern.empty();
+  const std::vector<uint8_t> declaredPattern = pattern;
+  const bool isBayer = patRows == 2 && patCols == 2 && cfaDimsKnown &&
+      pattern.size() >= 4 &&
+      isStandardBayerPattern({pattern[0], pattern[1], pattern[2], pattern[3]},
+                             planeColorArray);
+  if (pattern.size() < (size_t)(patRows * patCols)) {
+    if (patRows != 2 || patCols != 2) {
+      result.error = "missing/truncated CFAPattern";
+      return result;
+    }
+    pattern.clear();
+  }
+  if (patRows == 2 && patCols == 2 && !isBayer) {
+    const BayerTile fallback = defaultRggbPattern(planeColorArray);
+    pattern.assign(fallback.begin(), fallback.end());
+  } else {
+    pattern.resize((size_t)(patRows * patCols));
+  }
   auto colorAt = [&](int x, int y) -> int {
     int rawV = pattern[(size_t)((y % patRows) * patCols + (x % patCols))];
     int v = (rawV >= 0 && rawV < (int)planeColor.size()) ? planeColor[rawV] : rawV;
@@ -789,7 +823,8 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees, boo
       } else {
         size_t np = std::min(a->size(), pattern.size());
         for (size_t i = 0; i < np; ++i) {
-          int c = pattern[i]; if (c < 0 || c > 2) c = 1;
+          int c = pattern[i] < planeColor.size() ? planeColor[pattern[i]] : 1;
+          if (c < 0 || c > 2) c = 1;
           sum[c] += (*a)[i]; cnt[c]++;
         }
         for (int c = 0; c < 3; ++c) if (cnt[c]) neutral[c] = sum[c] / cnt[c];
@@ -805,27 +840,18 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees, boo
     }
   }
 
-  // --- CFA phase correction (v0.5.6) ---
-  // Some OEM DNG writers tag the Bayer tile one pixel off: the vivo V2405A ultra-wide
-  // writes CFAPattern "BGGR" for a GRBG readout (verified on a real exported DNG: every
-  // pixel's white balance and matrix are consistent, and only a phase rotation of the
-  // pattern turns the magenta veil into the correct wooden desk / black keyboard).
-  // With the wrong phase the bright sites land in the red/blue channels while the
-  // dimmer pair is read as green, so green is the DARKEST channel and every film stock
-  // renders magenta. Detect it from the pixels instead of trusting the tag: the declared
-  // green pair must be the brightest CFA planes, and its R/B ratio must match
-  // AsShotNeutral. Only rotate when the tag fails decisively, so correct DNGs are
-  // untouched.
+  // --- CFA phase fallback ---
+  // A valid standard 2x2 DNG Bayer declaration is authoritative. Scene averages
+  // are consulted only when that declaration is missing or unrecognized, and
+  // the fallback requires a strong neutral fit plus a decisive phase margin.
   char cfaDeclared[8] = "----", cfaUsed[8] = "----";
   float cfaCostDeclared = -1.f, cfaCostUsed = -1.f, cfaGreenRatio = 0.f;
-  if (haveNeutral && patRows == 2 && patCols == 2 && pattern.size() == 4) {
+  if (haveNeutral && neutralArr && neutralArr->size() == 3 &&
+      patRows == 2 && patCols == 2 && pattern.size() == 4 &&
+      !(isBayer && hasPattern && cfaDimsKnown)) {
     double m[4] = {0, 0, 0, 0};
     size_t mc[4] = {0, 0, 0, 0};
-    // Parallel per-parity means (beta.34): 8 fixed row chunks, per-chunk
-    // double partials combined in chunk order by the caller thread.
-    // Summation association differs from serial in the last ulps only;
-    // phase-choice margins on real DNGs are decisive (declared-dim-green
-    // 0.92x + cost*0.5 gates below), verified on 0120.
+    // Parallel parity means, combined in chunk order for deterministic results.
     {
       const int nChunks = 8;
       double partM[8][4] = {};
@@ -852,63 +878,28 @@ LinearImage developDngToLinear(const std::string& path, int forcedCwDegrees, boo
         for (int k = 0; k < 4; ++k) { m[k] += partM[ci][k]; mc[k] += partC[ci][k]; }
     }
     for (int k = 0; k < 4; ++k) m[k] = mc[k] ? m[k] / (double)mc[k] : 0.0;
-    auto phase = [&](int ox, int oy, double means[3]) -> double {
-      double sum[3] = {0, 0, 0};
-      int cnt[3] = {0, 0, 0};
-      for (int sy = 0; sy < 2; ++sy)
-        for (int sx = 0; sx < 2; ++sx) {
-          int c = pattern[((sy + oy) & 1) * 2 + ((sx + ox) & 1)];
-          if (c < 0 || c > 2) c = 1;
-          sum[c] += m[sy * 2 + sx];
-          cnt[c]++;
-        }
-      for (int c = 0; c < 3; ++c) means[c] = cnt[c] ? sum[c] / cnt[c] : 1e-6;
-      double g = std::max(means[1], 1e-9);
-      double r = means[0] / g, b = means[2] / g;
-      double tr = std::max(neutral[0], 1e-6) / std::max(neutral[1], 1e-6);
-      double tb = std::max(neutral[2], 1e-6) / std::max(neutral[1], 1e-6);
-      double cost = std::pow(std::log(r / tr), 2.0) + std::pow(std::log(b / tb), 2.0);
-      double brighter = std::max(means[0], means[2]) / g;
-      if (brighter > 1.0) cost += (brighter - 1.0) * 6.0;  // green must dominate
-      return cost;
-    };
     auto digits = [&](const std::vector<uint8_t>& p4, char* out) {
       for (int k = 0; k < 4; ++k) out[k] = (char)('0' + (p4[k] > 2 ? 1 : p4[k]));
       out[4] = 0;
     };
-    digits(pattern, cfaDeclared);
-    double meansDecl[3] = {0, 0, 0}, meansBest[3] = {0, 0, 0};
-    double costDecl = phase(0, 0, meansDecl);
-    cfaCostDeclared = (float)costDecl;
-    double bestCost = costDecl;
-    int bestOx = 0, bestOy = 0;
-    for (int oy = 0; oy < 2; ++oy)
-      for (int ox = 0; ox < 2; ++ox) {
-        if (ox == 0 && oy == 0) continue;
-        double means[3] = {0, 0, 0};
-        double c = phase(ox, oy, means);
-        if (c < bestCost) { bestCost = c; bestOx = ox; bestOy = oy; }
-      }
-    if (bestOx || bestOy) phase(bestOx, bestOy, meansBest);
-    cfaGreenRatio = meansDecl[1] > 0.f
-        ? (float)(meansDecl[1] / std::max(std::max(meansDecl[0], meansDecl[2]), 1e-9)) : 0.f;
-    bool declaredDimGreen = meansDecl[1] < 0.92 * std::max(meansDecl[0], meansDecl[2]);
-    bool bestBrightGreen = meansBest[1] > 1.02 * std::max(meansBest[0], meansBest[2]);
-    if ((bestOx || bestOy) && declaredDimGreen && bestBrightGreen && bestCost < costDecl * 0.5) {
-      std::vector<uint8_t> fixed(4);
-      for (int sy = 0; sy < 2; ++sy)
-        for (int sx = 0; sx < 2; ++sx)
-          fixed[sy * 2 + sx] = pattern[((sy + bestOy) & 1) * 2 + ((sx + bestOx) & 1)];
-      pattern = fixed;
-      cfaCostUsed = (float)bestCost;
+    if (declaredPattern.size() == 4) digits(declaredPattern, cfaDeclared);
+    const auto decision = resolveBayerPhase(
+        {pattern[0], pattern[1], pattern[2], pattern[3]},
+        isBayer && hasPattern && cfaDimsKnown, planeColorArray,
+        {m[0], m[1], m[2], m[3]}, {neutral[0], neutral[1], neutral[2]});
+    cfaCostDeclared = (float)decision.fallbackCost;
+    cfaGreenRatio = (float)decision.greenRatio;
+    if (decision.refined) {
+      pattern.assign(decision.pattern.begin(), decision.pattern.end());
+      cfaCostUsed = (float)decision.selectedCost;
       digits(pattern, cfaUsed);
-      // Per-position neutrals were averaged under the declared pattern; recompute
-      // them under the corrected one or WB gains stay attributed to wrong colours.
+      // Recompute per-position neutrals after inferring the fallback tile.
       if (neutralArr && neutralArr->size() != 3) {
         double sum2[3] = {0, 0, 0}; int cnt2[3] = {0, 0, 0};
         size_t np = std::min(neutralArr->size(), pattern.size());
         for (size_t i = 0; i < np; ++i) {
-          int c = pattern[i]; if (c < 0 || c > 2) c = 1;
+          int c = pattern[i] < planeColor.size() ? planeColor[pattern[i]] : 1;
+          if (c < 0 || c > 2) c = 1;
           sum2[c] += (*neutralArr)[i]; cnt2[c]++;
         }
         for (int c = 0; c < 3; ++c) if (cnt2[c]) neutral[c] = sum2[c] / cnt2[c];

@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /**
  * Native (C++ CPU/NEON) FilmEngine — see cpp/engine.cpp for the chain.
@@ -142,24 +143,37 @@ class NativeFilmEngine(private val appContext: Context) : FilmEngine {
     }
 
     /** Copy the shared Spektrafilm spectral core to app-private storage when
-     *  missing/stale (size-checked; atomic rename, marker-free simple asset). */
+     *  missing or its SHA-256 differs from the bundled pinned core. */
     private fun ensureSpektraCore() {
-        val names = listOf("spectral_core.bin", "develop_manifest.json")
         val destDir = File(appContext.filesDir, "spektra")
-        destDir.mkdirs()
-        for (name in names) {
-            val dest = File(destDir, name)
-            val assetSize = runCatching {
-                appContext.assets.open("spektra/$name").use { it.available().toLong() }
-            }.getOrNull() ?: continue
-            if (dest.exists() && dest.length() == assetSize && assetSize > 0L) continue
-            val tmp = File(destDir, "$name.new")
+        val coreAsset = "spektra/spectral_core.bin"
+        val expectedHash = try {
+            appContext.assets.open(coreAsset).use { SpektraCoreCache.sha256(it) }
+        } catch (error: IOException) {
+            throw IllegalStateException("pinned Spektra core asset unavailable: $coreAsset", error)
+        }
+        val core = File(destDir, "spectral_core.bin")
+        if (!SpektraCoreCache.matches(core, expectedHash)) {
+            try {
+                SpektraCoreCache.copyVerified(appContext.assets.open(coreAsset), core, expectedHash)
+            } catch (error: IOException) {
+                throw IllegalStateException("cannot restore pinned Spektra core from $coreAsset", error)
+            }
+        }
+
+        val manifest = File(destDir, "develop_manifest.json")
+        val manifestAsset = "spektra/develop_manifest.json"
+        val manifestSize = runCatching {
+            appContext.assets.open(manifestAsset).use { it.available().toLong() }
+        }.getOrNull() ?: return
+        if (!manifest.isFile || manifest.length() != manifestSize) {
             runCatching {
-                appContext.assets.open("spektra/$name").use { input ->
-                    tmp.outputStream().use { input.copyTo(it) }
+                appContext.assets.open(manifestAsset).use { input ->
+                    val temporary = File(destDir, "${manifest.name}.new")
+                    temporary.outputStream().use { input.copyTo(it) }
+                    if (manifest.exists()) manifest.delete()
+                    temporary.renameTo(manifest)
                 }
-                if (dest.exists()) dest.delete()
-                tmp.renameTo(dest)
             }
         }
     }

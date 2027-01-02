@@ -10,12 +10,16 @@ import com.filmcamera.domain.FrameFit
 import com.filmcamera.domain.JpegIcc
 import com.filmcamera.domain.Stage
 import com.filmcamera.domain.stageLabel
+import com.filmcamera.engine.SpektraCoreCache
 import com.filmcamera.ui.viewer.ControlHelp
 import com.filmcamera.ui.viewer.SpektraLayout
 import com.filmcamera.ui.viewer.contrastRatioArgb
 import com.filmcamera.ui.viewer.readableAccentArgb
 import com.filmcamera.ui.viewer.relativeLuminanceArgb
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
 import kotlin.math.abs
 import kotlin.system.exitProcess
 
@@ -33,6 +37,27 @@ private fun check(name: String, cond: Boolean, detail: String = "") {
 private fun approx(a: Float, b: Float, eps: Float = 1e-4f) = abs(a - b) <= eps
 
 fun main() {
+    // --- Shared Spektrafilm asset cache integrity ---
+    val cacheDir = Files.createTempDirectory("spektra-core-test").toFile()
+    try {
+        val sourceBytes = "pinned core content".toByteArray()
+        val cachedCore = File(cacheDir, "spectral_core.bin")
+        cachedCore.writeBytes("corrupt core bytes!".toByteArray())
+        val expectedHash = ByteArrayInputStream(sourceBytes).use(SpektraCoreCache::sha256)
+        check("same-size core corruption detected", cachedCore.length() == sourceBytes.size.toLong() &&
+            !SpektraCoreCache.matches(cachedCore, expectedHash))
+        SpektraCoreCache.copyVerified(ByteArrayInputStream(sourceBytes), cachedCore, expectedHash)
+        check("mismatched core cache restored", cachedCore.readBytes().contentEquals(sourceBytes) &&
+            SpektraCoreCache.matches(cachedCore, expectedHash))
+        val failedCopy = runCatching {
+            SpektraCoreCache.copyVerified(ByteArrayInputStream(sourceBytes), cachedCore, "0".repeat(64))
+        }.exceptionOrNull()
+        check("bad core source hash fails clearly", failedCopy?.message.orEmpty().contains("SHA-256 mismatch") &&
+            SpektraCoreCache.matches(cachedCore, expectedHash))
+    } finally {
+        cacheDir.deleteRecursively()
+    }
+
     // --- §11.9: frame equals developed crop on three aspect ratios ---
     // Tall phone: width-bound. screen 1080x2400, bottom 200dp@2.625 ≈ 525px.
     val tall = FrameFit.frameSizeForScreen(1080f, 2400f, bottomAreaPx = 525f)
