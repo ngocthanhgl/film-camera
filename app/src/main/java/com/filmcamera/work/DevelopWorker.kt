@@ -199,6 +199,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             ?: return fail("dng missing (never delete on failure)")
         val tmpRgb = File(applicationContext.cacheDir, "dev_${film.profileId}_$frame.rgb")
         val debugJson = File(tmpRgb.absolutePath + ".debug.json")
+        var diagnosticManifestFile: File? = null
         val engine = NativeFilmEngine(applicationContext)
 
         // Promote to foreground BEFORE acquiring the serial gate: expedited jobs
@@ -307,7 +308,8 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                     )
                 }
 
-                // Export before publishing the JPEG so a failed bundle remains retryable.
+                // Export the DNG first; diagnostic JSON is published after the JPEG
+                // exists so MediaStore can relate the sidecars to that image.
                 val exportNotes = mutableListOf<String>()
                 if ((exportDng && !isRedevelop) || exportDebugBundle) {
                     exportNotes += MediaSaver.saveRawCopy(applicationContext, dng, "$base.dng")
@@ -319,9 +321,9 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                         applicationContext.packageName, 0,
                     )
                     val debugName = "$base.debug.json"
-                    exportNotes += MediaSaver.saveRawCopy(applicationContext, debugJson, debugName)
 
                     val manifestFile = File(applicationContext.cacheDir, "$base.manifest.json")
+                    diagnosticManifestFile = manifestFile
                     try {
                         val aeScale = Math.pow(2.0, -appliedBias.toDouble())
                         val manifest = org.json.JSONObject().apply {
@@ -401,11 +403,9 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                             put("dngDecodeAndStageDebug", nativeDebug)
                         }
                         manifestFile.writeText(manifest.toString(2))
-                        exportNotes += MediaSaver.saveRawCopy(
-                            applicationContext, manifestFile, "$base.manifest.json",
-                        )
-                    } finally {
+                    } catch (e: Exception) {
                         manifestFile.delete()
+                        throw e
                     }
                 }
 
@@ -422,6 +422,24 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                         modeLabel = engineMode.displayLabel(),
                         gamut = gamutInt,
                     )
+                }
+                if (exportDebugBundle) {
+                    val manifestFile = diagnosticManifestFile
+                        ?: error("diagnostic manifest was not prepared")
+                    try {
+                        exportNotes += withContext(Dispatchers.IO) {
+                            MediaSaver.saveDiagnosticSidecars(
+                                applicationContext,
+                                listOf(
+                                    DiagnosticSidecar(debugJson, "$base.debug.json"),
+                                    DiagnosticSidecar(manifestFile, "$base.manifest.json"),
+                                ),
+                                uri,
+                            )
+                        }
+                    } finally {
+                        manifestFile.delete()
+                    }
                 }
                 Prefs.init(applicationContext)
                 // Only photos shot with Keep RAW register a DNG for re-develop/compare.
@@ -465,7 +483,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 runCatching { Prefs.removeFailedJob(applicationContext, jobKey) }
                 tmpRgb.delete()
                 debugJson.delete()
-                File(applicationContext.cacheDir, "$base.manifest.json").delete()
+                diagnosticManifestFile?.delete()
                 if (!effectiveKeep) {
                     dng.delete()
                     File(dngPath.replace(".dng", ".json")).delete()
@@ -482,19 +500,19 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                     )
                 )
             } catch (e: CancellationException) {
-                tmpRgb.delete(); debugJson.delete()
+                tmpRgb.delete(); debugJson.delete(); diagnosticManifestFile?.delete()
                 throw e
             } catch (e: EngineNotBakedException) {
-                tmpRgb.delete(); debugJson.delete()
+                tmpRgb.delete(); debugJson.delete(); diagnosticManifestFile?.delete()
                 fail(e.message ?: "engine not baked")
             } catch (e: Exception) {
-                tmpRgb.delete(); debugJson.delete()
+                tmpRgb.delete(); debugJson.delete(); diagnosticManifestFile?.delete()
                 fail(e.message ?: e.javaClass.simpleName)
             } catch (e: Throwable) {
                 // Errors (LinkageError from a native signature mismatch, OOM, ...)
                 // are not Exceptions: without this catch they escape doWork with
                 // no failure recorded — the job just vanishes from Roll.
-                tmpRgb.delete(); debugJson.delete()
+                tmpRgb.delete(); debugJson.delete(); diagnosticManifestFile?.delete()
                 Log.e(LOG_TAG, "develop died with ${e.javaClass.simpleName}", e)
                 fail(e.message ?: e.javaClass.simpleName)
             }

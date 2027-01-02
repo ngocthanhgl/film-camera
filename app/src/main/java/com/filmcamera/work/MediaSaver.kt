@@ -5,9 +5,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.os.Bundle
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
+import com.filmcamera.diagnostics.CrashReporter
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.DataInputStream
@@ -81,16 +84,20 @@ object MediaSaver {
 
     /**
      * Copy a DNG or JSON diagnostic file into DCIM/FilmCamera.
-     * Images is used only for DNGs; non-image sidecars go through Files so image
-     * providers never receive an incompatible JSON MIME type.
+     * Diagnostic JSON must be associated with its published JPEG.
      */
-    fun saveRawCopy(context: Context, src: File, displayName: String): String {
+    fun saveRawCopy(context: Context, src: File, displayName: String, relatedUri: Uri? = null): String {
         val relPath = Environment.DIRECTORY_DCIM + "/FilmCamera"
         val errors = mutableListOf<String>()
         val isDng = displayName.endsWith(".dng", true)
         if (!isDng) {
             require(displayName.endsWith(".json", true)) { "Unsupported export file type: $displayName" }
-            return saveNonImageCopy(context, src, displayName, relPath)
+            val jpegUri = relatedUri ?: error("JPEG URI is required before exporting diagnostic JSON")
+            return saveDiagnosticSidecars(
+                context,
+                listOf(DiagnosticSidecar(src, displayName)),
+                jpegUri,
+            ).single()
         }
         val mimeTries = listOf("image/x-adobe-dng", "application/octet-stream")
         for ((idx, mimeTry) in mimeTries.withIndex()) {
@@ -168,61 +175,119 @@ object MediaSaver {
         error("RAW export failed all strategies: " + errors.joinToString(" | "))
     }
 
-    private fun saveNonImageCopy(
+    internal fun saveDiagnosticSidecars(
         context: Context,
-        src: File,
-        displayName: String,
-        relPath: String,
-    ): String {
-        val errors = mutableListOf<String>()
-        var pendingUri: Uri? = null
-        try {
-            deleteExisting(context, MediaStore.Files.getContentUri("external"), displayName, relPath)
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-                put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
-                if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.IS_PENDING, 1)
+        sidecars: List<DiagnosticSidecar>,
+        jpegUri: Uri,
+    ): List<String> {
+        val targets = diagnosticSidecarTargets(Build.VERSION.SDK_INT)
+        val receipts = DiagnosticSidecarBatch.publish(
+            sidecars = sidecars,
+            targets = targets,
+            publishOne = { target, sidecar ->
+                val mime = "application/json"
+                CrashReporter.diag(
+                    context,
+                    "sidecar: attempt file=${sidecar.displayName} collection=${target.collection} mime=$mime relativePath=${target.relativePath ?: "(direct)"} relatedUri=${if (target.relatedToJpeg) jpegUri else "(none)"}",
+                )
+                publishDiagnosticSidecar(context, target, sidecar, jpegUri, mime)
+            },
+            rollback = { receipt ->
+                receipt.file?.let {
+                    check(it.delete() || !it.exists()) { "Could not remove partial ${it.absolutePath}" }
+                }
+                receipt.uri?.let {
+                    val rows = context.contentResolver.delete(it, null, null)
+                    check(rows > 0) { "Provider removed 0 rows for partial $it" }
+                }
+            },
+            onFailure = { target, sidecar, error ->
+                val summary = exceptionSummary(error)
+                val detail =
+                    "sidecar: failed file=${sidecar.displayName} collection=${target.collection} mime=application/json relativePath=${target.relativePath ?: "(direct)"} relatedUri=${if (target.relatedToJpeg) jpegUri else "(none)"} error=$summary"
+                CrashReporter.diag(context, detail)
+                Log.e("MediaSaver", detail, error)
+            },
+        )
+        return receipts.map { it.description }
+    }
+
+    private data class SidecarReceipt(
+        val description: String,
+        val uri: Uri? = null,
+        val file: File? = null,
+    )
+
+    private fun publishDiagnosticSidecar(
+        context: Context,
+        target: DiagnosticSidecarTarget,
+        sidecar: DiagnosticSidecar,
+        jpegUri: Uri,
+        mime: String,
+    ): SidecarReceipt {
+        if (target.collection == "direct") {
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM),
+                "FilmCamera",
+            )
+            check(dir.exists() || dir.mkdirs()) { "Could not create ${dir.absolutePath}" }
+            val destination = File(dir, sidecar.displayName)
+            val temporary = File(dir, "${sidecar.displayName}.tmp")
+            try {
+                sidecar.source.copyTo(temporary, overwrite = true)
+                if (!temporary.renameTo(destination)) {
+                    sidecar.source.copyTo(destination, overwrite = true)
+                    temporary.delete()
+                }
+            } catch (e: Exception) {
+                temporary.delete()
+                throw e
             }
-            val uri = context.contentResolver.insert(MediaStore.Files.getContentUri("external"), values)
-                ?: error("Files insert returned null")
-            pendingUri = uri
+            return SidecarReceipt("${target.label}:${destination.absolutePath}", file = destination)
+        }
+
+        val collection = when (target.collection) {
+            "files" -> MediaStore.Files.getContentUri("external")
+            "downloads" -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            else -> error("Unknown diagnostic export collection ${target.collection}")
+        }
+        val relativePath = target.relativePath ?: error("Relative path missing for ${target.collection}")
+        deleteExisting(context, collection, sidecar.displayName, relativePath)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, sidecar.displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = if (target.relatedToJpeg && Build.VERSION.SDK_INT >= 30) {
+            val extras = Bundle().apply {
+                putParcelable(MediaStore.QUERY_ARG_RELATED_URI, jpegUri)
+            }
+            context.contentResolver.insert(collection, values, extras)
+        } else {
+            context.contentResolver.insert(collection, values)
+        } ?: error("${target.collection} insert returned null")
+        try {
             context.contentResolver.openOutputStream(uri, "w")?.use { out ->
-                src.inputStream().use { it.copyTo(out) }
-            } ?: error("Files openOutputStream null")
+                sidecar.source.inputStream().use { it.copyTo(out) }
+            } ?: error("${target.collection} openOutputStream returned null")
             if (Build.VERSION.SDK_INT >= 29) {
                 values.clear()
                 values.put(MediaStore.MediaColumns.IS_PENDING, 0)
                 val rows = context.contentResolver.update(uri, values, null, null)
-                check(rows > 0) { "Files pending-clear updated 0 rows" }
+                check(rows > 0) { "${target.collection} pending-clear updated $rows rows" }
             }
-            return "files:$uri"
         } catch (e: Exception) {
-            errors += "files:${e.javaClass.simpleName}:${e.message}"
-            pendingUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+            runCatching { context.contentResolver.delete(uri, null, null) }
+            throw e
         }
-
-        try {
-            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "FilmCamera")
-            check(dir.exists() || dir.mkdirs()) { "Could not create ${dir.absolutePath}" }
-            val dest = File(dir, displayName)
-            val tmpDest = File(dir, "$displayName.tmp")
-            try {
-                src.copyTo(tmpDest, overwrite = true)
-                if (!tmpDest.renameTo(dest)) {
-                    src.copyTo(dest, overwrite = true)
-                    tmpDest.delete()
-                }
-            } catch (e: Exception) {
-                tmpDest.delete()
-                throw e
-            }
-            return "direct:${dest.absolutePath}"
-        } catch (e: Exception) {
-            errors += "direct:${e.javaClass.simpleName}:${e.message}"
-        }
-        error("File export failed all strategies: " + errors.joinToString(" | "))
+        return SidecarReceipt("${target.label}:$uri", uri = uri)
     }
+
+    private fun exceptionSummary(error: Exception): String =
+        generateSequence(error as Throwable?) { it.cause }
+            .map { "${it.javaClass.name}:${it.message ?: "(no message)"}" }
+            .joinToString(" caused by ")
 
     fun saveJpeg(
         context: Context,

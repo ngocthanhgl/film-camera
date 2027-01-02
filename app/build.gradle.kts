@@ -26,8 +26,8 @@ android {
         // minSdk 26: above viewfinder min (23); revisit at first build. targetSdk: VERIFY FGS rules (Â§12).
         minSdk = 26
         targetSdk = 36
-        versionCode = 146
-        versionName = "1.3.53-beta.3"
+        versionCode = 147
+        versionName = "1.3.53-beta.4"
     }
     signingConfigs {
         if (hasReleaseSigning) {
@@ -97,6 +97,7 @@ dependencies {
     // Background develop (Â§12): WorkManager foreground-capable jobs.
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.exifinterface)
+    testImplementation(libs.junit)
     // Roll/library store (Â§11.4 S3): Room added at M6 with matching KSP pin.
     implementation(libs.kotlinx.coroutines.android)
     debugImplementation(libs.androidx.compose.ui.tooling)
