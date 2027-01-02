@@ -512,6 +512,7 @@ class MainActivity : ComponentActivity() {
                                 queueCount = developing.size + 1,
                                 appliedBiasEv = state.appliedAeBiasEv,
                                 exportDng = Prefs.exportDng,
+                                exportDebugBundle = Prefs.exportDebugBundle,
                                 filmEv = com.filmcamera.domain.Exposure.DEFAULT_DEVELOP_EV,  // baseline only; wheel EV already applied by camera (no double-count)
                                 rotationCw = com.filmcamera.domain.Exposure.displayRotationCw(state.sensorRotationDegrees, rotation),
                                 sceneEv = state.evComp,  // wheel EV only; metering bias is capture-side only (beta.41: excluded from sceneEv — printFactor double-compensated placement-renormalized prints ~1.2EV dark at +2EV bias)
@@ -596,6 +597,7 @@ class MainActivity : ComponentActivity() {
                         queueCount = developing.size + 1,
                         appliedBiasEv = bias,
                         exportDng = Prefs.exportDng,
+                        exportDebugBundle = Prefs.exportDebugBundle,
                         rotationCw = rotationCw,
                         // Automatic baseline + the sheet's rescue EV (dark shots: push +).
                         filmEv = com.filmcamera.domain.Exposure.DEFAULT_DEVELOP_EV +
@@ -701,6 +703,7 @@ class MainActivity : ComponentActivity() {
                                             queueCount = developing.size + 1,
                                             appliedBiasEv = failed.appliedBiasEv,
                                             exportDng = failed.exportDng,
+                                            exportDebugBundle = failed.exportDebugBundle,
                                             filmEv = failed.filmEv,
                                             rotationCw = failed.rotationCw,
                                             isRedevelop = failed.isRedevelop,

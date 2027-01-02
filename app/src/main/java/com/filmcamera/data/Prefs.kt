@@ -50,6 +50,9 @@ object Prefs {
         var exportDng: Boolean
             get() = runCatching { sp.getBoolean("export_dng", false) }.getOrDefault(false)
             set(v) = sp.edit().putBoolean("export_dng", v).apply()
+        var exportDebugBundle: Boolean
+            get() = runCatching { sp.getBoolean("export_debug_bundle", false) }.getOrDefault(false)
+            set(v) = sp.edit().putBoolean("export_debug_bundle", v).apply()
         // HDR bracket capture (post-beta.85 local): 3-frame -2/0/+2 EV burst
         // merged to one DNG before develop. Off (default) = single frame.
         var hdrBracket: Boolean
@@ -117,6 +120,9 @@ object Prefs {
     var exportDng: Boolean
         get() = prefsCached.exportDng
         set(v) { prefsCached.exportDng = v }
+    var exportDebugBundle: Boolean
+        get() = prefsCached.exportDebugBundle
+        set(v) { prefsCached.exportDebugBundle = v }
     var hdrBracket: Boolean
         get() = prefsCached.hdrBracket
         set(v) { prefsCached.hdrBracket = v }
@@ -251,6 +257,7 @@ object Prefs {
         val keepDng: Boolean,
         val appliedBiasEv: Float,
         val exportDng: Boolean,
+        val exportDebugBundle: Boolean = false,
         val filmEv: Float,
         val rotationCw: Int,
         val isRedevelop: Boolean,
@@ -473,6 +480,7 @@ object Prefs {
                 keepDng = o.optBoolean("keepDng", true),
                 appliedBiasEv = o.optDouble("appliedBiasEv", Exposure.AE_BIAS_EV.toDouble()).toFloat(),
                 exportDng = o.optBoolean("exportDng", false),
+                exportDebugBundle = o.optBoolean("exportDebugBundle", false),
                 filmEv = o.optDouble("filmEv", 0.0).toFloat(),
                 rotationCw = o.optInt("rotationCw", -1),
                 isRedevelop = o.optBoolean("isRedevelop", false),
@@ -534,6 +542,7 @@ object Prefs {
                 put("frame", job.frame); put("error", job.error); put("gamut", job.gamut)
                 put("keepDng", job.keepDng); put("appliedBiasEv", job.appliedBiasEv.toDouble())
                 put("exportDng", job.exportDng); put("filmEv", job.filmEv.toDouble())
+                put("exportDebugBundle", job.exportDebugBundle)
                 put("rotationCw", job.rotationCw); put("isRedevelop", job.isRedevelop)
                 put("sceneEv", job.sceneEv.toDouble()); put("halationScale", job.halationScale.toDouble())
                 put("grainScale", job.grainScale.toDouble()); put("bloomScale", job.bloomScale.toDouble())

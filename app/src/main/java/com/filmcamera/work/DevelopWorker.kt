@@ -66,6 +66,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val sceneEv = inputData.getFloat(KEY_SCENE_EV, 0f)
         val rotationCw = inputData.getInt(KEY_ROTATION_CW, -1)
         val exportDng = inputData.getBoolean(KEY_EXPORT_DNG, false)
+        val exportDebugBundle = inputData.getBoolean(KEY_EXPORT_DEBUG_BUNDLE, false)
         val isRedevelop = inputData.getBoolean(KEY_REDEVELOP, false)
         val halationScale = inputData.getFloat(KEY_HALATION, 1f)
         val grainScale = inputData.getFloat(KEY_GRAIN, 1f)
@@ -141,6 +142,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                         keepDng = keepDng,
                         appliedBiasEv = appliedBias,
                         exportDng = exportDng,
+                        exportDebugBundle = exportDebugBundle,
                         filmEv = filmEv,
                         rotationCw = rotationCw,
                         isRedevelop = isRedevelop,
@@ -305,24 +307,105 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                     )
                 }
 
-                // RAW export BEFORE publishing the JPEG: a failed export fails the job
-                // with nothing published and the private DNG still intact, so Retry is
-                // safe (MediaSaver dedups by name on rerun). Beta.38: ONLY the DNG is
-                // exported (to DCIM/FilmCamera, MediaSaver is DCIM-only now); the
-                // .json/.lsm/.debug.json sidecars stay in app storage internal-only
-                // (re-develop reads .json, the decoder reads .lsm, debugJson is
-                // deleted post-success as before) and are never copied out.
+                // Export before publishing the JPEG so a failed bundle remains retryable.
                 val exportNotes = mutableListOf<String>()
-                // Re-develop always reads the original kept RAW. Never export it
-                // again: doing so created another full-size DNG for every preview /
-                // Develop pass and could fill device storage with identical RAWs.
-                if (exportDng && !isRedevelop) {
-                    val jobs = listOf(
-                        dng to "$base.dng",
+                if ((exportDng && !isRedevelop) || exportDebugBundle) {
+                    exportNotes += MediaSaver.saveRawCopy(applicationContext, dng, "$base.dng")
+                }
+                if (exportDebugBundle) {
+                    check(debugJson.isFile) { "native DNG debug JSON missing" }
+                    val nativeDebug = org.json.JSONObject(debugJson.readText())
+                    val appPackageInfo = applicationContext.packageManager.getPackageInfo(
+                        applicationContext.packageName, 0,
                     )
-                    for ((srcFile, name) in jobs) {
-                        if (!srcFile.exists()) continue
-                        exportNotes += MediaSaver.saveRawCopy(applicationContext, srcFile, name)
+                    val debugName = "$base.debug.json"
+                    exportNotes += MediaSaver.saveRawCopy(applicationContext, debugJson, debugName)
+
+                    val manifestFile = File(applicationContext.cacheDir, "$base.manifest.json")
+                    try {
+                        val aeScale = Math.pow(2.0, -appliedBias.toDouble())
+                        val manifest = org.json.JSONObject().apply {
+                            put("schemaVersion", 1)
+                            put("createdAtEpochMs", System.currentTimeMillis())
+                            put("app", org.json.JSONObject()
+                                .put("versionName", appPackageInfo.versionName ?: "unknown")
+                                .put("versionCode", appPackageInfo.versionCode))
+                            put("output", org.json.JSONObject()
+                                .put("jpeg", displayName)
+                                .put("sourceDng", "$base.dng")
+                                .put("nativeDebugJson", debugName))
+                            put("engine", org.json.JSONObject()
+                                .put("mode", engineMode.name)
+                                .put("version", result.engineVersion)
+                                .put("dataPackHash", result.dataPackHash))
+                            put("develop", org.json.JSONObject()
+                                .put("film", org.json.JSONObject()
+                                    .put("profileId", film.profileId)
+                                    .put("label", film.label))
+                                .put("paperProfileId", paperProfileId.ifBlank { film.paperProfileId ?: "" })
+                                .put("gamut", if (gamutInt == 1) "Display P3" else "sRGB")
+                                .put("isRedevelop", isRedevelop)
+                                .put("exposure", org.json.JSONObject()
+                                    .put("appliedAeBiasEv", appliedBias.toDouble())
+                                    .put("kDevice", 1.0)
+                                    .put("aeScale", aeScale)
+                                    .put("filmEv", filmEv.toDouble())
+                                    .put("sceneEv", sceneEv.toDouble())
+                                    .put("drGainEv", drGainEv.toDouble())
+                                    .put("drMode", drMode)
+                                    .put("rotationCw", rotationCw))
+                                .put("settings", org.json.JSONObject()
+                                    .put("autoPrintExposure", autoPrintExposure)
+                                    .put("printExposureCompensationEv", printExposureCompensationEv.toDouble())
+                                    .put("halationScale", halationScale.toDouble())
+                                    .put("grainScale", grainScale.toDouble())
+                                    .put("grainSize", grainSize.toDouble())
+                                    .put("bloomScale", bloomScale.toDouble())
+                                    .put("caScale", caScale.toDouble())
+                                    .put("scatterScale", scatterScale.toDouble())
+                                    .put("halationSize", halationSize.toDouble())
+                                    .put("boostScale", boostScale.toDouble())
+                                    .put("dirAmount", dirAmount.toDouble())
+                                    .put("dirSpread", dirSpread.toDouble())
+                                    .put("unsharpScale", unsharpScale.toDouble())
+                                    .put("claritySteps", claritySteps.toDouble())
+                                    .put("bwCorrection", bwCorrection)
+                                    .put("printGamma", printGamma.toDouble())
+                                    .put("printGammaR", printGammaR.toDouble())
+                                    .put("printGammaG", printGammaG.toDouble())
+                                    .put("printGammaB", printGammaB.toDouble())
+                                    .put("lensBlurUm", lensBlurUm.toDouble())
+                                    .put("scannerBlurUm", scannerBlurUm.toDouble())
+                                    .put("scannerWhiteCorrection", scannerWhiteCorrection)
+                                    .put("scannerBlackCorrection", scannerBlackCorrection)
+                                    .put("scannerWhiteLevel", scannerWhiteLevel.toDouble())
+                                    .put("scannerBlackLevel", scannerBlackLevel.toDouble())
+                                    .put("densityCurveGamma", densityCurveGamma.toDouble())
+                                    .put("glarePercent", glarePercent.toDouble())
+                                    .put("glareRoughness", glareRoughness.toDouble())
+                                    .put("glareBlur", glareBlur.toDouble())
+                                    .put("viewGlare", viewGlare.toDouble())
+                                    .put("preflashExposure", preflashExposure.toDouble())
+                                    .put("preflashM", preflashM.toDouble())
+                                    .put("preflashY", preflashY.toDouble())
+                                    .put("filtrationM", filtrationM.toDouble())
+                                    .put("filtrationY", filtrationY.toDouble())
+                                    .put("diffusionStrength", diffusionStrength.toDouble())
+                                    .put("diffusionFamily", diffusionFamily)
+                                    .put("diffusionSize", diffusionSize.toDouble())
+                                    .put("diffusionWarmth", diffusionWarmth.toDouble())
+                                    .put("starFilterType", starFilterType)
+                                    .put("wbShiftR", wbShiftR.toDouble())
+                                    .put("wbShiftB", wbShiftB.toDouble())
+                                    .put("spektraOverrides", spektraOverrides)))
+                            put("dngDecodeAndStageDebug", nativeDebug)
+                        }
+                        manifestFile.writeText(manifest.toString(2))
+                        exportNotes += MediaSaver.saveRawCopy(
+                            applicationContext, manifestFile, "$base.manifest.json",
+                        )
+                    } finally {
+                        manifestFile.delete()
                     }
                 }
 
@@ -382,6 +465,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 runCatching { Prefs.removeFailedJob(applicationContext, jobKey) }
                 tmpRgb.delete()
                 debugJson.delete()
+                File(applicationContext.cacheDir, "$base.manifest.json").delete()
                 if (!effectiveKeep) {
                     dng.delete()
                     File(dngPath.replace(".dng", ".json")).delete()
@@ -440,6 +524,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         const val KEY_SCENE_EV = "scene_ev"
         const val KEY_ROTATION_CW = "rotation_cw"
         const val KEY_EXPORT_DNG = "export_dng"
+        const val KEY_EXPORT_DEBUG_BUNDLE = "export_debug_bundle"
         const val KEY_REDEVELOP = "is_redevelop"
         const val KEY_HALATION = "halation_scale"
         const val KEY_GRAIN = "grain_scale"
@@ -520,7 +605,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 ?.removePrefix("frame:")
                 ?.toIntOrNull()
 
-        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = -1f, grainScale: Float = -1f, bloomScale: Float = -1f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = -1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = -1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = -1f, printGammaR: Float = -1f, printGammaG: Float = -1f, printGammaB: Float = -1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = -1f, scannerWhiteCorrection: Boolean = false, scannerBlackCorrection: Boolean = false, scannerWhiteLevel: Float = 0.98f, scannerBlackLevel: Float = 0.01f, densityCurveGamma: Float = 1f, glarePercent: Float = 0.03f, glareRoughness: Float = 0.7f, glareBlur: Float = 0.5f, viewGlare: Float = -1f, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, starFilterType: Int = DEFAULT_STAR_FILTER_TYPE, paperProfileId: String = "", targetUri: String? = null, engineMode: Int = 0, drMode: Int = 0, drGainEv: Float = 0f, wbShiftR: Float = 1f, wbShiftB: Float = 1f, claritySteps: Float = 0f, spektraOverrides: String = "", progressUri: String? = null) {
+        fun enqueue(context: Context, dng: File, film: Film, frame: Int, gamut: Int, keepDng: Boolean, queueCount: Int = 1, appliedBiasEv: Float = Exposure.AE_BIAS_EV, exportDng: Boolean = false, exportDebugBundle: Boolean = false, filmEv: Float = 0f, rotationCw: Int = -1, isRedevelop: Boolean = false, sceneEv: Float = 0f, halationScale: Float = -1f, grainScale: Float = -1f, bloomScale: Float = -1f, caScale: Float = 0f, printExposureCompensationEv: Float = 0f, autoPrintExposure: Boolean = true, scatterScale: Float = -1f, halationSize: Float = 1f, boostScale: Float = 1f, grainSize: Float = -1f, dirAmount: Float = 1f, dirSpread: Float = 1f, unsharpScale: Float = 1f, bwCorrection: Boolean = true, printGamma: Float = -1f, printGammaR: Float = -1f, printGammaG: Float = -1f, printGammaB: Float = -1f, lensBlurUm: Float = 0f, scannerBlurUm: Float = -1f, scannerWhiteCorrection: Boolean = false, scannerBlackCorrection: Boolean = false, scannerWhiteLevel: Float = 0.98f, scannerBlackLevel: Float = 0.01f, densityCurveGamma: Float = 1f, glarePercent: Float = 0.03f, glareRoughness: Float = 0.7f, glareBlur: Float = 0.5f, viewGlare: Float = -1f, preflashExposure: Float = 0f, preflashM: Float = 0f, preflashY: Float = 0f, filtrationM: Float = 0f, filtrationY: Float = 0f, diffusionStrength: Float = 0f, diffusionFamily: Int = 0, diffusionSize: Float = 1f, diffusionWarmth: Float = 0f, starFilterType: Int = DEFAULT_STAR_FILTER_TYPE, paperProfileId: String = "", targetUri: String? = null, engineMode: Int = 0, drMode: Int = 0, drGainEv: Float = 0f, wbShiftR: Float = 1f, wbShiftB: Float = 1f, claritySteps: Float = 0f, spektraOverrides: String = "", progressUri: String? = null) {
             // Per-film halation default; sentinel -1 = film default, resolved
             // mode-aware (post-beta.83 local): Physics uses
             // film.halationScaleDefault (Gold 200 = 3.0, owner autoshot
@@ -565,6 +650,7 @@ class DevelopWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 KEY_KEEP_DNG to keepDng,
                 KEY_BIAS to appliedBiasEv,
                 KEY_EXPORT_DNG to exportDng,
+                KEY_EXPORT_DEBUG_BUNDLE to exportDebugBundle,
                 KEY_FILM_EV to filmEv,
                 KEY_SCENE_EV to sceneEv,
                 KEY_ROTATION_CW to rotationCw,

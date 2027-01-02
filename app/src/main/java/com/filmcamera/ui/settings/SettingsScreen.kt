@@ -83,6 +83,7 @@ fun SettingsScreen(onBack: () -> Unit, onGridChanged: (GridType) -> Unit = {}) {
     var gamut by remember { mutableStateOf(Prefs.gamut) }
     var haptics by remember { mutableStateOf(Prefs.haptics) }
     var exportDng by remember { mutableStateOf(Prefs.exportDng) }
+    var exportDebugBundle by remember { mutableStateOf(Prefs.exportDebugBundle) }
     var saveState by remember { mutableStateOf(Prefs.saveState) }
     var shutterKeyIndex by remember {
         mutableStateOf(listOf("OFF", "VOLUME_UP", "VOLUME_DOWN").indexOf(Prefs.shutterVolumeKey).coerceAtLeast(0))
@@ -189,6 +190,15 @@ fun SettingsScreen(onBack: () -> Unit, onGridChanged: (GridType) -> Unit = {}) {
                     reduceMotion = reduceMotion, hapticsOn = Prefs.haptics, onTick = { tick() },
                 ) { exportDng = it; Prefs.exportDng = it }
                 IosFooter("Also copies the RAW next to the photo so you can share or calibrate from it")
+                IosSeparator()
+                IosToggleRow(
+                    label = "Export debug bundle", checked = exportDebugBundle, accent = accent,
+                    reduceMotion = reduceMotion, hapticsOn = Prefs.haptics, onTick = { tick() },
+                ) {
+                    exportDebugBundle = it
+                    Prefs.exportDebugBundle = it
+                }
+                IosFooter("Copies the full-size DNG, native decode/timing JSON, and develop manifest beside each JPEG in DCIM/FilmCamera. Turn off to stop exporting; delete those files there to remove existing bundles.")
             }
 
             IosGroup(stringResource(R.string.camera_section), displayFont) {
