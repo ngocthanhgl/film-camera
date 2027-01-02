@@ -248,7 +248,11 @@ object MediaSaver {
 
         val collection = when (target.collection) {
             "files" -> MediaStore.Files.getContentUri("external")
-            "downloads" -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            "downloads" -> if (Build.VERSION.SDK_INT >= 29) {
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            } else {
+                error("Downloads collection requires Android 10 or newer")
+            }
             else -> error("Unknown diagnostic export collection ${target.collection}")
         }
         val relativePath = target.relativePath ?: error("Relative path missing for ${target.collection}")
