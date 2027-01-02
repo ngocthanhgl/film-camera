@@ -80,26 +80,19 @@ object MediaSaver {
     }
 
     /**
-     * Copy a kept DNG into DCIM/FilmCamera (SAME folder as JPEGs, owner request).
-     * Beta.38: DCIM ONLY -- the old Downloads strategy is deleted (on the
-     * reference vivo the Files insert evidently failed and Downloads silently
-     * won, landing RAW in Download/). Order: A1) MediaStore.Images
-     * (image/x-adobe-dng primary, application/octet-stream retry within A1
-     * on failure), A2) MediaStore.Files octet-stream, C) direct File path.
-     * Throws with all failures chained if every strategy fails (job fails
-     * loudly, retry-safe via deleteExisting dedup; RAW never lands elsewhere).
+     * Copy a DNG or JSON diagnostic file into DCIM/FilmCamera.
+     * Images is used only for DNGs; non-image sidecars go through Files so image
+     * providers never receive an incompatible JSON MIME type.
      */
     fun saveRawCopy(context: Context, src: File, displayName: String): String {
         val relPath = Environment.DIRECTORY_DCIM + "/FilmCamera"
         val errors = mutableListOf<String>()
-        // A1) MediaStore Images -> DCIM/FilmCamera
         val isDng = displayName.endsWith(".dng", true)
-        val mimePrimary = when {
-            isDng -> "image/x-adobe-dng"
-            displayName.endsWith(".json", true) -> "application/json"
-            else -> "application/octet-stream"
+        if (!isDng) {
+            require(displayName.endsWith(".json", true)) { "Unsupported export file type: $displayName" }
+            return saveNonImageCopy(context, src, displayName, relPath)
         }
-        val mimeTries = listOf(mimePrimary, "application/octet-stream").distinct()
+        val mimeTries = listOf("image/x-adobe-dng", "application/octet-stream")
         for ((idx, mimeTry) in mimeTries.withIndex()) {
             var pendingUri: Uri? = null
             try {
@@ -130,10 +123,7 @@ object MediaSaver {
         // A2) MediaStore Files -> DCIM/FilmCamera
         var pendingUri: Uri? = null
         try {
-            val mime = when {
-                displayName.endsWith(".json", true) -> "application/json"
-                else -> "application/octet-stream"
-            }
+            val mime = "application/octet-stream"
             deleteExisting(context, MediaStore.Files.getContentUri("external"), displayName, relPath)
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
@@ -176,6 +166,62 @@ object MediaSaver {
             return "direct:${dest.absolutePath}"
         } catch (e: Exception) { errors += "direct:${e.javaClass.simpleName}:${e.message}" }
         error("RAW export failed all strategies: " + errors.joinToString(" | "))
+    }
+
+    private fun saveNonImageCopy(
+        context: Context,
+        src: File,
+        displayName: String,
+        relPath: String,
+    ): String {
+        val errors = mutableListOf<String>()
+        var pendingUri: Uri? = null
+        try {
+            deleteExisting(context, MediaStore.Files.getContentUri("external"), displayName, relPath)
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+                if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(MediaStore.Files.getContentUri("external"), values)
+                ?: error("Files insert returned null")
+            pendingUri = uri
+            context.contentResolver.openOutputStream(uri, "w")?.use { out ->
+                src.inputStream().use { it.copyTo(out) }
+            } ?: error("Files openOutputStream null")
+            if (Build.VERSION.SDK_INT >= 29) {
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                val rows = context.contentResolver.update(uri, values, null, null)
+                check(rows > 0) { "Files pending-clear updated 0 rows" }
+            }
+            return "files:$uri"
+        } catch (e: Exception) {
+            errors += "files:${e.javaClass.simpleName}:${e.message}"
+            pendingUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+        }
+
+        try {
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "FilmCamera")
+            check(dir.exists() || dir.mkdirs()) { "Could not create ${dir.absolutePath}" }
+            val dest = File(dir, displayName)
+            val tmpDest = File(dir, "$displayName.tmp")
+            try {
+                src.copyTo(tmpDest, overwrite = true)
+                if (!tmpDest.renameTo(dest)) {
+                    src.copyTo(dest, overwrite = true)
+                    tmpDest.delete()
+                }
+            } catch (e: Exception) {
+                tmpDest.delete()
+                throw e
+            }
+            return "direct:${dest.absolutePath}"
+        } catch (e: Exception) {
+            errors += "direct:${e.javaClass.simpleName}:${e.message}"
+        }
+        error("File export failed all strategies: " + errors.joinToString(" | "))
     }
 
     fun saveJpeg(
